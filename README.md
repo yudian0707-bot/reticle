@@ -83,6 +83,18 @@ agent-browser-gui --space=work --chrome="<chrome.exe>" --port=18100
 | 4 | 元素未找到 / wait_for 超时 |
 | 5 | 安全闸门拒绝（allowlist / 危险动作未被批准） |
 
+## 常驻 serve 快速通道
+
+`agent-browser serve` 除了原来的 HTTP 端点，还是一条 CLI 快速通道：
+每个 Space 在 serve 进程里持有一条 CDP 长连接，CLI 探测到 serve 后就把命令
+转发过去（`/cmd/<name>`），省掉「开进程 → 连 CDP → 等稳定」的固定开销。
+
+- 探测：读 `<数据根>\serve.json`（端口 / token / pid），pid 死了或数据根不符就当作没有 serve；
+- 回退：没有 serve、连不上、响应坏 → 自动走直连；`--direct`（或 `AGENT_BROWSER_DIRECT=1`）强制直连；
+- 一致性：两条路共用 `ab_core::agent::cmd` 的同一份实现，stdout 逐字节相同；
+- 生命周期：`space close` 会让 serve 放掉该 Space 的连接；空闲 `AB_SERVE_TTL_SECS`（默认 300 s）到点也会释放；
+- 打点：每条命令一行 `evt="cmd" cmd=... route=server_hit|direct elapsed_ms=...`。
+
 ## 数据目录
 
 `%LOCALAPPDATA%\agent-browser\`
@@ -92,6 +104,7 @@ spaces\<name>.json      Space 状态（pid / 端口 / ws_url / kernel 版本 …
 spaces\<name>.lock      Space 互斥锁（含持有者 pid，可抢占过期锁）
 spaces\.launch.lock     机器级拉起锁（并发冷启动串行化）
 reaper.heartbeat        TTL 回收器心跳（5 s 内更新 = 在线，doctor 检查）
+serve.json             常驻 serve 发现文件（端口 / token / pid；CLI 快速通道用）
 profiles\<name>\        内核 user-data-dir（登录态在这里）
 control\                GUI 审批通道（req-*.json / ans-*.json / gui.heartbeat）
 logs\agent-browser.log  结构化日志（--log-json 时为 JSON Lines）
