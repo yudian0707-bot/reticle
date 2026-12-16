@@ -72,10 +72,15 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 # dev worktree 可选带的隔离默认值（主树没有这个文件，行为不变）。
 # 必须在 HOST/REMOTE/WINROOT 的默认值之前 source。
-if [ -f "$ROOT/scripts/dev-env.sh" ]; then
-  # shellcheck disable=SC1091
-  . "$ROOT/scripts/dev-env.sh"
-fi
+# 隔离默认值只在 dev worktree（目录名以 -dev 结尾）生效；主树行为完全不变。
+case "$(basename "$ROOT")" in
+  *-dev)
+    if [ -f "$ROOT/scripts/dev-env.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$ROOT/scripts/dev-env.sh"
+    fi
+    ;;
+esac
 
 HOST=${HOST:-yudia@192.168.3.22}
 REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser}

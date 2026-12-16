@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# dev 树的隔离默认值（只存在于 dev worktree，不会进主树）。
+# dev 树的隔离默认值。**只有在目录名以 -dev 结尾的 worktree 里才会被 source**
+# （判断在 accept-22.sh / deploy-22.sh 里做），所以它虽然跟着仓库进了主树，
+# 主树的验收行为完全不变：部署到主部署根、用默认数据根、用 18095-18099 端口。
 #
 # 为什么需要它：`accept-22.sh` / `deploy-22.sh` 在 dev 树里必须
 #   * 部署到 dev 根（不碰主树目录），
@@ -9,7 +11,8 @@
 # 手工敲一遍变量容易漏（漏 AGENT_BROWSER_HOME 时 deploy-22.sh 会删掉 ab-env.cmd，
 # 后续 CLI 就落回默认 home —— 实测踩过），所以固化在这里，两个脚本都会 source 它。
 #
-# 主树没有这个文件，行为完全不变。
+# 为什么用目录名判断而不是环境变量：漏设一个变量就悄悄跑错根目录（实测踩过），
+# 目录名是跟着 worktree 走的事实，不依赖调用者记性。
 
 export REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser-dev}
 export WINROOT=${WINROOT:-C:\\Users\\yudia\\projects\\agent-browser-dev}
