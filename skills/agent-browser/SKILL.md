@@ -87,8 +87,18 @@ Array.from(document.querySelectorAll('span.titleline > a')).slice(0,10).map(a =>
   被拒时退出码 `5`，错误信息会给出可用域名。没有配置 allowlist 时不限制。
 - **危险动作**：付款/删除类按钮（`pay/purchase/buy/delete/remove/支付/付款/购买/下单/删除/移除`）
   和「会提交表单且名字含 `submit/send/confirm/save/提交/确认/保存/发送`」的控件，
-  必须显式确认：CLI 加 `--approve`，MCP 传 `"approve": true`。没确认时不会点击，返回退出码 `5`。
+  必须显式确认：CLI 加 `--approve`（直接放行）或 `--approve gui`（等 GUI 里人工点），
+  MCP 传 `"approve": true` 或 `"approve": "gui"`。没确认时不会点击，返回退出码 `5`。
+  `gui` 模式下 GUI 不在线会**立即拒绝**，超时（60 s）也按拒绝处理。
 - 不要为了绕过闸门去改 allowlist 或无条件 `approve`；先向用户确认意图。
+
+## GUI 壳（可选）
+
+`agent-browser-gui --space=<name> --chrome="<chrome.exe>" [--port=18105]`
+
+左 Space 列表、中实时画面（`Page.startScreencast`，JPEG）、右事件日志；底部输入条可以把文字
+直接送进页面（`Input.insertText`），画面上的点击/按键也会转发。危险动作走 `--approve gui`
+时会弹审批框，人点「批准」才真正执行。关掉 GUI 不会杀 Space，重开继续用同一个内核。
 
 ## 常见坑
 

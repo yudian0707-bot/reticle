@@ -59,6 +59,35 @@ async fn submit(Query(params): Query<HashMap<String, String>>) -> Html<String> {
     ))
 }
 
+/// S5 延迟测量页：把「当前时间戳的低 12 位」画成 12 个黑白方块。
+/// GUI 帧里读方块亮度就能反推出页面渲染时刻，与收到帧的时刻相减就是画面延迟。
+/// 每 50 ms 重画一次（内核启动参数里有 `--disable-background-timer-throttling`）。
+async fn clock_page() -> Html<&'static str> {
+    Html(
+        r#"<!doctype html><meta charset="utf-8"><title>clock</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+<canvas id="c"></canvas>
+<script>
+// 12 条竖直条纹铺满视口：任意分辨率的推流帧都能在 y=50% 读回 12 位时间戳。
+const cv = document.getElementById('c');
+function paint() {
+  const t = Date.now();
+  cv.width = Math.max(1, Math.floor(window.innerWidth));
+  cv.height = Math.max(1, Math.floor(window.innerHeight));
+  const ctx = cv.getContext('2d');
+  const cw = cv.width / 12;
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = ((t >> i) & 1) ? '#ffffff' : '#000000';
+    ctx.fillRect(Math.floor(i * cw), 0, Math.ceil(cw) + 1, cv.height);
+  }
+  window.__abClock = t;
+}
+paint();
+setInterval(paint, 50);
+</script>"#,
+    )
+}
+
 async fn danger() -> Html<&'static str> {
     Html(
         "<!doctype html><meta charset=\"utf-8\"><title>danger</title>\
@@ -163,6 +192,7 @@ pub async fn serve(port: u16) -> ab_core::Result<u8> {
         .route("/", get(index))
         .route("/submit", get(submit))
         .route("/danger", get(danger))
+        .route("/clock", get(clock_page))
         .route("/set", get(set_cookie))
         .route("/login", get(login))
         .route("/logout", get(logout))

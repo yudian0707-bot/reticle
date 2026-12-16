@@ -303,6 +303,31 @@ pub struct ClickOutcome {
     pub danger_reason: String,
 }
 
+/// 危险动作的审批方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approval {
+    /// 不审批：危险动作直接拒绝（退出码 5）
+    Deny,
+    /// 调用方已显式确认（CLI `--approve` / MCP `"approve": true`）
+    Auto,
+    /// 等 GUI 里的人点「批准/拒绝」；GUI 不在线或超时都按拒绝处理
+    Gui,
+}
+
+impl Approval {
+    /// `--approve` 的取值：`false` → Deny，`true` → Auto，`gui` → Gui。
+    pub fn from_flag(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "false" | "no" | "0" => Ok(Approval::Deny),
+            "true" | "yes" | "1" => Ok(Approval::Auto),
+            "gui" => Ok(Approval::Gui),
+            other => Err(AbError::BadArg(format!(
+                "--approve 只接受 true / false / gui，收到: {other}"
+            ))),
+        }
+    }
+}
+
 /// 点击一个元素。
 ///
 /// `expect_doc`：最近一次快照所属的文档身份（`Snapshot::doc_id`）。传了它，
@@ -311,7 +336,8 @@ pub async fn click(
     client: &CdpClient,
     target: &Target,
     expect_doc: Option<&str>,
-    approve: bool,
+    approval: Approval,
+    space: &str,
 ) -> Result<ClickOutcome> {
     let probe = client
         .evaluate(&with_target(CLICK_PROBE_JS, target, expect_doc))
@@ -336,16 +362,33 @@ pub async fn click(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    if danger && !approve {
-        return Err(AbError::Policy(format!(
-            "{}（{}）；确认要执行请加 --approve（MCP: \"approve\": true）",
-            target.describe(),
-            if danger_reason.is_empty() {
-                "危险动作"
-            } else {
-                &danger_reason
+    let reason = if danger_reason.is_empty() {
+        "危险动作".to_string()
+    } else {
+        danger_reason.clone()
+    };
+    if danger {
+        match approval {
+            Approval::Auto => {}
+            Approval::Deny => {
+                return Err(AbError::Policy(format!(
+                    "{}（{}）；确认要执行请加 --approve（MCP: \"approve\": true），或用 --approve gui 交给 GUI 审批",
+                    target.describe(),
+                    reason
+                )))
             }
-        )));
+            Approval::Gui => {
+                tracing::info!(target = %target.describe(), "[CLICK] gui-approval-wait");
+                crate::control::request_approval(
+                    space,
+                    &target.describe(),
+                    &reason,
+                    std::time::Duration::from_secs(60),
+                )
+                .await?;
+                tracing::info!(target = %target.describe(), "[CLICK] gui-approval-granted");
+            }
+        }
     }
 
     let x = probe.get("x").and_then(Value::as_f64).unwrap_or(0.0);

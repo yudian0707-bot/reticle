@@ -65,9 +65,9 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
     pub allowlist: Option<PathBuf>,
 
-    /// 允许危险动作（付款/删除、会提交表单的 submit/confirm/save）
-    #[arg(long, global = true)]
-    pub approve: bool,
+    /// 危险动作审批：true=直接放行，gui=等 GUI 里人工确认；不传=拒绝
+    #[arg(long, global = true, value_name = "true|gui")]
+    pub approve: Option<String>,
 
     #[command(subcommand)]
     pub cmd: Command,
@@ -290,7 +290,7 @@ struct Ctx {
     json: bool,
     launch: LaunchOptions,
     policy: Policy,
-    approve: bool,
+    approve: action::Approval,
 }
 
 impl Ctx {
@@ -341,7 +341,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
         json: cli.json,
         launch,
         policy: Policy::new(allow),
-        approve: cli.approve,
+        approve: action::Approval::from_flag(cli.approve.as_deref().unwrap_or(""))?,
     };
 
     match cli.cmd {
@@ -709,6 +709,7 @@ async fn click(ctx: &Ctx, raw_target: &str, diff: bool) -> Result<u8> {
         &target,
         session.state.snapshot_doc_id.as_deref(),
         ctx.approve,
+        &ctx.space,
     )
     .await?;
     session.touch()?;

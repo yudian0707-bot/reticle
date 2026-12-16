@@ -41,8 +41,15 @@ case "$MODE" in
     LOG_WIN_NAME=accept-s4.log
     DESC="S4"
     ;;
+  s5)
+    PS_NAME=accept-s5.ps1
+    CMD_NAME=run-accept-s5.cmd
+    TASK_NAME=AB_ACCEPT5
+    LOG_WIN_NAME=accept-s5.log
+    DESC="S5"
+    ;;
   *)
-    echo "用法: $0 [s1|s2|s3|s4]" >&2
+    echo "用法: $0 [s1|s2|s3|s4|s5]" >&2
     exit 2
     ;;
 esac

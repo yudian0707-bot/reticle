@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use serde_json::{json, Value};
 
+use crate::action::Approval;
 use crate::error::{AbError, Result};
 use crate::kernel::LaunchOptions;
 use crate::snapshot::{self, Scope};
@@ -133,7 +134,7 @@ async fn guard_after(ctx: &Ctx, session: &mut Session) -> Result<()> {
 }
 
 /// `click`：危险动作闸门在 [`action::click`] 里，`approve` 由调用方透传。
-pub async fn click(ctx: &Ctx, raw_target: &str, diff: bool, approve: bool) -> Result<Value> {
+pub async fn click(ctx: &Ctx, raw_target: &str, diff: bool, approve: Approval) -> Result<Value> {
     let target = action::Target::parse(raw_target)?;
     let mut session = ctx.session().await?;
     let outcome = action::click(
@@ -141,6 +142,7 @@ pub async fn click(ctx: &Ctx, raw_target: &str, diff: bool, approve: bool) -> Re
         &target,
         session.state.snapshot_doc_id.as_deref(),
         approve,
+        &ctx.space,
     )
     .await?;
     session.touch()?;

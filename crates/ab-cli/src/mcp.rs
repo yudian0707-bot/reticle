@@ -12,6 +12,7 @@
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use ab_core::action::Approval;
 use ab_core::agent::{self, Policy};
 use ab_core::error::{AbError, Result};
 use ab_core::kernel::LaunchOptions;
@@ -328,13 +329,12 @@ async fn call_tool(
         }
         "click" => match arg_str(&args, "target") {
             Some(target) => {
-                agent::click(
-                    &ctx,
-                    target,
-                    arg_bool(&args, "diff"),
-                    arg_bool(&args, "approve"),
-                )
-                .await
+                let approval = match args.get("approve") {
+                    Some(Value::Bool(true)) => Approval::Auto,
+                    Some(Value::String(s)) if s.eq_ignore_ascii_case("gui") => Approval::Gui,
+                    _ => Approval::Deny,
+                };
+                agent::click(&ctx, target, arg_bool(&args, "diff"), approval).await
             }
             None => Err(AbError::BadArg("click 缺少 target".to_string())),
         },
