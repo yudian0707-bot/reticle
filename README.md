@@ -84,6 +84,24 @@ logs\agent-browser.log  结构化日志（--log-json 时为 JSON Lines）
 tmp\                    Cookie 库临时副本
 ```
 
+## 仓库结构（简）
+
+```
+crates/ab-core    内核层：kernel / cdp / space / snapshot / action / agent / cookie / control / stability
+crates/ab-api     axum HTTP 服务（/health）
+crates/ab-cli     CLI `agent-browser` + MCP server + 验收用 testserver
+crates/ab-gui     tauri 2 GUI 壳（画面 / 输入 / 审批）
+scripts/          accept-22.sh（s1…s6 验收）、deploy-22.sh、各期 ps1/cmd、mcp_client.py
+docs/protocol.md  工具契约（CLI + MCP + 退出码 + 审批语义）
+reports/          S1…S6 验收报告与 S0-S6 收官总结
+skills/           Skill 源文件
+scratch/          临时诊断（.gitignore，不入库）
+```
+
+**诊断脚本约定**：临时诊断放 `scratch/`（不入库）；需要长期保留、且被验收脚本引用的放
+`scripts/` 并在本节注明用途（例如 `scripts/probe-ref-identity.js`、`scripts/probe-stability.js`
+被 `accept-s2.ps1` 读取，`tests/fixtures/busy.html` 是 S2 附加判据的夹具）。
+
 ## 排查
 
 | 现象 | 处理 |
