@@ -14,7 +14,10 @@ use clap::Parser;
 
 fn main() -> ExitCode {
     let parsed = cli::Cli::parse();
-    let _log_guard = ab_core::logging::init(if parsed.verbose { Some("debug") } else { None });
+    let _log_guard = ab_core::logging::init_with(
+        if parsed.verbose { Some("debug") } else { None },
+        parsed.log_json,
+    );
 
     let json = parsed.json;
     // `serve` / `testserver` 是常驻服务，不能套看门狗（否则到点就被杀）；其余命令都有硬上限，

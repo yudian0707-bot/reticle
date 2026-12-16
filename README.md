@@ -1,0 +1,113 @@
+# agent-browser
+
+给 AI agent 用的浏览器外壳：不自己实现渲染，直接驱动 Chrome / Edge 内核，把页面压成
+agent 能读的结构（snapshot + ref），动作走 CDP；同一套底座同时提供 **CLI**、**MCP server**
+和 **GUI 壳**（实时画面 / 人工接管 / 危险动作审批）。
+
+```text
+L0 kernel   受控内核：进程、端口、独立 user-data-dir、崩溃重启
+L1 space    多 Space：各自 profile / 端口 / pid，互不干扰
+L2 snapshot 注入脚本 + ref 表 + 紧凑文本 + 差分
+L3 action   click / type / press / scroll / wait_for / screenshot
+L4 api      CLI · MCP（12 个工具）· 安全闸门（allowlist / 审批）
+L5 gui      tauri 2 窗口：画面、输入转发、审批弹窗
+```
+
+## 快速开始
+
+```bash
+cargo build --release
+
+# 打开页面并打印结构化快照
+agent-browser --chrome "C:\Program Files\Google\Chrome\Application\chrome.exe" \
+  --space work open https://example.com
+agent-browser --space work snapshot --format text
+
+# 点 ref（ref 由 snapshot 产出；页面跳转后旧 ref 一律失效，重新快照）
+agent-browser --space work click 1000
+```
+
+`--space` 是全局参数：每个 Space = 一个内核进程 + 一个 profile 目录 + 一个调试端口，
+CLI 退出后浏览器继续存活，下一条命令复用同一个 tab。
+
+### MCP
+
+```bash
+agent-browser mcp --chrome "<chrome.exe>" --headless --space work \
+  --allow-domain example.com
+```
+
+stdio JSON-RPC，12 个工具：`open snapshot click type press scroll wait_for screenshot
+evaluate tabs spaces cdp_raw`。工具返回一段 JSON 文本；失败时 `isError=true`，
+文本里带 `error / kind / exit_code`。详见 [`docs/protocol.md`](docs/protocol.md)。
+
+### GUI
+
+```bash
+agent-browser-gui --space=work --chrome="<chrome.exe>" --port=18100
+```
+
+左 Space 列表、中实时画面（CDP screencast）、右事件日志；底部输入条与画面键鼠都会转发进页面。
+危险动作加 `--approve gui`（MCP：`"approve": "gui"`）时会弹审批框：人工点「批准」才执行，
+拒绝或 60 s 超时返回退出码 5。关掉窗口不会杀 Space。
+
+## 安全闸门
+
+- **域名 allowlist**：`--allow-domain`（可重复）或 `--allowlist <file>`。不配置 = 不限制。
+  子域自动包含；`open` 前检查，动作后还会校验落点（点链接/JS 跳转越界会被拉回 `about:blank`）。
+- **危险动作**：名字含 `pay/purchase/buy/delete/remove/支付/付款/购买/下单/删除/移除`，
+  或「会提交表单且名字含 submit/confirm/save/提交/确认/保存/发送」的控件。
+  不传 `--approve` 直接拒绝（退出码 5）；`--approve` 放行；`--approve gui` 交给 GUI 审批。
+
+## 退出码
+
+| 码 | 含义 |
+|----|------|
+| 0 | 成功 |
+| 1 | 通用错误（IO / CDP / JSON） |
+| 2 | 参数错误 |
+| 3 | 内核不可用 |
+| 4 | 元素未找到 / wait_for 超时 |
+| 5 | 安全闸门拒绝（allowlist / 危险动作未被批准） |
+
+## 数据目录
+
+`%LOCALAPPDATA%\agent-browser\`
+
+```
+spaces\<name>.json      Space 状态（pid / 端口 / ws_url / kernel 版本 …）
+spaces\<name>.lock      Space 互斥锁（含持有者 pid，可抢占过期锁）
+spaces\.launch.lock     机器级拉起锁（并发冷启动串行化）
+profiles\<name>\        内核 user-data-dir（登录态在这里）
+control\                GUI 审批通道（req-*.json / ans-*.json / gui.heartbeat）
+logs\agent-browser.log  结构化日志（--log-json 时为 JSON Lines）
+tmp\                    Cookie 库临时副本
+```
+
+## 排查
+
+| 现象 | 处理 |
+|------|------|
+| `内核不可用`（退出码 3） | `agent-browser doctor` 看内核探测；确认 `--chrome` 路径 |
+| `space new` 卡住 / 端口被占 | 看 `spaces\<name>.json` 与 `doctor`；`space close <name>` 后重试 |
+| 旧 ref 报 `ref-unknown` / `stale` | 页面换过文档：重新 `snapshot`（ref 号跨文档不复用） |
+| 点击没反应 | 元素可能是 `<input>` 而非 `<button>`；用 snapshot 给出的 ref 更稳 |
+| 危险动作被拒（5） | 确认意图后加 `--approve`，或起 GUI 用 `--approve gui` |
+| Cookie 导入 0 条 | Edge/Chrome 127+ 是 app-bound 加密，离线解不开；用 Plan B（在 Space 里登录一次，再 export/import） |
+| GUI 打不开 | 确认 WebView2 Runtime 已安装；GUI 必须在交互会话里运行（ssh 的 Session 0 起不了窗口） |
+| 日志里找不到原因 | 加 `--log-json` 后看 `logs\agent-browser.log`（每行一个 JSON） |
+
+## 验收
+
+每个里程碑都有脚本化验收（在目标机上跑真实浏览器）：
+
+```bash
+bash scripts/accept-22.sh s1   # 内核/Space/动作
+bash scripts/accept-22.sh s2   # snapshot 引擎
+bash scripts/accept-22.sh s3   # 多 Space + 登录态
+bash scripts/accept-22.sh s4   # MCP + Skill + 安全闸门
+bash scripts/accept-22.sh s5   # GUI 壳
+bash scripts/accept-22.sh s6   # 性能/稳定性/可观测性最终验收
+```
+
+报告在 `reports/S1.md` … `reports/S6.md`，所有数字都来自实机运行。

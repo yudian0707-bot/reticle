@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ab_core::action::{self, ScrollSpec, Target};
 use ab_core::agent::{self, Policy, WaitTarget};
@@ -64,6 +64,10 @@ pub struct Cli {
     /// allowlist 文件（每行一个域名，`#` 开头为注释）
     #[arg(long, global = true, value_name = "PATH")]
     pub allowlist: Option<PathBuf>,
+
+    /// 文件日志写成 JSON Lines（结构化日志，S6）
+    #[arg(long = "log-json", global = true)]
+    pub log_json: bool,
 
     /// 危险动作审批：true=直接放行，gui=等 GUI 里人工确认；不传=拒绝
     #[arg(long, global = true, value_name = "true|gui")]
@@ -184,6 +188,19 @@ pub enum Command {
         /// 走 browser 级连接（默认 page session）
         #[arg(long)]
         browser: bool,
+    },
+    /// 性能打点：动作往返 / snapshot 的 P50/P95（S6）
+    #[command(hide = true)]
+    Bench {
+        /// 每类操作重复次数
+        #[arg(long, default_value_t = 30)]
+        iterations: usize,
+        /// 页面 URL（默认本地 18095 测试站点）
+        #[arg(long)]
+        url: Option<String>,
+        /// 用来打点 click/type 的元素选择器
+        #[arg(long, default_value = "input#username")]
+        target: String,
     },
     /// MCP server（stdio JSON-RPC，S4）
     Mcp {
@@ -374,6 +391,11 @@ pub async fn run(cli: Cli) -> Result<u8> {
             params,
             browser,
         } => cdp_raw_cmd(&ctx, &method, &params, browser).await,
+        Command::Bench {
+            iterations,
+            url,
+            target,
+        } => bench_cmd(&ctx, iterations, url.as_deref(), &target).await,
         Command::Mcp { list, validate } => mcp_cmd(&ctx, list, validate).await,
         Command::TestServer { port } => crate::testserver::serve(port).await,
     }
@@ -454,6 +476,26 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
         }
     }
 
+    // GUI（审批通道）在线状态：心跳 5 秒内更新过才算在线。
+    let control_dir = ab_core::control::control_dir();
+    let gui_online = ab_core::control::gui_online(&control_dir);
+    checks.push((
+        "GUI".to_string(),
+        if gui_online { "ok" } else { "warn" },
+        format!(
+            "{}（审批通道 {}；--approve gui 依赖它）",
+            if gui_online { "在线" } else { "未运行" },
+            control_dir.display()
+        ),
+    ));
+
+    // 日志目录（结构化日志/排查用）
+    checks.push((
+        "日志目录".to_string(),
+        "ok",
+        paths::logs_dir().display().to_string(),
+    ));
+
     // HTTP 端口占用情况
     match std::net::TcpListener::bind(("127.0.0.1", 8787)) {
         Ok(_) => checks.push((
@@ -468,7 +510,10 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
         )),
     }
 
-    // 已落盘的 Space 存活情况
+    // 已落盘的 Space 存活情况；顺带核对「记录的内核版本 vs 当前探测到的版本」
+    let detected_version = detect::detect_kernel(ctx.launch.kernel_path.as_deref())
+        .ok()
+        .map(|k| k.version);
     let spaces = SpaceState::list_all();
     if spaces.is_empty() {
         checks.push(("Space".to_string(), "warn", "还没有任何 Space".to_string()));
@@ -494,6 +539,21 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
             }
         );
         checks.push((format!("Space {}", space.name), status, detail));
+        if let (Some(detected), false) = (
+            &detected_version,
+            space.kernel_version.is_empty() || space.kernel_version == "unknown",
+        ) {
+            if !detected.is_empty() && space.kernel_version != *detected {
+                checks.push((
+                    format!("Space {} 内核版本", space.name),
+                    "warn",
+                    format!(
+                        "记录 {} / 当前 {}（版本漂移，CDP 行为可能不同；必要时 space close --purge 重建）",
+                        space.kernel_version, detected
+                    ),
+                ));
+            }
+        }
     }
 
     let failed: Vec<&(String, &'static str, String)> =
@@ -897,6 +957,120 @@ async fn cdp_raw_cmd(ctx: &Ctx, method: &str, raw_params: &str, browser: bool) -
         .map_err(|e| AbError::BadArg(format!("--params 不是合法 JSON: {e}")))?;
     let value = agent::cdp_raw(&ctx.agent(), method, params, !browser).await?;
     let human = serde_json::to_string_pretty(&value["result"]).unwrap_or_default();
+    ctx.emit(value, human);
+    Ok(0)
+}
+
+/// 百分位（线性插值；样本少时就是最近的两个）。
+fn percentile(sorted: &[u128], p: f64) -> u128 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    if sorted.len() == 1 {
+        return sorted[0];
+    }
+    let rank = (p / 100.0) * (sorted.len() - 1) as f64;
+    let lo = rank.floor() as usize;
+    let hi = rank.ceil() as usize;
+    if lo == hi {
+        sorted[lo]
+    } else {
+        let w = rank - lo as f64;
+        (sorted[lo] as f64 * (1.0 - w) + sorted[hi] as f64 * w).round() as u128
+    }
+}
+
+fn summarise(mut samples: Vec<u128>) -> Value {
+    samples.sort_unstable();
+    json!({
+        "n": samples.len(),
+        "p50_ms": percentile(&samples, 50.0),
+        "p95_ms": percentile(&samples, 95.0),
+        "max_ms": samples.last().copied().unwrap_or(0),
+    })
+}
+
+/// 性能打点：每类操作在同一页面内重复 N 次，报告 P50/P95（毫秒）。
+async fn bench_cmd(ctx: &Ctx, iterations: usize, url: Option<&str>, target: &str) -> Result<u8> {
+    let url = url.unwrap_or("http://127.0.0.1:18095/");
+    let iterations = iterations.max(1);
+    let mut session = ctx.session().await?;
+    session.client.navigate(url).await?;
+    session.ensure_snapshot().await?;
+
+    let mut click = Vec::new();
+    let mut type_ms = Vec::new();
+    let mut press = Vec::new();
+    let mut scroll = Vec::new();
+    let mut evaluate = Vec::new();
+    let mut snap = Vec::new();
+
+    let click_target = Target::Selector(target.to_string());
+    let type_target = Target::Selector(target.to_string());
+    for _ in 0..iterations {
+        let t = Instant::now();
+        action::click(
+            &session.client,
+            &click_target,
+            None,
+            action::Approval::Auto,
+            &ctx.space,
+        )
+        .await?;
+        click.push(t.elapsed().as_millis());
+
+        let t = Instant::now();
+        action::type_text(&session.client, &type_target, "bench", None).await?;
+        type_ms.push(t.elapsed().as_millis());
+
+        let t = Instant::now();
+        action::press(&session.client, "Tab").await?;
+        press.push(t.elapsed().as_millis());
+
+        let t = Instant::now();
+        action::scroll(&session.client, ScrollSpec::parse("down")?).await?;
+        scroll.push(t.elapsed().as_millis());
+
+        let t = Instant::now();
+        let _ = session.client.evaluate("1 + 1").await?;
+        evaluate.push(t.elapsed().as_millis());
+
+        let t = Instant::now();
+        let _ = snapshot::capture(
+            &session.client,
+            snapshot::Options {
+                scope: Scope::Page,
+                diff: false,
+            },
+        )
+        .await?;
+        snap.push(t.elapsed().as_millis());
+    }
+    session.touch()?;
+
+    let value = json!({
+        "ok": true,
+        "space": ctx.space,
+        "url": url,
+        "iterations": iterations,
+        "ops": {
+            "click": summarise(click),
+            "type": summarise(type_ms),
+            "press": summarise(press),
+            "scroll": summarise(scroll),
+            "evaluate": summarise(evaluate),
+            "snapshot": summarise(snap),
+        },
+    });
+    let mut human = format!("bench: {iterations} 轮 @ {url}");
+    if let Some(ops) = value["ops"].as_object() {
+        for (name, stats) in ops {
+            human.push_str(&format!(
+                "\n  {name:<9} p50={} ms  p95={} ms  max={} ms",
+                stats["p50_ms"], stats["p95_ms"], stats["max_ms"]
+            ));
+        }
+    }
     ctx.emit(value, human);
     Ok(0)
 }

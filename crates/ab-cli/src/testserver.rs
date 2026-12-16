@@ -88,6 +88,20 @@ setInterval(paint, 50);
     )
 }
 
+/// 「中等页面」：约 200 个可交互节点，给 snapshot P95 打点用（不联网、可复现）。
+async fn medium() -> Html<String> {
+    let mut body = String::from(
+        "<!doctype html><meta charset=\"utf-8\"><title>medium</title><h1>medium page</h1><ul>",
+    );
+    for i in 0..180 {
+        body.push_str(&format!(
+            "<li><a href=\"/item/{i}\">item {i}</a> <button type=\"button\">act {i}</button></li>"
+        ));
+    }
+    body.push_str("</ul><input id=\"q\" name=\"q\"><input type=\"submit\" value=\"Go\"></body>");
+    Html(body)
+}
+
 async fn danger() -> Html<&'static str> {
     Html(
         "<!doctype html><meta charset=\"utf-8\"><title>danger</title>\
@@ -192,6 +206,7 @@ pub async fn serve(port: u16) -> ab_core::Result<u8> {
         .route("/", get(index))
         .route("/submit", get(submit))
         .route("/danger", get(danger))
+        .route("/medium", get(medium))
         .route("/clock", get(clock_page))
         .route("/set", get(set_cookie))
         .route("/login", get(login))

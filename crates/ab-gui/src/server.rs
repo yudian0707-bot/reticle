@@ -309,7 +309,11 @@ async fn api_typing(State(state): State<AppState>, Json(body): Json<Value>) -> R
 
 /// 前端弹窗渲染完成后回调一次；验收据此确认「弹窗真的出现了」。
 async fn api_approval_seen(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
-    let id = body.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let id = body
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if id.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
