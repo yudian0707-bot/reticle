@@ -59,6 +59,57 @@ impl SpaceLock {
         Self::acquire_at(Self::path_for(space), space)
     }
 
+    /// 非阻塞获取：拿不到（别人持着且未过期）立刻返回 `Ok(None)`。
+    /// TTL 回收器用这把锁 —— 它是周期性扫描，不该为任何 Space 阻塞等待。
+    pub fn try_acquire(space: &str) -> Result<Option<Self>> {
+        Self::try_acquire_at(Self::path_for(space), space)
+    }
+
+    /// `try_acquire` 的任意路径版本。
+    pub fn try_acquire_at(path: PathBuf, label: &str) -> Result<Option<Self>> {
+        if let Some(dir) = path.parent() {
+            paths::ensure_dir(dir)?;
+        }
+        let token = new_token();
+        let record = LockRecord {
+            pid: std::process::id(),
+            token: token.clone(),
+            at_ms: paths::now_ms(),
+        };
+        let body = serde_json::to_string(&record)?;
+        match create_new(&path, &body) {
+            Ok(()) => {
+                tracing::debug!(label, path = %path.display(), "已获取锁（非阻塞）");
+                Ok(Some(Self { path, token }))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // 持有者已死或锁已过期 → 抢占一次；否则礼貌放弃。
+                if let Some(holder) = read_record(&path) {
+                    let age = paths::now_ms().saturating_sub(holder.at_ms);
+                    if !pid_alive(holder.pid) || age > LOCK_STALE_MS {
+                        let _ = std::fs::remove_file(&path);
+                        match create_new(&path, &body) {
+                            Ok(()) => {
+                                tracing::warn!(
+                                    label,
+                                    holder_pid = holder.pid,
+                                    "锁的持有者已失效，抢占"
+                                );
+                                return Ok(Some(Self { path, token }));
+                            }
+                            Err(_) => return Ok(None),
+                        }
+                    }
+                }
+                Ok(None)
+            }
+            Err(e) => Err(AbError::Other(format!(
+                "创建锁失败 {}: {e}",
+                path.display()
+            ))),
+        }
+    }
+
     /// 锁任意路径；`label` 只用于日志/报错（机器级串行锁用它）。
     pub fn acquire_at(path: PathBuf, label: &str) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -168,9 +219,10 @@ fn new_token() -> String {
 #[cfg(test)]
 mod tests {
     //! 这些用例只碰文件系统，不起浏览器、不联网，可以在任何机器上跑。
-    //! 注意：`paths::root_dir()` 每次调用都会读 `LOCALAPPDATA`，所以下面把
-    //! 环境变量指到临时目录；所有用到它的断言都放在**同一个**测试函数里，
-    //! 避免并行执行时互相踩环境变量。
+    //! 注意：`paths::root_dir()` 每次调用都会读 `LOCALAPPDATA`/`AGENT_BROWSER_HOME`，
+    //! 所有用到它的断言都放在**同一个**测试函数里；且动环境变量的测试要过
+    //! `reaper::tests::ENV_GATE` 这把进程级闸（环境变量是全局的，并行 set/remove
+    //! 会互相踩 —— 实测：单线程全绿，并发跑 `steals_expired…` 挂在「释放后删除」）。
 
     use super::*;
     use std::io::Write;
@@ -191,8 +243,15 @@ mod tests {
 
     #[test]
     fn steals_expired_holder_and_releases_on_drop() {
+        // 与 reaper 测试串行（都在改进程级环境变量）。
+        let _gate = crate::reaper::tests::ENV_GATE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let tmp = std::env::temp_dir().join(format!("ab-lock-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
+        // root_dir() 优先读 AGENT_BROWSER_HOME（多实例隔离），不清掉的话
+        // 并行跑的 reaper 测试会把这个变量指到它自己的临时目录。
+        std::env::remove_var("AGENT_BROWSER_HOME");
         std::env::set_var("LOCALAPPDATA", &tmp);
 
         let path = SpaceLock::path_for("unit");

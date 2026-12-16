@@ -66,7 +66,7 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 - `{}` → `{"ok":true,"space","count","tabs":[{"id","url","title","current"}]}`
 
 ### `spaces`
-- CLI：`spaces`（等价 `space list`）→ `{"ok":true,"count","spaces":[{"name","pid","port","alive","tabs","uptime_ms","kernel","version","profile"}]}`
+- CLI：`spaces`（等价 `space list`）→ `{"ok":true,"count","spaces":[{"name","pid","port","alive","tabs","uptime_ms","idle_ms","kernel","version","profile"}]}`
 
 ### `cdp_raw`
 - `{"method":"Page.getLayoutMetrics","params?":{},"session?":"page|browser","space?"}`
@@ -94,6 +94,18 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 ### 危险动作
 见 `click` 一节。已知边界：词表判定，改名成「继续」的付款按钮不会拦；
 `press Enter` 触发表单提交、`evaluate` 里直接 `form.submit()` 不在闸门内。
+
+## 4b. TTL 回收（space reap）
+
+- `agent-browser space reap`：常驻回收器。空闲超过 TTL（默认 600 s，`AB_TTL_SECS` 覆盖，0/非法回默认）
+  的 Space 内核被 `taskkill /T /F` 关闭（连渲染器一起；**profile 保留**），状态文件删除
+  （`space list` 不再显示；下次 `open` 起全新内核复用旧 profile）。不做 CDP `Browser.close`：
+  reap 是纯同步进程、不建 tokio runtime，与 CDP 的异步环境隔离（见 reports/TTL.md §2）。
+- `space reap --once`：扫一轮就退出，stdout 打每行一个 Space 的处置
+  （`{"reap":"reaped|reaped_failed|cleanup_stale_state|skip_fresh|skip_locked","space","pid","idle_ms"}`）。
+- 不属于 12 工具契约，MCP 不暴露；它是部署侧的常驻进程（与 `serve`/GUI 同级）。
+- doctor 增加「TTL 回收器」检查：心跳 `reaper.heartbeat` 5 s 内更新 = ok，否则 warn（不 fail）。
+- 正在使用的 Space 持有 `spaces\<name>.lock`，回收器抢不到锁会跳过，不会杀到命令脚下的内核。
 
 ## 5. Cookie / 登录态
 

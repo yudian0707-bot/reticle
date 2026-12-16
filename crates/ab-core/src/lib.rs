@@ -20,6 +20,7 @@ pub mod lock;
 pub mod logging;
 pub mod paths;
 pub mod proc;
+pub mod reaper;
 pub mod snapshot;
 pub mod space;
 pub mod stability;

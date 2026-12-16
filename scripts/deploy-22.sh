@@ -26,9 +26,19 @@ fi
 
 ssh "$HOST" "mkdir \"$WINROOT\\target\\release\" 2>nul & mkdir \"$WINROOT\\tests\\fixtures\" 2>nul & mkdir \"$WINROOT\\scripts\" 2>nul & mkdir \"$WINROOT\\skills\\agent-browser\" 2>nul & mkdir \"$WINROOT\\docs\" 2>nul & echo dirs-ok" 2>/dev/null || true
 
-scp -q "$ROOT/target/release/agent-browser.exe"     "$HOST:$REMOTE/target/release/agent-browser.exe"
+# 直接覆盖会被锁 / 杀软扫描挡住（实测 "dest open ... Failure"，而 tasklist 里其实没有进程）。
+# 传成 .new 再 move /Y：move 在同一卷上是改名，只要目标没有被执行中的映像映射就能成功。
+scp -q "$ROOT/target/release/agent-browser.exe"     "$HOST:$REMOTE/target/release/agent-browser.new.exe" || {
+  echo "scp 失败（可能被杀软扫描占用），3 秒后重试一次" >&2; sleep 3
+  scp -q "$ROOT/target/release/agent-browser.exe"   "$HOST:$REMOTE/target/release/agent-browser.new.exe"
+}
+ssh "$HOST" "move /Y \"$WINROOT\\target\\release\\agent-browser.new.exe\" \"$WINROOT\\target\\release\\agent-browser.exe\"" >/dev/null 2>&1 || {
+  echo "move 失败：远端 exe 仍被占用（先关掉该部署根下还在跑的 CLI）" >&2; exit 1
+}
 if [ -f "$ROOT/target/release/agent-browser-gui.exe" ]; then
-  scp -q "$ROOT/target/release/agent-browser-gui.exe" "$HOST:$REMOTE/target/release/agent-browser-gui.exe"
+  # 同 CLI：传 .new 再 move，避免 GUI 进程占着映像时覆盖失败。
+  scp -q "$ROOT/target/release/agent-browser-gui.exe" "$HOST:$REMOTE/target/release/agent-browser-gui.new.exe"
+  ssh "$HOST" "move /Y \"$WINROOT\\target\\release\\agent-browser-gui.new.exe\" \"$WINROOT\\target\\release\\agent-browser-gui.exe\"" >/dev/null 2>&1 || true
 fi
 scp -q "$ROOT/tests/fixtures/form.html"          "$HOST:$REMOTE/tests/fixtures/form.html"
 scp -q "$ROOT/tests/fixtures/spa.html"           "$HOST:$REMOTE/tests/fixtures/spa.html"
@@ -48,6 +58,8 @@ scp -q "$ROOT/scripts/run-accept-s3.cmd"         "$HOST:$REMOTE/scripts/run-acce
 scp -q "$ROOT/scripts/run-accept-s4.cmd"         "$HOST:$REMOTE/scripts/run-accept-s4.cmd"
 scp -q "$ROOT/scripts/run-accept-s5.cmd"         "$HOST:$REMOTE/scripts/run-accept-s5.cmd"
 scp -q "$ROOT/scripts/run-accept-s6.cmd"         "$HOST:$REMOTE/scripts/run-accept-s6.cmd"
+scp -q "$ROOT/scripts/accept-ttl.ps1"            "$HOST:$REMOTE/scripts/accept-ttl.ps1"
+scp -q "$ROOT/scripts/run-accept-ttl.cmd"        "$HOST:$REMOTE/scripts/run-accept-ttl.cmd"
 scp -q "$ROOT/skills/agent-browser/SKILL.md"     "$HOST:$REMOTE/skills/agent-browser/SKILL.md"
 scp -q "$ROOT/scripts/run-task-22.cmd"           "$HOST:$REMOTE/scripts/run-task-22.cmd"
 scp -q "$ROOT/scripts/kill-kernels.ps1"          "$HOST:$REMOTE/scripts/kill-kernels.ps1"

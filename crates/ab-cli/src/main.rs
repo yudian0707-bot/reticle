@@ -24,24 +24,47 @@ fn main() -> ExitCode {
     // 保证「再糟也会结束并说清卡在哪一步」，而不是像之前那样 40 秒没输出然后挂死。
     let is_serve = matches!(
         parsed.cmd,
-        cli::Command::Serve { .. } | cli::Command::TestServer { .. } | cli::Command::Mcp { .. }
+        cli::Command::Serve { .. }
+            | cli::Command::TestServer { .. }
+            | cli::Command::Mcp { .. }
+            | cli::Command::Space {
+                action: cli::SpaceAction::Reap { .. },
+            }
     );
     if !is_serve {
         ab_core::watchdog::arm(watchdog_limit(), json);
     }
 
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("初始化 tokio 运行时失败: {e}");
-            return ExitCode::from(1);
+    // `space reap` 是纯同步的阻塞扫描（文件 + taskkill + thread::sleep），不碰 CDP；
+    // main 的 tokio runtime 只为 async 命令服务，reap 完全绕开它 —— 让「同步命令」
+    // 和「异步命令」的执行环境各自干净（早期在 async 上下文里嵌套临时 runtime
+    // 发 CDP 调用，实测两种姿势都 panic：worker 线程 block_on 嵌套 /
+    // "there is no reactor running"）。reap 是常驻进程，也不套看门狗。
+    let is_reap = matches!(
+        parsed.cmd,
+        cli::Command::Space {
+            action: cli::SpaceAction::Reap { .. },
+        }
+    );
+    let runtime = if is_reap {
+        None
+    } else {
+        match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => Some(rt),
+            Err(e) => {
+                eprintln!("初始化 tokio 运行时失败: {e}");
+                return ExitCode::from(1);
+            }
         }
     };
-
-    let outcome = runtime.block_on(cli::run(parsed));
+    let outcome = if let Some(ref rt) = runtime {
+        rt.block_on(cli::run(parsed))
+    } else {
+        cli::run_reap(parsed)
+    };
 
     let code = match outcome {
         Ok(code) => u32::from(code),

@@ -30,6 +30,19 @@ agent-browser --space work click 1000
 `--space` 是全局参数：每个 Space = 一个内核进程 + 一个 profile 目录 + 一个调试端口，
 CLI 退出后浏览器继续存活，下一条命令复用同一个 tab。
 
+### TTL 回收（空闲内核自动关闭）
+
+常驻跑一个回收器，空闲超过 TTL 的 Space 内核被关闭（taskkill 整棵树），
+profile 保留、下次 `open` 自动重启内核；不设的话多 Space 的常驻内存会一直涨（3 Space ≈ 2.4 GB）：
+
+```bash
+agent-browser space reap                  # 常驻（默认 TTL 600s，AB_TTL_SECS 覆盖）
+agent-browser space reap --once           # 扫一轮就退出（排查/验收用）
+agent-browser space list                  # idle 字段 = 距上次使用多久
+```
+
+reaper 只回收**空闲**的 Space：正在被命令使用的 Space 持有锁，回收器抢不到就跳过。
+
 ### MCP
 
 ```bash
@@ -78,6 +91,7 @@ agent-browser-gui --space=work --chrome="<chrome.exe>" --port=18100
 spaces\<name>.json      Space 状态（pid / 端口 / ws_url / kernel 版本 …）
 spaces\<name>.lock      Space 互斥锁（含持有者 pid，可抢占过期锁）
 spaces\.launch.lock     机器级拉起锁（并发冷启动串行化）
+reaper.heartbeat        TTL 回收器心跳（5 s 内更新 = 在线，doctor 检查）
 profiles\<name>\        内核 user-data-dir（登录态在这里）
 control\                GUI 审批通道（req-*.json / ans-*.json / gui.heartbeat）
 logs\agent-browser.log  结构化日志（--log-json 时为 JSON Lines）
@@ -87,7 +101,7 @@ tmp\                    Cookie 库临时副本
 ## 仓库结构（简）
 
 ```
-crates/ab-core    内核层：kernel / cdp / space / snapshot / action / agent / cookie / control / stability
+crates/ab-core    内核层：kernel / cdp / space / snapshot / action / agent / cookie / control / stability / reaper
 crates/ab-api     axum HTTP 服务（/health）
 crates/ab-cli     CLI `agent-browser` + MCP server + 验收用 testserver
 crates/ab-gui     tauri 2 GUI 壳（画面 / 输入 / 审批）

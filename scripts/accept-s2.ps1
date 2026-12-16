@@ -345,9 +345,19 @@ foreach ($site in $sites) {
         $noDead = ([int]$v1.dead -eq 0) -and ([int]$v2.dead -eq 0)
         $sameDoc = ([string]$v1.docId -eq [string]$v2.docId)
         $sameEpoch = ([int]$v1.epoch -eq [int]$v2.epoch)
-        # 两次快照都要和引擎自己算的 stats.refs 对上（否则快照和探针看的不是一回事）
-        $agree1 = ([int]$s1.Json.stats.refs -eq [int]$v1.refs)
-        $agree2 = ([int]$s2.Json.stats.refs -eq [int]$v2.refs)
+        # 快照要和引擎自己算的 ref 表对上 —— 但**不能要求数量相等**：snapshot 与随后的
+        # 探针是两次独立的 JS 执行，动态页（bing 搜索页在加载尾部还会追加元素）中间会长元素。
+        # 正确的自洽性断言：「快照里出现过的每个 ref，探针的 ref 表里都必须有」。
+        # 探针多出来的（比快照新的元素）不算漂移，但快照有、探针没有 = 看的不是一回事。
+        # 实测（S2 §13）：bing 的数量会 73→75 抖动，数量相等会稳定误判。
+        $snapRefs1 = @($s1.Json.nodes | Where-Object { $_.ref } | ForEach-Object { [string]$_.ref })
+        $snapRefs2 = @($s2.Json.nodes | Where-Object { $_.ref } | ForEach-Object { [string]$_.ref })
+        $mapIds1 = @(([string]$v1.map).Split(',') | Where-Object { $_ } | ForEach-Object { $_.Split(':')[0] })
+        $mapIds2 = @(([string]$v2.map).Split(',') | Where-Object { $_ } | ForEach-Object { $_.Split(':')[0] })
+        $agree1 = ($snapRefs1.Count -eq [int]$s1.Json.stats.refs) -and
+                  (@($snapRefs1 | Where-Object { $mapIds1 -notcontains $_ }).Count -eq 0)
+        $agree2 = ($snapRefs2.Count -eq [int]$s2.Json.stats.refs) -and
+                  (@($snapRefs2 | Where-Object { $mapIds2 -notcontains $_ }).Count -eq 0)
         # 交集里的每个 ref 必须仍然指向同一个元素（身份令牌相同）
         $m1 = ConvertFrom-RefMap ([string]$v1.map)
         $m2 = ConvertFrom-RefMap ([string]$v2.map)

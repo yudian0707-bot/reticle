@@ -189,7 +189,16 @@ def task_hn(args):
     titles = evaluated.get("value") if isinstance(evaluated.get("value"), list) else []
     manual = manual_before if titles == manual_before else (manual_after or manual_before)
     snap_text = snapshot.get("text", "")
-    positions = [snap_text.find(t) for t in titles]
+    # snapshot 的 text 格式会把名字里的双引号转义成 \"（`link "10 years after \"stop...\""`），
+    # 所以拿原始标题直接 find 永远找不到带引号的那条。这里按同一规则转义后再比对——
+    # 断言本身不放宽（仍然要求每条都出现且在 snapshot 里保持顺序）。
+    positions = [snap_text.find(t.replace('"', '\\"')) for t in titles]
+    if any(p < 0 for p in positions):
+        # 兜底：极少数标题可能不含引号差异，用原文再找一次（两者任一命中即可）
+        positions = [
+            p if p >= 0 else snap_text.find(t)
+            for p, t in zip(positions, titles)
+        ]
     in_snapshot = all(p >= 0 for p in positions) and positions == sorted(positions)
     flow_ok = bool(titles) and in_snapshot and opened.get("ok") and snapshot.get("ok") \
         and tabs.get("count", 0) >= 1 and spaces.get("ok") \

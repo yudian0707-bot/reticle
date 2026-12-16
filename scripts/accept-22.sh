@@ -55,8 +55,15 @@ case "$MODE" in
     LOG_WIN_NAME=accept-s6.log
     DESC="S6"
     ;;
+  ttl)
+    PS_NAME=accept-ttl.ps1
+    CMD_NAME=run-accept-ttl.cmd
+    TASK_NAME=AB_ACCEPTTTL
+    LOG_WIN_NAME=accept-ttl.log
+    DESC="TTL 回收"
+    ;;
   *)
-    echo "用法: $0 [s1|s2|s3|s4|s5|s6]" >&2
+    echo "用法: $0 [s1|s2|s3|s4|s5|s6|ttl]" >&2
     exit 2
     ;;
 esac
@@ -91,7 +98,7 @@ if [ "${SKIP_DEPLOY:-0}" != "1" ]; then
   echo "== 清本部署根自己的残留（不碰别人的 CLI / 内核）"
   scp -q "$ROOT/scripts/kill-kernels.ps1" "$HOST:$REMOTE/scripts/kill-kernels.ps1"
   # -Root 限定在本次部署根：同一台机器上另一会话的 CLI/内核不会被误杀。
-  ssh "$HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File $WINROOT\\\\scripts\\\\kill-kernels.ps1 -Root \"$WINROOT\" -Spaces accept-s1,accept-s2,accept,accept-s3,accept-s4,accept-s5,accept-s6,s3a,s3b,s3c,s5gui,s6" 2>&1 | gbk | tr -d '\r'
+  ssh "$HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File $WINROOT\\\\scripts\\\\kill-kernels.ps1 -Root \"$WINROOT\" -Spaces accept-s1,accept-s2,accept,accept-s3,accept-s4,accept-s5,accept-s6,s3a,s3b,s3c,s5gui,s6,ttla,ttlb,ttlc,ttlsmoke" 2>&1 | gbk | tr -d '\r'
   bash "$ROOT/scripts/deploy-22.sh" || { echo "部署失败，停止"; exit 1; }
 fi
 scp -q "$ROOT/scripts/$CMD_NAME" "$HOST:$REMOTE/scripts/$CMD_NAME" || exit 1

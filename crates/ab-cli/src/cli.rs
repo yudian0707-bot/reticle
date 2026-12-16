@@ -236,8 +236,16 @@ pub enum SpaceAction {
         #[arg(long, value_name = "SPACE")]
         copy_from: Option<String>,
     },
-    /// 列出所有 Space：pid / 端口 / 标签数 / 运行时长
+    /// 列出所有 Space：pid / 端口 / 标签数 / 运行时长 / 空闲时长
     List,
+    /// TTL 回收器（常驻）：空闲超过 TTL 的 Space 内核被关掉，profile 保留。
+    /// 隐藏命令：部署侧用 `AB_TTL_SECS=<秒> agent-browser space reap` 常驻启动，不进 agent 契约。
+    #[command(hide = true)]
+    Reap {
+        /// 只跑一轮就退出（验收/排查用）；缺省为常驻循环
+        #[arg(long)]
+        once: bool,
+    },
     /// 关闭 Space（杀掉内核进程树；默认保留 profile 里的登录态）
     Close {
         /// Space 名
@@ -340,6 +348,19 @@ impl Ctx {
 }
 
 /// 解析全局参数并分发子命令。
+/// `space reap` 的同步入口：main.rs 对 reap **不建 tokio runtime**，
+/// 因为 reaper 的关闭路径自己建临时 runtime 发 `Browser.close`，在外层 runtime
+/// 的 async 上下文里再嵌套 runtime 会 panic（两种姿势都实测炸过）。
+/// 其余命令走 [`run`]（async，正常 runtime）。
+pub fn run_reap(cli: Cli) -> Result<u8> {
+    match cli.cmd {
+        Command::Space {
+            action: SpaceAction::Reap { once },
+        } => space_reap(once),
+        _ => unreachable!("main.rs 只把 space reap 路由到这里"),
+    }
+}
+
 pub async fn run(cli: Cli) -> Result<u8> {
     let launch = LaunchOptions {
         kernel_path: cli.chrome.clone(),
@@ -494,6 +515,29 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
         "日志目录".to_string(),
         "ok",
         paths::logs_dir().display().to_string(),
+    ));
+
+    // TTL 回收器：心跳文件 reaper.heartbeat 5 秒内更新过 = 在跑。没跑只是 warn ——
+    // 单机手工场景下可以不用回收器，验收/部署场景由部署脚本负责拉起。
+    let ttl_secs = ab_core::reaper::ttl_from_env().as_secs();
+    let reaper_hb = paths::root_dir().join("reaper.heartbeat");
+    let hb_age = std::fs::metadata(&reaper_hb)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(u64::MAX);
+    let reaper_online = hb_age < 5;
+    checks.push((
+        "TTL 回收器".to_string(),
+        if reaper_online { "ok" } else { "warn" },
+        if reaper_online {
+            format!("在线（TTL={ttl_secs}s，心跳 {}s 前）", hb_age)
+        } else {
+            format!(
+                "未运行（`agent-browser space reap` 常驻进程负责回收空闲内核；TTL={ttl_secs}s）"
+            )
+        },
     ));
 
     // HTTP 端口占用情况
@@ -1094,6 +1138,7 @@ async fn space_cmd(ctx: &Ctx, action: SpaceAction) -> Result<u8> {
     match action {
         SpaceAction::New { name, copy_from } => space_new(ctx, &name, copy_from.as_deref()).await,
         SpaceAction::List => space_list(ctx).await,
+        SpaceAction::Reap { once } => space_reap(once),
         SpaceAction::Close { name, purge } => space_close(&name, purge).await,
     }
 }
@@ -1192,6 +1237,7 @@ async fn space_list(ctx: &Ctx) -> Result<u8> {
             None
         };
         let uptime_ms = now.saturating_sub(state.created_at_ms);
+        let idle = ab_core::reaper::idle_ms(&state, now);
         rows.push(json!({
             "name": state.name,
             "pid": state.pid,
@@ -1200,6 +1246,8 @@ async fn space_list(ctx: &Ctx) -> Result<u8> {
             "tabs": tabs,
             "uptime_ms": uptime_ms,
             "uptime": human_uptime(uptime_ms),
+            "idle_ms": idle,
+            "idle": human_uptime(idle),
             "kernel": state.kernel_kind,
             "version": state.kernel_version,
             "profile": state.user_data_dir,
@@ -1235,6 +1283,45 @@ async fn space_list(ctx: &Ctx) -> Result<u8> {
         );
     }
     Ok(0)
+}
+
+/// TTL 回收器：`--once` 单轮扫描（验收断言用），缺省常驻（每 [`ab_core::reaper::SCAN_INTERVAL`] 一轮）。
+/// 是常驻服务，main.rs 已把它列进看门狗豁免名单。
+fn space_reap(once: bool) -> Result<u8> {
+    let ttl = ab_core::reaper::ttl_from_env();
+    if once {
+        // --once 是给验收/排查用的：这一轮每个 Space 的处置都要可见（skip_* 也是证据）。
+        let outcomes = ab_core::reaper::reap_pass(ttl)?;
+        print_reap_outcomes(&outcomes, true);
+        return Ok(0);
+    }
+    let started = std::time::Instant::now();
+    println!(
+        "agent-browser space reap · TTL={}s · 扫描间隔={}s · 数据目录 {}",
+        ttl.as_secs(),
+        ab_core::reaper::SCAN_INTERVAL.as_secs(),
+        paths::root_dir().display()
+    );
+    ab_core::reaper::run_forever(ttl, |outcomes| {
+        print_reap_outcomes(outcomes, true);
+    })?;
+    tracing::debug!(elapsed = ?started.elapsed(), "reaper 退出");
+    Ok(0)
+}
+
+/// 打印一轮处置结果：只报 `reaped*` / `cleanup_stale_state`（skip_* 属于正常无操作，
+/// 常驻模式下打出来只会刷屏；`--once` 模式由调用方决定要不要全部展开）。
+fn print_reap_outcomes(outcomes: &[ab_core::reaper::ReapOutcome], show_all: bool) {
+    for o in outcomes {
+        let interesting = o.action != "skip_fresh" && o.action != "skip_locked";
+        if !interesting && !show_all {
+            continue;
+        }
+        println!(
+            "{{\"reap\":\"{}\",\"space\":\"{}\",\"pid\":{},\"idle_ms\":{}}}",
+            o.action, o.name, o.pid, o.idle_ms
+        );
+    }
 }
 
 async fn space_close(name: &str, purge: bool) -> Result<u8> {
