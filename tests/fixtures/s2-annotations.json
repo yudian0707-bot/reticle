@@ -1,0 +1,82 @@
+{
+  "_说明": [
+    "S2 判据 2 的『必须出现的关键可交互元素』人工标注。",
+    "匹配规则：role 必须完全相等；name 默认精确相等（大小写/空白归一后），match=contains 时按包含判定。",
+    "标注准则是『人类会认为这页面上关键的东西』，不是『引擎现在输出什么』——",
+    "所以标注里刻意包含登录/搜索/主导航这类入口，引擎漏采就要被判不合格。",
+    "example.com 单独说明：该站现在只有一个 <a>（Learn more）＋ 六段多语言正文，",
+    "结构上凑不出 10 个可交互元素，因此把『全部可交互元素 + 全部正文文本块』一起标注（7 项），",
+    "召回率仍按 hits/total 计算（这已经是对该站的全集）。"
+  ],
+  "sites": {
+    "example": [
+      { "role": "link", "name": "Learn more" },
+      { "role": "text", "name": "该域名仅用于文档示例", "match": "contains" },
+      { "role": "text", "name": "This domain is for use in documentation examples", "match": "contains" },
+      { "role": "text", "name": "هذا النطاق مُخصص للاستخدام", "match": "contains" },
+      { "role": "text", "name": "usage de ce domaine est réservé", "match": "contains" },
+      { "role": "text", "name": "Данный домен предназначен", "match": "contains" },
+      { "role": "text", "name": "Este dominio está destinado", "match": "contains" }
+    ],
+    "hackernews": [
+      { "role": "link", "name": "Hacker News" },
+      { "role": "link", "name": "new" },
+      { "role": "link", "name": "past" },
+      { "role": "link", "name": "comments" },
+      { "role": "link", "name": "ask" },
+      { "role": "link", "name": "show" },
+      { "role": "link", "name": "jobs" },
+      { "role": "link", "name": "submit" },
+      { "role": "link", "name": "login" },
+      { "role": "link", "name": "More" },
+      { "role": "link", "name": "upvote" },
+      { "role": "textbox", "name": "q" }
+    ],
+    "wikipedia": [
+      { "role": "link", "name": "跳转到内容" },
+      { "role": "searchbox", "name": "搜索维基百科" },
+      { "role": "button", "name": "搜索" },
+      { "role": "link", "name": "资助维基百科" },
+      { "role": "link", "name": "创建账号" },
+      { "role": "link", "name": "登录" },
+      { "role": "link", "name": "首页" },
+      { "role": "link", "name": "讨论" },
+      { "role": "link", "name": "查看源代码" },
+      { "role": "link", "name": "查看历史" },
+      { "role": "link", "name": "分类" },
+      { "role": "link", "name": "主题" },
+      { "role": "link", "name": "求助" },
+      { "role": "link", "name": "沙盒" }
+    ],
+    "bing": [
+      { "role": "button", "name": "跳至内容" },
+      { "role": "link", "name": "返回到必应搜索" },
+      { "role": "textbox", "name": "在此处输入你的搜索", "match": "contains" },
+      { "role": "button", "name": "搜索" },
+      { "role": "button", "name": "语音搜索" },
+      { "role": "button", "name": "使用图像搜索" },
+      { "role": "link", "name": "AI 模式" },
+      { "role": "link", "name": "全部" },
+      { "role": "link", "name": "Web" },
+      { "role": "link", "name": "图片" },
+      { "role": "link", "name": "视频" },
+      { "role": "link", "name": "地图" },
+      { "role": "link", "name": "资讯" },
+      { "role": "button", "name": "更多" }
+    ],
+    "github": [
+      { "role": "link", "name": "Skip to content" },
+      { "role": "textbox", "name": "Username or email address" },
+      { "role": "textbox", "name": "Password" },
+      { "role": "link", "name": "Forgot password?" },
+      { "role": "button", "name": "Sign in" },
+      { "role": "link", "name": "Create an account" },
+      { "role": "link", "name": "Terms" },
+      { "role": "link", "name": "Privacy" },
+      { "role": "link", "name": "Docs" },
+      { "role": "link", "name": "Contact GitHub Support" },
+      { "role": "button", "name": "Manage cookies" },
+      { "role": "button", "name": "Do not share my personal information" }
+    ]
+  }
+}

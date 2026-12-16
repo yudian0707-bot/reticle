@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>agent-browser SPA 夹具</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 32px; }
+    nav a { margin-right: 16px; }
+    section { margin-top: 24px; }
+    button { padding: 8px 18px; }
+  </style>
+</head>
+<body>
+  <h1>agent-browser SPA 夹具</h1>
+
+  <!--
+    这个夹具专门用来验「SPA 路由切换后旧 ref 必须失效」。
+
+    关键设计：两个视图**始终都在 DOM 里**，路由切换只切 hidden，
+    所以旧 ref 指向的按钮并没有被移除 —— 一个「只按 ref 号找元素」的实现
+    会照旧点到它（而且是个隐藏元素），这正是要防的误点。
+    两个视图的按钮**同名**（都叫「提交」），进一步保证「按名字猜替身」也会点错。
+  -->
+  <nav>
+    <a href="#/home" data-route="#/home">首页</a>
+    <a href="#/settings" data-route="#/settings">设置</a>
+  </nav>
+
+  <section id="view-home">
+    <h2>首页视图</h2>
+    <button class="submit" onclick="window.__clicks.home += 1">提交</button>
+  </section>
+
+  <section id="view-settings" hidden>
+    <h2>设置视图</h2>
+    <button class="submit" onclick="window.__clicks.settings += 1">提交</button>
+  </section>
+
+  <p id="route"></p>
+
+  <script>
+    window.__clicks = { home: 0, settings: 0 };
+
+    function render(route) {
+      var isSettings = String(route).indexOf('settings') >= 0;
+      document.getElementById('view-home').hidden = isSettings;
+      document.getElementById('view-settings').hidden = !isSettings;
+      document.getElementById('route').textContent = 'route:' + (isSettings ? 'settings' : 'home');
+    }
+
+    // 真 SPA 路由：pushState 不会触发任何事件，也没有整页加载
+    document.addEventListener('click', function (ev) {
+      var a = ev.target && ev.target.closest ? ev.target.closest('a[data-route]') : null;
+      if (!a) return;
+      ev.preventDefault();
+      var route = a.getAttribute('data-route');
+      history.pushState({ route: route }, '', route);
+      render(route);
+    });
+
+    window.addEventListener('popstate', function (ev) {
+      render((ev.state && ev.state.route) || location.hash || '#/home');
+    });
+
+    render(location.hash || '#/home');
+  </script>
+</body>
+</html>

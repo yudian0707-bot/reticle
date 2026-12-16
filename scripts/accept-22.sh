@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# 一条命令跑完一期验收：部署 → 注册/触发交互会话里的计划任务 → 轮询日志 → 打印结果。
+#
+# 为什么不用 `ssh host "agent-browser ..."` 直接在 ssh 会话里跑：
+# ssh 进来的是**非交互会话**（session 0），GUI 内核（Edge/Chrome）在里面起不来窗口，
+# CDP 也不稳定。所以验收交给 schtasks /IT（/IT = 只在 yudia 已登录的交互会话里运行）。
+#
+# 用法：
+#   bash scripts/accept-22.sh            # S1 验收（五条判据）
+#   bash scripts/accept-22.sh s2         # S2 验收（四条判据 + 三条附加项）
+#   SKIP_DEPLOY=1 bash scripts/accept-22.sh s2
+set -uo pipefail
+
+MODE=${1:-s1}
+case "$MODE" in
+  s1)
+    PS_NAME=accept-s1.ps1
+    CMD_NAME=run-accept-22.cmd
+    TASK_NAME=AB_ACCEPT
+    LOG_WIN_NAME=accept.log
+    DESC="S1"
+    ;;
+  s2)
+    PS_NAME=accept-s2.ps1
+    CMD_NAME=run-accept-s2.cmd
+    TASK_NAME=AB_ACCEPT2
+    LOG_WIN_NAME=accept-s2.log
+    DESC="S2"
+    ;;
+  *)
+    echo "用法: $0 [s1|s2]" >&2
+    exit 2
+    ;;
+esac
+
+HOST=${HOST:-yudia@192.168.3.22}
+REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser}
+WINROOT=${WINROOT:-C:\\Users\\yudia\\projects\\agent-browser}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+# .22 的默认 shell 是 cmd.exe，中文输出是 GBK；用 -c 吞掉转换不了的残字节，
+# 避免 iconv 在截断的多字节字符上直接失败。
+gbk() { iconv -c -f GBK -t UTF-8 2>/dev/null; }
+
+if [ "${SKIP_DEPLOY:-0}" != "1" ]; then
+  # .22 上还在跑的 agent-browser.exe / 内核会锁住文件导致 scp 失败，先杀干净。
+  echo "== 清 .22 上的残留进程"
+  ssh "$HOST" "taskkill /IM agent-browser.exe /F & taskkill /IM msedge.exe /T /F & echo killed" 2>&1 | gbk | tr -d '\r'
+  bash "$ROOT/scripts/deploy-22.sh" || { echo "部署失败，停止"; exit 1; }
+fi
+scp -q "$ROOT/scripts/$CMD_NAME" "$HOST:$REMOTE/scripts/$CMD_NAME" || exit 1
+
+echo "== 触发计划任务 $TASK_NAME（/IT，交互会话，跑 $PS_NAME）"
+ssh "$HOST" "schtasks /Create /TN $TASK_NAME /TR \"$WINROOT\\scripts\\$CMD_NAME\" /SC ONCE /ST 23:59 /SD 2099/12/31 /IT /RL HIGHEST /F && schtasks /Run /TN $TASK_NAME" 2>&1 | gbk | tr -d '\r'
+
+LOG_WIN="$WINROOT\\$LOG_WIN_NAME"
+for i in $(seq 1 90); do
+  sleep 10
+  out=$(ssh "$HOST" "if exist \"$LOG_WIN\" (type \"$LOG_WIN\") else (echo NO_LOG_YET)" 2>/dev/null | gbk | tr -d '\r')
+  if printf '%s' "$out" | grep -q "^EXITCODE="; then
+    printf '%s\n' "$out"
+    if printf '%s' "$out" | grep -q "^EXITCODE=0"; then
+      echo "== $DESC 验收：全部判据通过"
+      exit 0
+    fi
+    echo "== $DESC 验收：至少一条判据失败（见上）"
+    exit 1
+  fi
+  printf '…等待验收完成（%s/90）\n' "$i"
+done
+
+echo "== 超时：$LOG_WIN_NAME 15 分钟内没有出现 EXITCODE 行"
+ssh "$HOST" "if exist \"$LOG_WIN\" (type \"$LOG_WIN\") else (echo NO_LOG)" 2>&1 | gbk | tr -d '\r'
+exit 1

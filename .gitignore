@@ -1,0 +1,7 @@
+target/
+*.exe
+*.pdb
+*.log
+tmp/
+.tmp/
+scratch/

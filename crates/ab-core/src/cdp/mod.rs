@@ -1,0 +1,313 @@
+//! 自写 CDP 客户端。
+//!
+//! 只用 `tokio-tungstenite` + `serde_json::Value`，不依赖 `chromiumoxide`，
+//! 避免 CDP 定义漂移带来的版本风险（见 `docs/spec-s0-s1.md`）。
+
+pub mod protocol;
+pub mod transport;
+
+use serde_json::{json, Value};
+
+use crate::error::{AbError, Result};
+use protocol::{TargetInfo, VersionInfo};
+use transport::CdpTransport;
+
+/// 页面就绪轮询的间隔与上限。
+const READY_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+/// 导航失败后的重试次数（含首次）。
+const NAVIGATE_ATTEMPTS: u32 = 2;
+/// 两次导航尝试之间的间隔。
+const NAVIGATE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// 内置页 / 扩展页（`edge://`、`chrome-extension://` 等）：不是我们打开的网页。
+fn is_internal_page(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    [
+        "edge://",
+        "chrome://",
+        "chrome-extension://",
+        "chrome-untrusted://",
+        "chrome-error://",
+        "devtools://",
+        "extension://",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+/// 一个已 attach 到某个 page target 的 CDP 会话。
+pub struct CdpClient {
+    transport: CdpTransport,
+    session_id: String,
+    target_id: String,
+    ws_url: String,
+}
+
+impl CdpClient {
+    /// 连接 browser 级 WebSocket。此时还没有 page session。
+    pub async fn connect(ws_url: &str) -> Result<Self> {
+        let transport = CdpTransport::connect(ws_url).await?;
+        Ok(Self {
+            transport,
+            session_id: String::new(),
+            target_id: String::new(),
+            ws_url: ws_url.to_string(),
+        })
+    }
+
+    /// 连接并 attach 到一个 page target。
+    ///
+    /// `prefer_target` 命中时复用该 target（保证跨 CLI 进程操作的是同一个 tab），
+    /// 否则挑第一个 page target；一个都没有就新建。
+    pub async fn connect_page(ws_url: &str, prefer_target: Option<&str>) -> Result<Self> {
+        let mut client = Self::connect(ws_url).await?;
+        client.attach_page(prefer_target).await?;
+        Ok(client)
+    }
+
+    /// 当前 ws 地址。
+    pub fn ws_url(&self) -> &str {
+        &self.ws_url
+    }
+
+    /// 当前 page target id。
+    pub fn target_id(&self) -> &str {
+        &self.target_id
+    }
+
+    /// 当前 session id。
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    /// browser 级命令（不带 sessionId）。
+    pub async fn browser_call(&self, method: &str, params: Value) -> Result<Value> {
+        self.transport.call(method, params, None).await
+    }
+
+    /// page 级命令（带 sessionId）。
+    pub async fn page_call(&self, method: &str, params: Value) -> Result<Value> {
+        if self.session_id.is_empty() {
+            return Err(AbError::cdp(format!(
+                "尚未 attach page target，无法调用 {method}"
+            )));
+        }
+        let sid = self.session_id.clone();
+        self.transport.call(method, params, Some(&sid)).await
+    }
+
+    /// 订阅 CDP 事件（例如 `Page.loadEventFired`）。
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Value> {
+        self.transport.subscribe()
+    }
+
+    /// 选取并 attach page target，然后 `Page/Runtime/DOM.enable`。
+    ///
+    /// 选 tab 的顺序：上次记录的 target → `about:blank`（我们自己拉起的那个空页）
+    /// → 第一个不是内置页/扩展页的 tab → 第一个 page → 新建。
+    /// 不能只看「第一个 page」：机器上装了扩展时（.22 的 profile 里就有被策略装上的扩展），
+    /// 内核重启后可能已经存在扩展页 tab，直接 attach 后会把页面操作做到扩展页上。
+    pub async fn attach_page(&mut self, prefer_target: Option<&str>) -> Result<()> {
+        let targets = self.list_targets().await?;
+        let pages: Vec<&TargetInfo> = targets.iter().filter(|t| t.kind == "page").collect();
+
+        let chosen = prefer_target
+            .and_then(|want| pages.iter().find(|t| t.target_id == want).copied())
+            .or_else(|| {
+                pages
+                    .iter()
+                    .find(|t| t.url.trim().eq_ignore_ascii_case("about:blank"))
+                    .copied()
+            })
+            .or_else(|| pages.iter().find(|t| !is_internal_page(&t.url)).copied())
+            .or_else(|| pages.first().copied())
+            .map(|t| t.target_id.clone());
+
+        let target_id = match chosen {
+            Some(id) => id,
+            None => self.create_target("about:blank").await?,
+        };
+
+        let attached = self
+            .browser_call(
+                "Target.attachToTarget",
+                json!({"targetId": target_id, "flatten": true}),
+            )
+            .await?;
+        let session_id = protocol::parse_session_id(&attached).ok_or_else(|| {
+            AbError::cdp(format!("attach target {target_id} 后没有拿到 sessionId"))
+        })?;
+
+        self.target_id = target_id;
+        self.session_id = session_id;
+
+        // spec 第 5 步：Page.enable / Runtime.enable / DOM.enable
+        self.page_call("Page.enable", Value::Null).await?;
+        self.page_call("Runtime.enable", Value::Null).await?;
+        self.page_call("DOM.enable", Value::Null).await?;
+        // 让受控 tab 处于前台，保证截图与输入稳定。
+        let _ = self.page_call("Page.bringToFront", Value::Null).await;
+
+        tracing::debug!(target_id = %self.target_id, session_id = %self.session_id, "已 attach page target");
+        Ok(())
+    }
+
+    /// 列出所有 target。
+    pub async fn list_targets(&self) -> Result<Vec<TargetInfo>> {
+        let result = self.browser_call("Target.getTargets", Value::Null).await?;
+        Ok(protocol::parse_targets(&result))
+    }
+
+    /// 新建一个 page target。
+    pub async fn create_target(&self, url: &str) -> Result<String> {
+        let result = self
+            .browser_call("Target.createTarget", json!({"url": url}))
+            .await?;
+        result
+            .get("targetId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| AbError::cdp("Target.createTarget 未返回 targetId"))
+    }
+
+    /// 浏览器版本信息（`Browser.getVersion`）。
+    pub async fn browser_version(&self) -> Result<VersionInfo> {
+        let result = self.browser_call("Browser.getVersion", Value::Null).await?;
+        Ok(serde_json::from_value(result)?)
+    }
+
+    /// 内核**主进程**的 pid（`SystemInfo.getProcessInfo` 里 `type == "browser"` 那条）。
+    ///
+    /// 为什么不能直接用 spawn 返回的 pid：Edge 的 `msedge.exe` 有时只是启动器，
+    /// 拉起真正的主进程后自己立刻退出（实测落盘 pid 在后续操作里已不存在，
+    /// 而浏览器还活着）。拿这个 stub pid 去 `taskkill` 什么也杀不掉，
+    /// 于是「杀了但没死」→ 同 profile 再起第二个实例 → 被单实例转发 → 20s 超时。
+    /// 主进程 pid 只有 CDP 说得准。
+    pub async fn browser_process_id(&self) -> Result<u32> {
+        let result = self
+            .browser_call("SystemInfo.getProcessInfo", Value::Null)
+            .await?;
+        let infos = result
+            .get("processInfo")
+            .and_then(Value::as_array)
+            .ok_or_else(|| AbError::cdp("SystemInfo.getProcessInfo 未返回 processInfo"))?;
+        infos
+            .iter()
+            .find(|p| p.get("type").and_then(Value::as_str) == Some("browser"))
+            .and_then(|p| p.get("id").and_then(Value::as_u64))
+            .and_then(|id| u32::try_from(id).ok())
+            .ok_or_else(|| AbError::cdp("SystemInfo.getProcessInfo 里找不到 browser 进程"))
+    }
+
+    /// 在页面里执行表达式，`returnByValue`；有异常直接变成错误。
+    pub async fn evaluate(&self, expression: &str) -> Result<Value> {
+        let result = self
+            .page_call(
+                "Runtime.evaluate",
+                json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                    "awaitPromise": true,
+                    "userGesture": true,
+                    "replMode": false,
+                }),
+            )
+            .await?;
+        protocol::parse_evaluate(&result)
+    }
+
+    /// 导航到 `url`，等页面就绪，并确认内核没有渲染「错误页」。
+    ///
+    /// 失败会重试一次：内核刚启动时（或与另一个实例抢启动时）第一次导航很容易被
+    /// 打断（`net::ERR_ABORTED` 之类），表现出来就是「open 退出码 1、随后 title
+    /// 读到的是 URL 原文」——那是内核的 neterror 页把 `document.title` 设成了 URL，
+    /// 不是页面标题。重试一次能把这一类瞬时失败消掉，也避免把错误页当成成功。
+    pub async fn navigate(&self, url: &str) -> Result<()> {
+        let mut last = None;
+        for attempt in 1..=NAVIGATE_ATTEMPTS {
+            match self.navigate_once(url).await {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    tracing::warn!(attempt, url, error = %e, "导航失败");
+                    if attempt < NAVIGATE_ATTEMPTS {
+                        tokio::time::sleep(NAVIGATE_RETRY_DELAY).await;
+                    }
+                    last = Some(e);
+                }
+            }
+        }
+        Err(last.unwrap_or_else(|| AbError::cdp(format!("导航到 {url} 失败"))))
+    }
+
+    /// 单次导航：`Page.navigate` → 等就绪 → 检查是否落在内核错误页。
+    async fn navigate_once(&self, url: &str) -> Result<()> {
+        crate::watchdog::stage("导航到目标页");
+        let result = self.page_call("Page.navigate", json!({"url": url})).await?;
+        if let Some(err) = result.get("errorText").and_then(Value::as_str) {
+            return Err(AbError::cdp(format!("导航到 {url} 失败: {err}")));
+        }
+        self.wait_ready().await?;
+        self.reject_error_page(url).await
+    }
+
+    /// 内核渲染出自己的错误页（neterror）时给出明确错误。
+    ///
+    /// 不检查的话，上层会把错误页当成加载成功：它的 `document.title` 就是
+    /// 请求的 URL 原文，`snapshot` 也只能拿到「重新加载」按钮。
+    async fn reject_error_page(&self, url: &str) -> Result<()> {
+        let probe = self
+            .evaluate(
+                "(() => ({ \
+                   err: !!document.querySelector('#main-frame-error'), \
+                   title: String(document.title || ''), \
+                   href: String(location.href || '') \
+                 }))()",
+            )
+            .await?;
+        if probe.get("err").and_then(Value::as_bool) == Some(true) {
+            let title = probe.get("title").and_then(Value::as_str).unwrap_or("");
+            return Err(AbError::cdp(format!(
+                "导航到 {url} 后内核渲染了错误页（标题 \"{title}\"）：目标站点不可达或被内核拒绝"
+            )));
+        }
+        Ok(())
+    }
+
+    /// 轮询 `document.readyState` 直到 `complete`。
+    pub async fn wait_ready(&self) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+        loop {
+            match self.evaluate("document.readyState").await {
+                Ok(Value::String(state)) if state == "complete" => return Ok(()),
+                Ok(_) => {}
+                Err(e) => tracing::debug!("就绪轮询中: {e}"),
+            }
+            if tokio::time::Instant::now() >= deadline {
+                tracing::warn!("页面 readyState 未在超时内变为 complete，继续执行");
+                return Ok(());
+            }
+            tokio::time::sleep(READY_POLL_INTERVAL).await;
+        }
+    }
+
+    /// 当前页面 url / title。
+    pub async fn current_url(&self) -> Result<String> {
+        Ok(self
+            .evaluate("location.href")
+            .await?
+            .as_str()
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    /// 当前页面标题。
+    pub async fn current_title(&self) -> Result<String> {
+        Ok(self
+            .evaluate("document.title")
+            .await?
+            .as_str()
+            .unwrap_or_default()
+            .to_string())
+    }
+}

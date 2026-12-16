@@ -1,0 +1,78 @@
+//! agent-browser 命令行入口。
+//!
+//! 退出码约定见 `docs/spec-s0-s1.md`：1 通用错误，2 参数错误，3 内核不可用，4 元素未找到。
+
+mod cli;
+
+use std::io::Write;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::Parser;
+
+fn main() -> ExitCode {
+    let parsed = cli::Cli::parse();
+    let _log_guard = ab_core::logging::init(if parsed.verbose { Some("debug") } else { None });
+
+    let json = parsed.json;
+    // `serve` 是常驻服务，不能套看门狗（否则到点就被杀）；其余命令都有硬上限，
+    // 保证「再糟也会结束并说清卡在哪一步」，而不是像之前那样 40 秒没输出然后挂死。
+    let is_serve = matches!(parsed.cmd, cli::Command::Serve { .. });
+    if !is_serve {
+        ab_core::watchdog::arm(watchdog_limit(), json);
+    }
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("初始化 tokio 运行时失败: {e}");
+            return ExitCode::from(1);
+        }
+    };
+
+    let outcome = runtime.block_on(cli::run(parsed));
+
+    let code = match outcome {
+        Ok(code) => u32::from(code),
+        Err(err) => {
+            if json {
+                let payload = serde_json::json!({
+                    "ok": false,
+                    "error": err.to_string(),
+                    "kind": err.kind(),
+                    "exit_code": err.exit_code(),
+                });
+                println!("{payload}");
+            } else {
+                eprintln!("错误: {err}");
+            }
+            tracing::debug!("命令失败: {err}");
+            u32::try_from(err.exit_code()).unwrap_or(1)
+        }
+    };
+
+    // 诊断信息先落地再退出：stdout 被重定向成管道时，任何没 flush 的内容都会丢。
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    ab_core::watchdog::disarm();
+
+    // CDP 的 WebSocket 读任务会一直挂在 tokio 运行时里，正常走完 main 时运行时析构
+    // 会等这些任务，表现成 CLI「命令早就成功了却退不出来」。命令逻辑此刻已经结束，
+    // 直接结束进程，别给后台任务拖住的机会。
+    drop(runtime);
+    std::process::exit(i32::try_from(code).unwrap_or(1));
+}
+
+/// 命令硬上限：默认 [`ab_core::watchdog::DEFAULT_LIMIT_SECS`]，可用
+/// `AGENT_BROWSER_TIMEOUT_SECS` 覆盖（0 或非法值按默认处理）。
+fn watchdog_limit() -> Duration {
+    let secs = std::env::var("AGENT_BROWSER_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(ab_core::watchdog::DEFAULT_LIMIT_SECS);
+    Duration::from_secs(secs)
+}

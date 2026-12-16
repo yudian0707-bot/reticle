@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>agent-browser 表单夹具</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 32px; }
+    label { display: block; margin: 12px 0 4px; }
+    input { padding: 6px 8px; width: 260px; }
+    button { margin-top: 16px; padding: 8px 18px; }
+    #out { margin-top: 20px; padding: 10px; background: #f3f4f6; font-weight: 600; min-height: 20px; }
+    .spacer { height: 1600px; }
+  </style>
+</head>
+<body>
+  <h1>agent-browser 表单夹具</h1>
+
+  <form id="form" onsubmit="return false;">
+    <label for="name">姓名 name</label>
+    <input id="name" name="name" type="text" placeholder="name" autocomplete="off" />
+
+    <label for="email">邮箱 email</label>
+    <input id="email" name="email" type="text" placeholder="email" autocomplete="off" />
+
+    <button id="go" type="button">提交</button>
+  </form>
+
+  <div id="out"></div>
+
+  <!-- 让页面可滚动，供 scroll 动作验证 -->
+  <div class="spacer"></div>
+
+  <script>
+    // 点击后把结果写进 #out：submitted:<name>:<email>
+    document.getElementById('go').addEventListener('click', function () {
+      var name = document.getElementById('name').value;
+      var email = document.getElementById('email').value;
+      document.getElementById('out').textContent = 'submitted:' + name + ':' + email;
+    });
+  </script>
+</body>
+</html>
