@@ -5,7 +5,15 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 数据根目录：`%LOCALAPPDATA%\agent-browser`。
+///
+/// 可被 `AGENT_BROWSER_HOME` 覆盖成任意目录。存在的理由是**多实例隔离**：
+/// 同一台机器上跑验收 / 跑开发调试 / 跑别人的会话时，如果共用 profile、Space 锁和
+/// 状态文件，两边会互相抢端口、互杀内核、抢 launch 锁（实测踩过）。给每边一个
+/// 独立的 HOME，就能各跑各的互不干扰。
 pub fn root_dir() -> PathBuf {
+    if let Some(home) = std::env::var_os("AGENT_BROWSER_HOME") {
+        return PathBuf::from(home);
+    }
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
