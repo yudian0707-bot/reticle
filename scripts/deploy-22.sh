@@ -14,7 +14,7 @@ if [ ! -f "$ROOT/target/release/agent-browser.exe" ]; then
   exit 1
 fi
 
-ssh "$HOST" "mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\target\\release\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\tests\\fixtures\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\scripts\" 2>nul & echo dirs-ok" 2>/dev/null || true
+ssh "$HOST" "mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\target\\release\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\tests\\fixtures\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\scripts\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\skills\\agent-browser\" 2>nul & echo dirs-ok" 2>/dev/null || true
 
 scp -q "$ROOT/target/release/agent-browser.exe" "$HOST:$REMOTE/target/release/agent-browser.exe"
 scp -q "$ROOT/tests/fixtures/form.html"          "$HOST:$REMOTE/tests/fixtures/form.html"
@@ -23,9 +23,13 @@ scp -q "$ROOT/tests/fixtures/busy.html"          "$HOST:$REMOTE/tests/fixtures/b
 scp -q "$ROOT/scripts/accept-s1.ps1"             "$HOST:$REMOTE/scripts/accept-s1.ps1"
 scp -q "$ROOT/scripts/accept-s2.ps1"             "$HOST:$REMOTE/scripts/accept-s2.ps1"
 scp -q "$ROOT/scripts/accept-s3.ps1"             "$HOST:$REMOTE/scripts/accept-s3.ps1"
+scp -q "$ROOT/scripts/accept-s4.ps1"             "$HOST:$REMOTE/scripts/accept-s4.ps1"
+scp -q "$ROOT/scripts/mcp_client.py"             "$HOST:$REMOTE/scripts/mcp_client.py"
 scp -q "$ROOT/scripts/run-accept-22.cmd"         "$HOST:$REMOTE/scripts/run-accept-22.cmd"
 scp -q "$ROOT/scripts/run-accept-s2.cmd"         "$HOST:$REMOTE/scripts/run-accept-s2.cmd"
 scp -q "$ROOT/scripts/run-accept-s3.cmd"         "$HOST:$REMOTE/scripts/run-accept-s3.cmd"
+scp -q "$ROOT/scripts/run-accept-s4.cmd"         "$HOST:$REMOTE/scripts/run-accept-s4.cmd"
+scp -q "$ROOT/skills/agent-browser/SKILL.md"     "$HOST:$REMOTE/skills/agent-browser/SKILL.md"
 scp -q "$ROOT/scripts/run-task-22.cmd"           "$HOST:$REMOTE/scripts/run-task-22.cmd"
 scp -q "$ROOT/scripts/kill-kernels.ps1"          "$HOST:$REMOTE/scripts/kill-kernels.ps1"
 # 验收脚本里用到的 JS 片段（长表达式一律放文件，避免 Windows 命令行 quoting 问题）

@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ab_core::action::{self, ScrollSpec, Target};
+use ab_core::agent::{self, Policy, WaitTarget};
 use ab_core::cdp::CdpClient;
 use ab_core::cookie::{self, BrowserKind, Cookie, CookieFile};
 use ab_core::error::{AbError, Result};
@@ -55,6 +56,18 @@ pub struct Cli {
     /// 输出调试日志
     #[arg(long, global = true, short = 'v')]
     pub verbose: bool,
+
+    /// 允许导航的域名（可重复；自动包含子域）。不传 = 不限制
+    #[arg(long = "allow-domain", global = true, value_name = "HOST")]
+    pub allow_domain: Vec<String>,
+
+    /// allowlist 文件（每行一个域名，`#` 开头为注释）
+    #[arg(long, global = true, value_name = "PATH")]
+    pub allowlist: Option<PathBuf>,
+
+    /// 允许危险动作（付款/删除、会提交表单的 submit/confirm/save）
+    #[arg(long, global = true)]
+    pub approve: bool,
 
     #[command(subcommand)]
     pub cmd: Command,
@@ -142,9 +155,44 @@ pub enum Command {
         expression: String,
     },
     /// Space 生命周期（S3）：new / list / close
+    #[command(alias = "spaces")]
     Space {
         #[command(subcommand)]
         action: SpaceAction,
+    },
+    /// 等待元素或文本出现（S4）
+    WaitFor {
+        /// CSS 选择器
+        #[arg(long)]
+        selector: Option<String>,
+        /// 页面文本片段
+        #[arg(long)]
+        text: Option<String>,
+        /// 超时（毫秒）
+        #[arg(long, default_value_t = 10_000)]
+        timeout_ms: u64,
+    },
+    /// 列出当前 Space 的标签页（S4）
+    Tabs,
+    /// 直接转发一条 CDP 命令（S4）
+    CdpRaw {
+        /// CDP 方法名，如 Page.getLayoutMetrics
+        method: String,
+        /// JSON 对象参数（默认 {}）
+        #[arg(long, default_value = "{}")]
+        params: String,
+        /// 走 browser 级连接（默认 page session）
+        #[arg(long)]
+        browser: bool,
+    },
+    /// MCP server（stdio JSON-RPC，S4）
+    Mcp {
+        /// 只列出 12 个工具定义
+        #[arg(long)]
+        list: bool,
+        /// 用 jsonschema 校验全部工具 schema
+        #[arg(long)]
+        validate: bool,
     },
     /// Cookie：读取 Chrome/Edge 库、跨 Space 导出/导入（S3）
     Cookies {
@@ -241,9 +289,16 @@ struct Ctx {
     space: String,
     json: bool,
     launch: LaunchOptions,
+    policy: Policy,
+    approve: bool,
 }
 
 impl Ctx {
+    /// 操作层上下文（MCP 与 CLI 新命令共用）。
+    fn agent(&self) -> agent::Ctx {
+        agent::Ctx::new(self.space.clone(), self.launch.clone(), self.policy.clone())
+    }
+
     /// 输出单行 JSON。
     fn emit_json(&self, value: &Value) {
         match serde_json::to_string(value) {
@@ -274,10 +329,19 @@ pub async fn run(cli: Cli) -> Result<u8> {
         headless: cli.headless,
         ..LaunchOptions::default()
     };
+    let mut allow = cli.allow_domain.clone();
+    if let Some(path) = &cli.allowlist {
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            AbError::BadArg(format!("读不到 allowlist 文件 {}: {e}", path.display()))
+        })?;
+        allow.extend(text.lines().map(str::to_string));
+    }
     let ctx = Ctx {
         space: cli.space.clone(),
         json: cli.json,
         launch,
+        policy: Policy::new(allow),
+        approve: cli.approve,
     };
 
     match cli.cmd {
@@ -299,6 +363,18 @@ pub async fn run(cli: Cli) -> Result<u8> {
         Command::Evaluate { expression } => evaluate(&ctx, &expression).await,
         Command::Space { action } => space_cmd(&ctx, action).await,
         Command::Cookies { action } => cookies_cmd(&ctx, action).await,
+        Command::WaitFor {
+            selector,
+            text,
+            timeout_ms,
+        } => wait_for_cmd(&ctx, selector, text, timeout_ms).await,
+        Command::Tabs => tabs_cmd(&ctx).await,
+        Command::CdpRaw {
+            method,
+            params,
+            browser,
+        } => cdp_raw_cmd(&ctx, &method, &params, browser).await,
+        Command::Mcp { list, validate } => mcp_cmd(&ctx, list, validate).await,
         Command::TestServer { port } => crate::testserver::serve(port).await,
     }
 }
@@ -465,6 +541,7 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
 /// 是半成品（元素被换、ref 表对不上）。
 async fn open(ctx: &Ctx, raw_url: &str) -> Result<u8> {
     let target = ab_core::url::normalise(raw_url);
+    ctx.policy.check_url(&target)?;
     let mut session = ctx.session().await?;
     session.client.navigate(&target).await?;
     let settle = stability::wait(&session.client, stability::SettleOptions::open()).await;
@@ -631,6 +708,7 @@ async fn click(ctx: &Ctx, raw_target: &str, diff: bool) -> Result<u8> {
         &session.client,
         &target,
         session.state.snapshot_doc_id.as_deref(),
+        ctx.approve,
     )
     .await?;
     session.touch()?;
@@ -753,6 +831,84 @@ async fn evaluate(ctx: &Ctx, expression: &str) -> Result<u8> {
         human,
     );
     Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// S4：wait_for / tabs / cdp_raw / MCP
+// ---------------------------------------------------------------------------
+
+async fn wait_for_cmd(
+    ctx: &Ctx,
+    selector: Option<String>,
+    text: Option<String>,
+    timeout_ms: u64,
+) -> Result<u8> {
+    let target = match (selector, text) {
+        (Some(sel), None) => WaitTarget::Selector(sel),
+        (None, Some(text)) => WaitTarget::Text(text),
+        _ => {
+            return Err(AbError::BadArg(
+                "--selector 与 --text 必须二选一".to_string(),
+            ))
+        }
+    };
+    let value = agent::wait_for(&ctx.agent(), &target, Duration::from_millis(timeout_ms)).await?;
+    let human = format!(
+        "已出现（{} ms）：{}",
+        value["waited_ms"].as_u64().unwrap_or(0),
+        value["selector"]
+            .as_str()
+            .map(|s| format!("selector={s}"))
+            .or_else(|| value["text"].as_str().map(|t| format!("text={t:?}")))
+            .unwrap_or_default()
+    );
+    ctx.emit(value, human);
+    Ok(0)
+}
+
+async fn tabs_cmd(ctx: &Ctx) -> Result<u8> {
+    let value = agent::tabs(&ctx.agent()).await?;
+    let mut human = format!(
+        "Space `{}` 共 {} 个标签页",
+        ctx.space,
+        value["count"].as_u64().unwrap_or(0)
+    );
+    if let Some(tabs) = value["tabs"].as_array() {
+        for tab in tabs {
+            human.push_str(&format!(
+                "\n{} {:<44} {}",
+                if tab["current"].as_bool().unwrap_or(false) {
+                    "*"
+                } else {
+                    " "
+                },
+                tab["title"].as_str().unwrap_or(""),
+                tab["url"].as_str().unwrap_or("")
+            ));
+        }
+    }
+    ctx.emit(value, human);
+    Ok(0)
+}
+
+async fn cdp_raw_cmd(ctx: &Ctx, method: &str, raw_params: &str, browser: bool) -> Result<u8> {
+    let params: Value = serde_json::from_str(raw_params)
+        .map_err(|e| AbError::BadArg(format!("--params 不是合法 JSON: {e}")))?;
+    let value = agent::cdp_raw(&ctx.agent(), method, params, !browser).await?;
+    let human = serde_json::to_string_pretty(&value["result"]).unwrap_or_default();
+    ctx.emit(value, human);
+    Ok(0)
+}
+
+async fn mcp_cmd(ctx: &Ctx, list: bool, validate: bool) -> Result<u8> {
+    if list {
+        crate::mcp::print_tools(ctx.json);
+        return Ok(0);
+    }
+    if validate {
+        return crate::mcp::validate_tools();
+    }
+    crate::mcp::serve(ctx.space.clone(), ctx.launch.clone(), ctx.policy.clone()).await
 }
 
 // ---------------------------------------------------------------------------

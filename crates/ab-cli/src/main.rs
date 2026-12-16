@@ -3,6 +3,7 @@
 //! 退出码约定见 `docs/spec-s0-s1.md`：1 通用错误，2 参数错误，3 内核不可用，4 元素未找到。
 
 mod cli;
+mod mcp;
 mod testserver;
 
 use std::io::Write;
@@ -20,7 +21,7 @@ fn main() -> ExitCode {
     // 保证「再糟也会结束并说清卡在哪一步」，而不是像之前那样 40 秒没输出然后挂死。
     let is_serve = matches!(
         parsed.cmd,
-        cli::Command::Serve { .. } | cli::Command::TestServer { .. }
+        cli::Command::Serve { .. } | cli::Command::TestServer { .. } | cli::Command::Mcp { .. }
     );
     if !is_serve {
         ab_core::watchdog::arm(watchdog_limit(), json);

@@ -154,15 +154,31 @@ const CLICK_PROBE_JS: &str = r#"(() => {
   if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
   try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
   const r = el.getBoundingClientRect();
+  const tag = String(el.tagName || '');
+  const type = String(el.type || '').toLowerCase();
+  const name = String(el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 60);
+  // 危险动作识别（与 --approve 闸门配套）：
+  //   * 付款/删除类词：只看元素名字（含 value/aria-label），无条件危险；
+  //   * submit/confirm/save 类词：只有「会提交表单的控件」+ 名字里带这些词才算危险。
+  // 注意不要拿 `type="submit"` 参与正则 —— 否则所有登录表单都会被当成危险动作，
+  // 闸门就失去意义了。
+  const nameText = (name + ' ' + tag).toLowerCase();
+  const highRisk = /pay|purchase|checkout|buy|delete|remove|支付|付款|购买|下单|删除|移除/i.test(nameText);
+  const midRisk = /submit|send|confirm|save|提交|确认|保存|发送/i.test(name);
+  const submitsForm = !!el.form && (tag === 'INPUT' ? type === 'submit' : (tag === 'BUTTON' && type === 'submit'));
+  const danger = highRisk || (submitsForm && midRisk);
+  const reason = highRisk ? '付款/删除类操作' : (danger ? '会提交表单' : '');
   return {
     ok: true,
     x: r.left + r.width / 2,
     y: r.top + r.height / 2,
     w: r.width,
     h: r.height,
-    tag: String(el.tagName || ''),
-    name: String(el.innerText || el.value || el.getAttribute('aria-label') || '').slice(0, 60),
-    disabled: el.disabled === true
+    tag: tag,
+    name: name,
+    disabled: el.disabled === true,
+    danger: danger,
+    danger_reason: reason
   };
 })()"#;
 
@@ -281,6 +297,10 @@ pub struct ClickOutcome {
     pub tag: String,
     /// 元素可见名字
     pub name: String,
+    /// 是否被安全闸门判定为危险动作（已 `--approve` 才会真正点下去）
+    pub danger: bool,
+    /// 危险原因（`danger=false` 时为空）
+    pub danger_reason: String,
 }
 
 /// 点击一个元素。
@@ -291,6 +311,7 @@ pub async fn click(
     client: &CdpClient,
     target: &Target,
     expect_doc: Option<&str>,
+    approve: bool,
 ) -> Result<ClickOutcome> {
     let probe = client
         .evaluate(&with_target(CLICK_PROBE_JS, target, expect_doc))
@@ -302,6 +323,28 @@ pub async fn click(
         return Err(AbError::Other(format!(
             "click {}: 元素处于 disabled 状态",
             target.describe()
+        )));
+    }
+    // 安全闸门：危险动作（付款/删除、会提交表单的 submit/confirm/save）默认拒绝。
+    // 必须在真正派发鼠标事件之前拦，否则「拒绝」已经点了。
+    let danger = probe
+        .get("danger")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let danger_reason = probe
+        .get("danger_reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if danger && !approve {
+        return Err(AbError::Policy(format!(
+            "{}（{}）；确认要执行请加 --approve（MCP: \"approve\": true）",
+            target.describe(),
+            if danger_reason.is_empty() {
+                "危险动作"
+            } else {
+                &danger_reason
+            }
         )));
     }
 
@@ -332,6 +375,8 @@ pub async fn click(
             mode: "mouse",
             tag,
             name,
+            danger,
+            danger_reason,
         });
     }
 
@@ -347,6 +392,8 @@ pub async fn click(
         mode: "dom",
         tag,
         name,
+        danger,
+        danger_reason,
     })
 }
 

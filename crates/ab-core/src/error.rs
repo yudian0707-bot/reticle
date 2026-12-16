@@ -16,6 +16,9 @@ pub enum AbError {
     /// 元素未找到（退出码 4）
     #[error("元素未找到: {0}")]
     ElementNotFound(String),
+    /// 安全闸门拒绝（退出码 5）：域名不在 allowlist，或危险动作未 `--approve`
+    #[error("安全闸门拒绝: {0}")]
+    Policy(String),
     /// CDP 协议层错误（退出码 1）
     #[error("CDP 错误: {0}")]
     Cdp(String),
@@ -37,6 +40,7 @@ impl AbError {
             AbError::BadArg(_) => 2,
             AbError::Kernel(_) => 3,
             AbError::ElementNotFound(_) => 4,
+            AbError::Policy(_) => 5,
             _ => 1,
         }
     }
@@ -47,6 +51,7 @@ impl AbError {
             AbError::BadArg(_) => "bad_arg",
             AbError::Kernel(_) => "kernel_unavailable",
             AbError::ElementNotFound(_) => "element_not_found",
+            AbError::Policy(_) => "blocked",
             AbError::Cdp(_) => "cdp",
             AbError::Io(_) => "io",
             AbError::Json(_) => "json",

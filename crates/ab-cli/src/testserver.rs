@@ -36,8 +36,36 @@ async fn index() -> Html<&'static str> {
     Html(
         "<!doctype html><meta charset=\"utf-8\"><title>ab testsite</title>\
          <h1>agent-browser test site</h1>\
+         <form action=\"/submit\" method=\"get\">\
+         <label>Username <input id=\"username\" name=\"user\" autocomplete=\"off\"></label>\
+         <label>Password <input id=\"password\" name=\"pw\" type=\"password\"></label>\
+         <input type=\"submit\" value=\"Login\">\
+         </form>\
          <p><a href=\"/login?user=alice\">/login?user=alice</a> · \
-         <a href=\"/me\">/me</a> · <a href=\"/set?name=tag&value=a\">/set?name=tag&amp;value=a</a></p>",
+         <a href=\"/me\">/me</a> · <a href=\"/set?name=tag&value=a\">/set?name=tag&amp;value=a</a> · \
+         <a href=\"/danger\">/danger</a></p>",
+    )
+}
+
+/// 登录后的页面：给 MCP 的 wait_for 一个确定目标。
+async fn submit(Query(params): Query<HashMap<String, String>>) -> Html<String> {
+    let user = params
+        .get("user")
+        .and_then(|v| safe_token(v))
+        .unwrap_or_else(|| "anonymous".to_string());
+    Html(format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>submitted</title>\
+         <p id=\"who\">logged in as {user}</p><a href=\"/logout\">Logout</a>"
+    ))
+}
+
+async fn danger() -> Html<&'static str> {
+    Html(
+        "<!doctype html><meta charset=\"utf-8\"><title>danger</title>\
+         <form action=\"/submit\" method=\"get\">\
+         <input type=\"submit\" id=\"danger-submit\" value=\"Submit\">\
+         </form>\
+         <button type=\"button\" id=\"delete-btn\">删除</button>",
     )
 }
 
@@ -133,6 +161,8 @@ async fn health() -> &'static str {
 pub async fn serve(port: u16) -> ab_core::Result<u8> {
     let app = Router::new()
         .route("/", get(index))
+        .route("/submit", get(submit))
+        .route("/danger", get(danger))
         .route("/set", get(set_cookie))
         .route("/login", get(login))
         .route("/logout", get(logout))

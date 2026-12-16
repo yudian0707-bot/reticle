@@ -9,6 +9,7 @@
 //! - [`stability`]：页面稳定判定（DOM 静默）+ 「可能不是最终形态」的显式告知
 
 pub mod action;
+pub mod agent;
 pub mod cdp;
 pub mod cookie;
 pub mod error;
