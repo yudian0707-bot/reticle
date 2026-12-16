@@ -95,7 +95,7 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 见 `click` 一节。已知边界：词表判定，改名成「继续」的付款按钮不会拦；
 `press Enter` 触发表单提交、`evaluate` 里直接 `form.submit()` 不在闸门内。
 
-## 4b. TTL 回收（space reap）
+## 5. TTL 回收（space reap）
 
 - `agent-browser space reap`：常驻回收器。空闲超过 TTL（默认 600 s，`AB_TTL_SECS` 覆盖，0/非法回默认）
   的 Space 内核被 `taskkill /T /F` 关闭（连渲染器一起；**profile 保留**），状态文件删除
@@ -107,7 +107,7 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 - doctor 增加「TTL 回收器」检查：心跳 `reaper.heartbeat` 5 s 内更新 = ok，否则 warn（不 fail）。
 - 正在使用的 Space 持有 `spaces\<name>.lock`，回收器抢不到锁会跳过，不会杀到命令脚下的内核。
 
-## 5. Cookie / 登录态
+## 6. Cookie / 登录态
 
 - `cookies probe --from edge|chrome|chromium [--profile NAME]`：只统计，不输出值。
 - `cookies import --from edge|chrome|file:<path> [--domain SUFFIX]... [--limit N] [--dry-run]`
@@ -116,7 +116,7 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 - Edge/Chrome 127+ 的 `v20` 是 app-bound 加密，离线不可解；失败计数会如实报告。
   需要真实登录态时用 Plan B：在自有 Space 里登录一次，再 `cookies export/import` 复用。
 
-## 6. GUI 控制（验收/自动化用，非 agent 契约）
+## 7. GUI 控制（验收/自动化用，非 agent 契约）
 
 `agent-browser-gui` 在 `127.0.0.1:<port>` 暴露：
 
