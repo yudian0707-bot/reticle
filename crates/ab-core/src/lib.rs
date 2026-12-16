@@ -6,9 +6,11 @@
 //! - [`space`]：Space 生命周期与进程信息落盘（CLI 退出后浏览器继续存活）
 //! - [`snapshot`]：注入脚本 + ref 表 + 紧凑文本（S1 为简版，S2 扩展）
 //! - [`action`]：click / type / press / scroll / wait
+//! - [`stability`]：页面稳定判定（DOM 静默）+ 「可能不是最终形态」的显式告知
 
 pub mod action;
 pub mod cdp;
+pub mod cookie;
 pub mod error;
 pub mod kernel;
 pub mod lock;
@@ -17,6 +19,7 @@ pub mod paths;
 pub mod proc;
 pub mod snapshot;
 pub mod space;
+pub mod stability;
 pub mod url;
 pub mod watchdog;
 

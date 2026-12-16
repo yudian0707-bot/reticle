@@ -16,14 +16,19 @@
 //! agent-browser evaluate <expression>     # S1 附加：供验收脚本断言页面状态
 //! ```
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use ab_core::action::{self, ScrollSpec, Target};
+use ab_core::cdp::CdpClient;
+use ab_core::cookie::{self, BrowserKind, Cookie, CookieFile};
 use ab_core::error::{AbError, Result};
 use ab_core::kernel::{detect, LaunchOptions};
 use ab_core::paths;
 use ab_core::snapshot::{self, Scope};
 use ab_core::space::{Session, SpaceState};
+use ab_core::stability;
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
@@ -136,6 +141,99 @@ pub enum Command {
         /// JS 表达式
         expression: String,
     },
+    /// Space 生命周期（S3）：new / list / close
+    Space {
+        #[command(subcommand)]
+        action: SpaceAction,
+    },
+    /// Cookie：读取 Chrome/Edge 库、跨 Space 导出/导入（S3）
+    Cookies {
+        #[command(subcommand)]
+        action: CookiesAction,
+    },
+    /// 本地确定性测试站点（S3 验收用，隐藏命令）
+    #[command(name = "testserver", hide = true)]
+    TestServer {
+        /// 监听端口
+        #[arg(long, default_value_t = 8899)]
+        port: u16,
+    },
+}
+
+/// `space` 子命令。
+#[derive(Debug, Subcommand)]
+pub enum SpaceAction {
+    /// 新建（或复用）Space 并拉起内核
+    New {
+        /// Space 名
+        name: String,
+        /// 复制另一个 Space 的 profile 作为初始状态（要求源 Space 已关闭）
+        #[arg(long, value_name = "SPACE")]
+        copy_from: Option<String>,
+    },
+    /// 列出所有 Space：pid / 端口 / 标签数 / 运行时长
+    List,
+    /// 关闭 Space（杀掉内核进程树；默认保留 profile 里的登录态）
+    Close {
+        /// Space 名
+        name: String,
+        /// 同时删除 profile 目录（cookie / 登录态一起没）
+        #[arg(long)]
+        purge: bool,
+    },
+}
+
+/// `cookies` 子命令。
+#[derive(Debug, Subcommand)]
+pub enum CookiesAction {
+    /// 只测解密能力：报告加密方案统计，不输出任何 cookie 值
+    Probe {
+        /// edge / chrome / chromium（默认全部扫）
+        #[arg(long, value_name = "KIND")]
+        from: Option<String>,
+        /// profile 名（默认 Default）
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
+    },
+    /// 导入 cookie 到当前（或 --space 指定的）Space
+    Import {
+        /// edge / chrome / chromium / file:<path>
+        #[arg(long, value_name = "SOURCE")]
+        from: String,
+        /// 浏览器 profile 名（默认 Default）
+        #[arg(long, value_name = "NAME")]
+        profile: Option<String>,
+        /// 只导入这些域（可重复；按后缀匹配）
+        #[arg(long, value_name = "SUFFIX")]
+        domain: Vec<String>,
+        /// 最多导入多少条（0 = 不限）
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        /// 只报告会导入什么，不真正写进浏览器
+        #[arg(long)]
+        dry_run: bool,
+        /// 同时打印每条 cookie 的名字（值始终打码）
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// 把当前 Space 的 cookie 导出成 JSON 文件
+    Export {
+        /// 输出路径
+        #[arg(short = 'o', long, value_name = "PATH")]
+        out: PathBuf,
+        /// 只导出这些域（可重复；按后缀匹配）
+        #[arg(long, value_name = "SUFFIX")]
+        domain: Vec<String>,
+    },
+    /// 列出当前 Space 的 cookie（值默认打码）
+    List {
+        /// 只看这些域（可重复；按后缀匹配）
+        #[arg(long, value_name = "SUFFIX")]
+        domain: Vec<String>,
+        /// 打印明文值（默认 `***`）
+        #[arg(long)]
+        show_values: bool,
+    },
 }
 
 /// 渲染上下文：全局参数 + 内核启动选项。
@@ -199,6 +297,9 @@ pub async fn run(cli: Cli) -> Result<u8> {
         Command::Scroll { direction, diff } => scroll(&ctx, &direction, diff).await,
         Command::Screenshot { out } => screenshot(&ctx, out.as_deref()).await,
         Command::Evaluate { expression } => evaluate(&ctx, &expression).await,
+        Command::Space { action } => space_cmd(&ctx, action).await,
+        Command::Cookies { action } => cookies_cmd(&ctx, action).await,
+        Command::TestServer { port } => crate::testserver::serve(port).await,
     }
 }
 
@@ -355,10 +456,21 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
     Ok(code)
 }
 
+/// 打开 URL：导航 → readyState → **等 DOM 静默** → 把「可能不是最终形态」的信号
+/// 明确回报。
+///
+/// 为什么 open 必须自己等静默（而不是让调用方 sleep）：验收脚本、agent 都是
+/// 「open 完立刻 snapshot」，这些空档本来就不该由调用方去猜。实测 bing 搜索页在
+/// readyState=complete 之后仍有 0.5–1.0 s 的持续 DOM 变动，那段时间里拍的快照
+/// 是半成品（元素被换、ref 表对不上）。
 async fn open(ctx: &Ctx, raw_url: &str) -> Result<u8> {
     let target = ab_core::url::normalise(raw_url);
     let mut session = ctx.session().await?;
     session.client.navigate(&target).await?;
+    let settle = stability::wait(&session.client, stability::SettleOptions::open()).await;
+    let notices = stability::notices(&session.client)
+        .await
+        .unwrap_or_default();
     let title = session.client.current_title().await.unwrap_or_default();
     let final_url = session.client.current_url().await.unwrap_or_default();
     session.touch()?;
@@ -369,20 +481,34 @@ async fn open(ctx: &Ctx, raw_url: &str) -> Result<u8> {
         "version": session.kernel.version,
         "reused": session.kernel.reused,
     });
+    let messages = notices.messages();
+    let mut human = format!(
+        "已打开: {final_url}\n标题: {}\n内核: pid={} port={} v{}{}\n页面: {}",
+        if title.is_empty() { "(空)" } else { &title },
+        session.kernel.pid,
+        session.kernel.port,
+        session.kernel.version,
+        if session.kernel.reused {
+            " (复用)"
+        } else {
+            " (新启动)"
+        },
+        settle.describe()
+    );
+    for msg in &messages {
+        human.push_str(&format!("\n注意: {msg}"));
+    }
     ctx.emit(
-        json!({"ok": true, "space": ctx.space, "url": final_url, "title": title, "kernel": kernel}),
-        format!(
-            "已打开: {final_url}\n标题: {}\n内核: pid={} port={} v{}{}",
-            if title.is_empty() { "(空)" } else { &title },
-            session.kernel.pid,
-            session.kernel.port,
-            session.kernel.version,
-            if session.kernel.reused {
-                " (复用)"
-            } else {
-                " (新启动)"
-            }
-        ),
+        json!({
+            "ok": true,
+            "space": ctx.space,
+            "url": final_url,
+            "title": title,
+            "kernel": kernel,
+            "settle": settle.to_json(),
+            "notices": notices.to_json(),
+        }),
+        human,
     );
     Ok(0)
 }
@@ -423,7 +549,11 @@ async fn snapshot_cmd(ctx: &Ctx, format: &str, scope: &str, diff: bool) -> Resul
 
     let mut session = ctx.session().await?;
     session.ensure_snapshot().await?;
-    let snap = snapshot::capture(&session.client, snapshot::Options { scope, diff }).await?;
+    // 短等待（250 ms 静默 / 1.5 s 上限）：快照是高频操作，不能像 open 那样等。
+    // 撞上限也不报错 —— 把 settle 落在 stats 里，让调用方自己看要不要重拍。
+    let settle = stability::wait(&session.client, stability::SettleOptions::snapshot()).await;
+    let mut snap = snapshot::capture(&session.client, snapshot::Options { scope, diff }).await?;
+    attach_settle(&mut snap.stats, &settle);
     session.remember_snapshot_doc(&snap.doc_id);
     session.touch()?;
 
@@ -435,6 +565,16 @@ async fn snapshot_cmd(ctx: &Ctx, format: &str, scope: &str, diff: bool) -> Resul
         print!("{}", snap.to_text());
     }
     Ok(0)
+}
+
+/// 把稳定判定的结果塞进快照 stats（`stats.settle`）。
+///
+/// 只进 JSON，不动紧凑文本：文本要与「上一次快照」逐字节可比（`--diff`/幂等），
+/// 往里加一行时间戳式的东西会让每次快照都「变了」。
+fn attach_settle(stats: &mut Value, settle: &stability::SettleReport) {
+    if let Some(obj) = stats.as_object_mut() {
+        obj.insert("settle".to_string(), settle.to_json());
+    }
 }
 
 /// 差分的人类可读输出：三条规则
@@ -613,4 +753,702 @@ async fn evaluate(ctx: &Ctx, expression: &str) -> Result<u8> {
         human,
     );
     Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// S3：Space 生命周期
+// ---------------------------------------------------------------------------
+
+async fn space_cmd(ctx: &Ctx, action: SpaceAction) -> Result<u8> {
+    match action {
+        SpaceAction::New { name, copy_from } => space_new(ctx, &name, copy_from.as_deref()).await,
+        SpaceAction::List => space_list(ctx).await,
+        SpaceAction::Close { name, purge } => space_close(&name, purge).await,
+    }
+}
+
+async fn space_new(ctx: &Ctx, name: &str, copy_from: Option<&str>) -> Result<u8> {
+    if paths::sanitize(name) != name {
+        return Err(AbError::BadArg(format!(
+            "Space 名只能包含 [A-Za-z0-9_-]，收到: {name}"
+        )));
+    }
+    let existing = SpaceState::load(name);
+    let already_running = existing
+        .as_ref()
+        .map(|s| s.pid != 0 && ab_core::proc::pid_alive(s.pid))
+        .unwrap_or(false);
+
+    if let Some(src) = copy_from {
+        if paths::sanitize(src) != src {
+            return Err(AbError::BadArg(format!("源 Space 名非法: {src}")));
+        }
+        let src_state = SpaceState::load(src)
+            .ok_or_else(|| AbError::BadArg(format!("源 Space `{src}` 不存在")))?;
+        if src_state.pid != 0 && ab_core::proc::pid_alive(src_state.pid) {
+            return Err(AbError::BadArg(format!(
+                "源 Space `{src}` 还在运行：先 `space close {src}` 再复制（运行中的 profile 不一致）"
+            )));
+        }
+        let dest = paths::profile_dir_for(name);
+        if dest.exists() {
+            let non_empty = std::fs::read_dir(&dest)
+                .map(|mut d| d.next().is_some())
+                .unwrap_or(false);
+            if non_empty {
+                return Err(AbError::BadArg(format!(
+                    "目标 profile {} 非空；复制前先 `space close {name} --purge`",
+                    dest.display()
+                )));
+            }
+        }
+        copy_dir_recursive(&paths::profile_dir_for(src), &dest)?;
+    }
+
+    let session = Session::open(name, &ctx.launch).await?;
+    let state = &session.state;
+    ctx.emit(
+        json!({
+            "ok": true,
+            "created": !already_running,
+            "space": state.name,
+            "pid": state.pid,
+            "port": state.port,
+            "ws_url": state.ws_url,
+            "kernel": state.kernel_kind,
+            "version": state.kernel_version,
+            "profile": state.user_data_dir,
+            "reused": session.kernel.reused,
+        }),
+        format!(
+            "Space `{}`{} pid={} port={} 内核={} {} profile={}",
+            state.name,
+            if already_running {
+                "（已在运行）"
+            } else {
+                " 已就绪"
+            },
+            state.pid,
+            state.port,
+            state.kernel_kind,
+            state.kernel_version,
+            state.user_data_dir
+        ),
+    );
+    Ok(0)
+}
+
+async fn space_list(ctx: &Ctx) -> Result<u8> {
+    let states = SpaceState::list_all();
+    let now = paths::now_ms();
+    let mut rows = Vec::new();
+    for state in states {
+        let alive = if state.ws_url.is_empty() {
+            state.pid != 0 && ab_core::proc::pid_alive(state.pid)
+        } else {
+            ab_core::kernel::is_alive(state.port, &state.ws_url).await
+        };
+        let tabs = if alive && !state.ws_url.is_empty() {
+            let probe = async {
+                let client = CdpClient::connect(&state.ws_url).await.ok()?;
+                client.page_count().await.ok()
+            };
+            tokio::time::timeout(Duration::from_secs(5), probe)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let uptime_ms = now.saturating_sub(state.created_at_ms);
+        rows.push(json!({
+            "name": state.name,
+            "pid": state.pid,
+            "port": state.port,
+            "alive": alive,
+            "tabs": tabs,
+            "uptime_ms": uptime_ms,
+            "uptime": human_uptime(uptime_ms),
+            "kernel": state.kernel_kind,
+            "version": state.kernel_version,
+            "profile": state.user_data_dir,
+        }));
+    }
+
+    if ctx.json {
+        ctx.emit_json(&json!({"ok": true, "count": rows.len(), "spaces": rows}));
+        return Ok(0);
+    }
+    println!(
+        "{:<16} {:>8} {:>6} {:>5} {:>10}  KERNEL",
+        "NAME", "PID", "PORT", "TABS", "UPTIME"
+    );
+    for row in &rows {
+        let tabs = row["tabs"]
+            .as_u64()
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".to_string());
+        println!(
+            "{:<16} {:>8} {:>6} {:>5} {:>10}  {}{}",
+            row["name"].as_str().unwrap_or("?"),
+            row["pid"].as_u64().unwrap_or(0),
+            row["port"].as_u64().unwrap_or(0),
+            tabs,
+            row["uptime"].as_str().unwrap_or("-"),
+            row["kernel"].as_str().unwrap_or("?"),
+            if row["alive"].as_bool().unwrap_or(false) {
+                ""
+            } else {
+                " (dead)"
+            },
+        );
+    }
+    Ok(0)
+}
+
+async fn space_close(name: &str, purge: bool) -> Result<u8> {
+    if paths::sanitize(name) != name {
+        return Err(AbError::BadArg(format!("Space 名非法: {name}")));
+    }
+    let state = SpaceState::load(name);
+    if state.is_none() && !purge {
+        return Err(AbError::BadArg(format!(
+            "Space `{name}` 不存在（没有状态文件）"
+        )));
+    }
+
+    let pid = state.as_ref().map(|s| s.pid).unwrap_or(0);
+    let ws_url = state.as_ref().map(|s| s.ws_url.clone()).unwrap_or_default();
+    let mut killed = false;
+    let mut graceful = false;
+    if pid != 0 && ab_core::proc::pid_alive(pid) {
+        // 先请浏览器自己退出（`Browser.close`）：taskkill /F 会让 Chromium 来不及把
+        // cookie / session 刷进 SQLite，登录态会在下次启动时丢 —— Plan B 的持久化就靠它。
+        graceful = request_browser_close(&ws_url).await;
+        if graceful {
+            for _ in 0..50 {
+                if !ab_core::proc::pid_alive(pid) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+    if pid != 0 && ab_core::proc::pid_alive(pid) {
+        ab_core::kernel::kill_pid(pid);
+        killed = true;
+        // taskkill /T /F 之后通常 <1s 退干净；给 2s 让 pid 真的消失，报告不说假话。
+        for _ in 0..20 {
+            if !ab_core::proc::pid_alive(pid) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    let alive_after = pid != 0 && ab_core::proc::pid_alive(pid);
+
+    let state_path = SpaceState::path_for(name);
+    let state_removed = if state_path.exists() {
+        std::fs::remove_file(&state_path).is_ok()
+    } else {
+        false
+    };
+    if !state_removed && state_path.exists() {
+        eprintln!("⚠️ 删不掉状态文件: {}", state_path.display());
+    }
+
+    let profile = paths::profile_dir_for(name);
+    let mut purged = false;
+    if purge && profile.exists() {
+        std::fs::remove_dir_all(&profile)
+            .map_err(|e| AbError::other(format!("删除 profile 失败: {e}")))?;
+        purged = true;
+    }
+
+    let human = format!(
+        "Space `{name}` 已关闭（pid={pid}{}{}）{}",
+        if graceful { " 优雅退出" } else { "" },
+        if killed { " 已 taskkill" } else { "" },
+        if purged {
+            " · profile 已删除"
+        } else {
+            " · profile 保留"
+        }
+    );
+    println!(
+        "{}",
+        if alive_after {
+            format!("{human}\n⚠️ pid {pid} 仍未退出")
+        } else {
+            human
+        }
+    );
+    Ok(if alive_after { 1 } else { 0 })
+}
+
+/// 请浏览器自己退出（`Browser.close`），用于 `space close` 前把 cookie 刷进磁盘。
+///
+/// 返回 `true` 只表示「关闭请求已经发出去」，进程是否真退出由调用方轮询 pid 判断。
+async fn request_browser_close(ws_url: &str) -> bool {
+    if ws_url.is_empty() {
+        return false;
+    }
+    let attempt = async {
+        let client = CdpClient::connect(ws_url).await.ok()?;
+        // Browser.close 会立刻断连接，响应常常收不到；请求发出去就算成功。
+        let _ = client.browser_call("Browser.close", Value::Null).await;
+        Some(())
+    };
+    tokio::time::timeout(Duration::from_secs(5), attempt)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+/// 递归复制目录（Space profile 复制用）。
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+    if !src.is_dir() {
+        return Err(AbError::BadArg(format!("源目录不存在: {}", src.display())));
+    }
+    paths::ensure_dir(dst)?;
+    let entries = std::fs::read_dir(src)
+        .map_err(|e| AbError::other(format!("读 {} 失败: {e}", src.display())))?;
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)
+                .map_err(|e| AbError::other(format!("复制 {} 失败: {e}", from.display())))?;
+        }
+    }
+    Ok(())
+}
+
+fn human_uptime(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (d, h, m, s) = (
+        secs / 86_400,
+        (secs % 86_400) / 3600,
+        (secs % 3600) / 60,
+        secs % 60,
+    );
+    if d > 0 {
+        format!("{d}d{h}h{m}m")
+    } else if h > 0 {
+        format!("{h}h{m}m")
+    } else if m > 0 {
+        format!("{m}m{s}s")
+    } else {
+        format!("{s}s")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// S3：Cookie 读取 / 导入 / 导出
+// ---------------------------------------------------------------------------
+
+async fn cookies_cmd(ctx: &Ctx, action: CookiesAction) -> Result<u8> {
+    match action {
+        CookiesAction::Probe { from, profile } => {
+            cookies_probe(ctx, from.as_deref(), profile.as_deref()).await
+        }
+        CookiesAction::Import {
+            from,
+            profile,
+            domain,
+            limit,
+            dry_run,
+            verbose,
+        } => {
+            cookies_import(
+                ctx,
+                &from,
+                profile.as_deref(),
+                &domain,
+                limit,
+                dry_run,
+                verbose,
+            )
+            .await
+        }
+        CookiesAction::Export { out, domain } => cookies_export(ctx, &out, &domain).await,
+        CookiesAction::List {
+            domain,
+            show_values,
+        } => cookies_list(ctx, &domain, show_values).await,
+    }
+}
+
+async fn cookies_probe(ctx: &Ctx, from: Option<&str>, profile: Option<&str>) -> Result<u8> {
+    let kind = match from {
+        Some(raw) => Some(BrowserKind::parse(raw)?),
+        None => None,
+    };
+    let profiles = cookie::discover(kind, profile)?;
+    let mut entries = Vec::new();
+    for p in &profiles {
+        match cookie::read_profile(p) {
+            Ok((report, _)) => entries.push(serde_json::to_value(&report)?),
+            Err(e) => entries.push(json!({
+                "browser": p.browser.as_str(),
+                "profile": p.profile_name,
+                "error": e.to_string(),
+            })),
+        }
+    }
+    if ctx.json {
+        ctx.emit_json(&json!({"ok": true, "profiles": entries}));
+        return Ok(0);
+    }
+    for entry in &entries {
+        if let Some(err) = entry.get("error").and_then(Value::as_str) {
+            println!(
+                "{} / {}: 读取失败: {err}",
+                entry["browser"].as_str().unwrap_or("?"),
+                entry["profile"].as_str().unwrap_or("?")
+            );
+            continue;
+        }
+        println!(
+            "{} / {}",
+            entry["browser"].as_str().unwrap_or("?"),
+            entry["profile"].as_str().unwrap_or("?")
+        );
+        println!(
+            "  库: {}（{} 字节）",
+            entry["cookies_db"].as_str().unwrap_or("?"),
+            entry["db_bytes"].as_u64().unwrap_or(0)
+        );
+        let schemes = entry["scheme_counts"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        println!(
+            "  行数: {}  方案: {}",
+            entry["total"].as_u64().unwrap_or(0),
+            if schemes.is_empty() { "-" } else { &schemes }
+        );
+        println!(
+            "  key: {}（app_bound_key_present={}）{}",
+            entry["key_source"].as_str().unwrap_or("?"),
+            entry["app_bound_key_present"].as_bool().unwrap_or(false),
+            entry["key_error"]
+                .as_str()
+                .map(|e| format!(" · 错误: {e}"))
+                .unwrap_or_default()
+        );
+        println!(
+            "  解密成功: {}  失败: {}  过期: {}  encrypted_cookies: {}",
+            entry["decrypted"].as_u64().unwrap_or(0),
+            entry["failed"].as_u64().unwrap_or(0),
+            entry["expired"].as_u64().unwrap_or(0),
+            entry["vault_rows"]
+                .as_u64()
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "-".to_string())
+        );
+        if let Some(failures) = entry["failures"].as_array() {
+            for f in failures {
+                println!("  失败样本: {}", f.as_str().unwrap_or("?"));
+            }
+        }
+    }
+    Ok(0)
+}
+
+async fn cookies_import(
+    ctx: &Ctx,
+    from: &str,
+    profile: Option<&str>,
+    domains: &[String],
+    limit: usize,
+    dry_run: bool,
+    verbose: bool,
+) -> Result<u8> {
+    let (source_desc, mut cookies) = if let Some(path) = from.strip_prefix("file:") {
+        (
+            format!("file:{path}"),
+            cookie::read_cookie_file(Path::new(path))?,
+        )
+    } else {
+        let kind = BrowserKind::parse(from)?;
+        let profiles = cookie::discover(Some(kind), profile)?;
+        let p = &profiles[0];
+        let (report, cookies) = cookie::read_profile(p)?;
+        let desc = format!(
+            "{}:{}（解密 {}/{}，失败 {}，过期 {}）",
+            p.browser.as_str(),
+            p.profile_name,
+            report.decrypted,
+            report.total,
+            report.failed,
+            report.expired
+        );
+        (desc, cookies)
+    };
+
+    let now = now_unix();
+    let candidates_before_filter = cookies.len();
+    cookies.retain(|c| !c.is_expired(now));
+    if !domains.is_empty() {
+        cookies.retain(|c| domains.iter().any(|d| c.matches_domain(d)));
+    }
+    cookies.sort_by(|a, b| {
+        (a.domain.as_str(), a.name.as_str(), a.path.as_str()).cmp(&(
+            b.domain.as_str(),
+            b.name.as_str(),
+            b.path.as_str(),
+        ))
+    });
+    cookies.dedup_by(|a, b| a.domain == b.domain && a.name == b.name && a.path == b.path);
+    if limit > 0 && cookies.len() > limit {
+        cookies.truncate(limit);
+    }
+
+    let mut by_domain: BTreeMap<String, usize> = BTreeMap::new();
+    for c in &cookies {
+        *by_domain.entry(c.domain.clone()).or_default() += 1;
+    }
+
+    if dry_run {
+        let domains_json: Value = serde_json::to_value(&by_domain)?;
+        ctx.emit(
+            json!({
+                "ok": true,
+                "dry_run": true,
+                "space": ctx.space,
+                "source": source_desc,
+                "source_cookies": candidates_before_filter,
+                "to_import": cookies.len(),
+                "domains": domains_json,
+            }),
+            format!(
+                "[dry-run] 源: {source_desc}\n待导入 {} 条，覆盖 {} 个域",
+                cookies.len(),
+                by_domain.len()
+            ),
+        );
+        return Ok(0);
+    }
+
+    let mut session = ctx.session().await?;
+    let before = session.client.get_all_cookies().await?.len();
+    let params: Vec<Value> = cookies.iter().map(Cookie::to_cdp).collect();
+    let mut injected = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+    for chunk in params.chunks(100) {
+        match session.client.set_cookies(chunk).await {
+            Ok(()) => injected += chunk.len(),
+            Err(batch_err) => {
+                // 批量里只要有一条非法（比如 SameSite=None 却不 Secure），整批会被拒。
+                // 退化成逐条写，能写多少写多少，并留下失败原因。
+                for one in chunk {
+                    if let Err(e) = session.client.set_cookies(std::slice::from_ref(one)).await {
+                        if failures.len() < 5 {
+                            failures.push(format!(
+                                "{} {}: {e}",
+                                one["domain"].as_str().unwrap_or("?"),
+                                one["name"].as_str().unwrap_or("?")
+                            ));
+                        }
+                    } else {
+                        injected += 1;
+                    }
+                }
+                if injected == 0 && failures.is_empty() {
+                    failures.push(format!("整批写入失败: {batch_err}"));
+                }
+            }
+        }
+    }
+
+    let after_cookies = session.client.get_all_cookies().await?;
+    let written: HashSet<(String, String, String)> = after_cookies
+        .iter()
+        .filter_map(Cookie::from_cdp)
+        .map(|c| cookie_key(&c))
+        .collect();
+    let verified = cookies
+        .iter()
+        .filter(|c| written.contains(&cookie_key(c)))
+        .count();
+    session.touch()?;
+
+    let domains_json: Value = serde_json::to_value(&by_domain)?;
+    let failed = cookies.len().saturating_sub(injected);
+    ctx.emit(
+        json!({
+            "ok": failed == 0,
+            "space": ctx.space,
+            "source": source_desc,
+            "source_cookies": candidates_before_filter,
+            "candidates": cookies.len(),
+            "injected": injected,
+            "failed": failed,
+            "verified": verified,
+            "cookies_before": before,
+            "cookies_after": after_cookies.len(),
+            "domains": domains_json,
+            "failures": failures,
+        }),
+        format!(
+            "导入 Space `{}` ← {source_desc}\n候选 {} 条，写入 {} 条，失败 {} 条，回读校验 {} 条\n浏览器内 cookie: {} → {}，覆盖 {} 个域",
+            ctx.space,
+            cookies.len(),
+            injected,
+            failed,
+            verified,
+            before,
+            after_cookies.len(),
+            by_domain.len()
+        ),
+    );
+
+    if verbose {
+        for c in &cookies {
+            println!("  {:<32} {:<28} {}", c.domain, c.name, c.path);
+        }
+    }
+    Ok(if failed == 0 { 0 } else { 1 })
+}
+
+async fn cookies_export(ctx: &Ctx, out: &Path, domains: &[String]) -> Result<u8> {
+    let mut session = ctx.session().await?;
+    let raw = session.client.get_all_cookies().await?;
+    session.touch()?;
+    let now = now_unix();
+    let total = raw.len();
+    let mut cookies: Vec<Cookie> = raw
+        .iter()
+        .filter_map(Cookie::from_cdp)
+        .filter(|c| !c.is_expired(now))
+        .filter(|c| domains.is_empty() || domains.iter().any(|d| c.matches_domain(d)))
+        .collect();
+    cookies.sort_by(|a, b| {
+        (a.domain.as_str(), a.name.as_str(), a.path.as_str()).cmp(&(
+            b.domain.as_str(),
+            b.name.as_str(),
+            b.path.as_str(),
+        ))
+    });
+
+    let file = CookieFile::new(Some(ctx.space.clone()), cookies);
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            paths::ensure_dir(parent)?;
+        }
+    }
+    let text = serde_json::to_string_pretty(&file)?;
+    std::fs::write(out, text)
+        .map_err(|e| AbError::other(format!("写 {} 失败: {e}", out.display())))?;
+
+    let count = file.cookies.len();
+    ctx.emit(
+        json!({
+            "ok": true,
+            "space": ctx.space,
+            "path": out.display().to_string(),
+            "count": count,
+            "browser_cookies": total,
+        }),
+        format!(
+            "已导出 {count} 条 cookie（浏览器内共 {total} 条）→ {}\n注意：文件里是明文凭据，别提交进 git。",
+            out.display()
+        ),
+    );
+    Ok(0)
+}
+
+async fn cookies_list(ctx: &Ctx, domains: &[String], show_values: bool) -> Result<u8> {
+    let mut session = ctx.session().await?;
+    let raw = session.client.get_all_cookies().await?;
+    session.touch()?;
+    let now = now_unix();
+    let mut cookies: Vec<Cookie> = raw
+        .iter()
+        .filter_map(Cookie::from_cdp)
+        .filter(|c| domains.is_empty() || domains.iter().any(|d| c.matches_domain(d)))
+        .collect();
+    cookies.sort_by(|a, b| {
+        (a.domain.as_str(), a.name.as_str()).cmp(&(b.domain.as_str(), b.name.as_str()))
+    });
+
+    if ctx.json {
+        let rows: Vec<Value> = cookies
+            .iter()
+            .map(|c| {
+                let mut v = c.to_cdp();
+                if !show_values {
+                    v["value"] = json!("***");
+                }
+                v["expired"] = json!(c.is_expired(now));
+                v
+            })
+            .collect();
+        ctx.emit_json(
+            &json!({"ok": true, "space": ctx.space, "count": rows.len(), "cookies": rows}),
+        );
+        return Ok(0);
+    }
+
+    println!(
+        "Space `{}` 共 {} 条 cookie（域名过滤后）",
+        ctx.space,
+        cookies.len()
+    );
+    for c in &cookies {
+        let flags = format!(
+            "{}{}{}",
+            if c.secure { "S" } else { "-" },
+            if c.http_only { "H" } else { "-" },
+            c.same_site
+                .as_deref()
+                .map(|s| match s {
+                    "lax" => "L",
+                    "strict" => "R",
+                    "none" => "N",
+                    _ => "?",
+                })
+                .unwrap_or("-")
+        );
+        let expires = c
+            .expires
+            .map(|ts| {
+                if ts <= now {
+                    "expired".to_string()
+                } else {
+                    ts.to_string()
+                }
+            })
+            .unwrap_or_else(|| "session".to_string());
+        let value = if show_values { c.value.as_str() } else { "***" };
+        println!(
+            "  {:<32} {:<30} {:<8} {:<6} {} {}",
+            c.domain, c.name, c.path, flags, expires, value
+        );
+    }
+    Ok(0)
+}
+
+fn cookie_key(c: &Cookie) -> (String, String, String) {
+    (
+        c.domain.trim_start_matches('.').to_ascii_lowercase(),
+        c.name.clone(),
+        c.path.clone(),
+    )
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }

@@ -200,6 +200,33 @@ impl CdpClient {
             .ok_or_else(|| AbError::cdp("SystemInfo.getProcessInfo 里找不到 browser 进程"))
     }
 
+    /// 浏览器级读取全部 cookie（`Storage.getCookies`）。
+    pub async fn get_all_cookies(&self) -> Result<Vec<Value>> {
+        let result = self.browser_call("Storage.getCookies", Value::Null).await?;
+        Ok(result
+            .get("cookies")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// 浏览器级写入 cookie（`Storage.setCookies`，参数是 CookieParam 数组）。
+    pub async fn set_cookies(&self, cookies: &[Value]) -> Result<()> {
+        self.browser_call("Storage.setCookies", json!({ "cookies": cookies }))
+            .await?;
+        Ok(())
+    }
+
+    /// 当前 page target 数量（`Target.getTargets` 里 `type == "page"`）。
+    pub async fn page_count(&self) -> Result<usize> {
+        Ok(self
+            .list_targets()
+            .await?
+            .iter()
+            .filter(|t| t.kind == "page")
+            .count())
+    }
+
     /// 在页面里执行表达式，`returnByValue`；有异常直接变成错误。
     pub async fn evaluate(&self, expression: &str) -> Result<Value> {
         let result = self

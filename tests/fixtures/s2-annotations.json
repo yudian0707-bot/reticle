@@ -1,7 +1,10 @@
 {
   "_说明": [
     "S2 判据 2 的『必须出现的关键可交互元素』人工标注。",
-    "匹配规则：role 必须完全相等；name 默认精确相等（大小写/空白归一后），match=contains 时按包含判定。",
+    "匹配规则：role 必须相等（可写成 role，或用 roles 列出多个都接受的角色，见下）；name 默认精确相等（大小写/空白归一后），match=contains 时按包含判定。",
+    "roles 用来说清「同一个控件在不同版式下拿到的正确 ARIA 角色不止一个」，不是放宽召回率：元素仍必须被采到、且名字要对上。",
+    "  bing 的 #sb_form_q 就是这种情况：有时是 <input type=search>（ARIA searchbox）、有时是 <textarea>（ARIA textbox），",
+    "  searchbox 本来就是 ARIA 里 textbox 的子类。2026-12-16 换 Chrome 内核后实测两种版式都会出现，所以标注里两个角色都接受。",
     "标注准则是『人类会认为这页面上关键的东西』，不是『引擎现在输出什么』——",
     "所以标注里刻意包含登录/搜索/主导航这类入口，引擎漏采就要被判不合格。",
     "example.com 单独说明：该站现在只有一个 <a>（Learn more）＋ 六段多语言正文，",
@@ -51,7 +54,7 @@
     "bing": [
       { "role": "button", "name": "跳至内容" },
       { "role": "link", "name": "返回到必应搜索" },
-      { "role": "textbox", "name": "在此处输入你的搜索", "match": "contains" },
+      { "role": "textbox", "roles": ["textbox", "searchbox"], "name": "在此处输入你的搜索", "match": "contains" },
       { "role": "button", "name": "搜索" },
       { "role": "button", "name": "语音搜索" },
       { "role": "button", "name": "使用图像搜索" },

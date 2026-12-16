@@ -27,8 +27,15 @@ case "$MODE" in
     LOG_WIN_NAME=accept-s2.log
     DESC="S2"
     ;;
+  s3)
+    PS_NAME=accept-s3.ps1
+    CMD_NAME=run-accept-s3.cmd
+    TASK_NAME=AB_ACCEPT3
+    LOG_WIN_NAME=accept-s3.log
+    DESC="S3"
+    ;;
   *)
-    echo "用法: $0 [s1|s2]" >&2
+    echo "用法: $0 [s1|s2|s3]" >&2
     exit 2
     ;;
 esac
@@ -43,9 +50,13 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 gbk() { iconv -c -f GBK -t UTF-8 2>/dev/null; }
 
 if [ "${SKIP_DEPLOY:-0}" != "1" ]; then
-  # .22 上还在跑的 agent-browser.exe / 内核会锁住文件导致 scp 失败，先杀干净。
-  echo "== 清 .22 上的残留进程"
-  ssh "$HOST" "taskkill /IM agent-browser.exe /F & taskkill /IM msedge.exe /T /F & echo killed" 2>&1 | gbk | tr -d '\r'
+  # .22 上还在跑的 agent-browser.exe / 内核会锁住文件导致 scp 失败，先清掉。
+  # 只清**本次验收这两个 Space** 的内核：换内核到 Chrome 之后，`taskkill /IM chrome.exe`
+  # 会把机器上任何别人正在用的 Chrome 一起杀掉（.22 上还有人工留着的 warm Space）。
+  echo "== 清 .22 上的残留进程（仅本验收的两个 Space）"
+  scp -q "$ROOT/scripts/kill-kernels.ps1" "$HOST:$REMOTE/scripts/kill-kernels.ps1"
+  ssh "$HOST" "taskkill /IM agent-browser.exe /F" 2>&1 | gbk | tr -d '\r'
+  ssh "$HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File $WINROOT\\\\scripts\\\\kill-kernels.ps1 -Spaces accept-s1,accept-s2,accept" 2>&1 | gbk | tr -d '\r'
   bash "$ROOT/scripts/deploy-22.sh" || { echo "部署失败，停止"; exit 1; }
 fi
 scp -q "$ROOT/scripts/$CMD_NAME" "$HOST:$REMOTE/scripts/$CMD_NAME" || exit 1

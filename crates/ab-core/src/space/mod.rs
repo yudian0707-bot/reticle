@@ -161,6 +161,13 @@ impl Session {
         crate::watchdog::stage("等待 Space 锁");
         let _lock = SpaceLock::acquire(name)?;
 
+        // 机器级串行锁：并发冷启动时「选端口 + spawn + 等 DevTools」必须串行。
+        // 否则两个进程会同时查到同一个空闲端口、各起一个内核；后起的那个被端口
+        // 占用 / 单实例转发挡在 `wait_devtools`，表现成 `space new` 卡满超时并
+        // 留下一个没有状态文件的孤儿内核（S3 并发压测实测到过）。
+        crate::watchdog::stage("等待内核拉起锁");
+        let _launch = SpaceLock::acquire_at(paths::spaces_dir().join(".launch.lock"), "内核拉起")?;
+
         match tokio::time::timeout(OPEN_TIMEOUT, Self::open_locked(name, opts)).await {
             Ok(result) => result,
             Err(_) => Err(AbError::kernel(format!(

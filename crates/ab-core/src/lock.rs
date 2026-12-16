@@ -56,8 +56,14 @@ impl SpaceLock {
 
     /// 获取锁（必要时抢占过期持有者）。
     pub fn acquire(space: &str) -> Result<Self> {
-        paths::ensure_dir(&paths::spaces_dir())?;
-        let path = Self::path_for(space);
+        Self::acquire_at(Self::path_for(space), space)
+    }
+
+    /// 锁任意路径；`label` 只用于日志/报错（机器级串行锁用它）。
+    pub fn acquire_at(path: PathBuf, label: &str) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            paths::ensure_dir(dir)?;
+        }
         let token = new_token();
         let record = LockRecord {
             pid: std::process::id(),
@@ -71,7 +77,7 @@ impl SpaceLock {
         loop {
             match create_new(&path, &body) {
                 Ok(()) => {
-                    tracing::debug!(space, path = %path.display(), "已获取 Space 锁");
+                    tracing::debug!(label, path = %path.display(), "已获取锁");
                     return Ok(Self { path, token });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -83,11 +89,11 @@ impl SpaceLock {
                             // 只在真正抢到的那一次打日志，避免等锁循环刷屏。
                             if stolen == 0 {
                                 tracing::warn!(
-                                    space,
+                                    label,
                                     holder_pid = holder.pid,
                                     age_ms = age,
                                     alive,
-                                    "Space 锁的持有者已失效（进程不存在或锁过期），抢占"
+                                    "锁的持有者已失效（进程不存在或锁过期），抢占"
                                 );
                             }
                             stolen += 1;
@@ -96,14 +102,14 @@ impl SpaceLock {
                         }
                     } else {
                         // 锁文件内容读不出来（半截文件 / 损坏）：按过期处理。
-                        tracing::warn!(space, path = %path.display(), "Space 锁文件损坏，抢占");
+                        tracing::warn!(label, path = %path.display(), "锁文件损坏，抢占");
                         let _ = std::fs::remove_file(&path);
                         continue;
                     }
                 }
                 Err(e) => {
                     return Err(AbError::Other(format!(
-                        "创建 Space 锁失败 {}: {e}",
+                        "创建锁失败 {}: {e}",
                         path.display()
                     )))
                 }
@@ -114,7 +120,7 @@ impl SpaceLock {
                     .map(|r| format!("pid={} 已持有 {}ms", r.pid, paths::now_ms() - r.at_ms))
                     .unwrap_or_else(|| "持有者未知".to_string());
                 return Err(AbError::Other(format!(
-                    "等待 Space `{space}` 的锁超时（{LOCK_WAIT_MS}ms，{holder}）"
+                    "等待 `{label}` 的锁超时（{LOCK_WAIT_MS}ms，{holder}）"
                 )));
             }
             std::thread::sleep(LOCK_POLL);

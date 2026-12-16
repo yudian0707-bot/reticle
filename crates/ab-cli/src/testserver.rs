@@ -1,0 +1,151 @@
+//! S3 验收用的本地确定性站点。
+//!
+//! 为什么要有它：真实站点的登录态受网络、风控、ASR 影响，做不了「确定断言」。
+//! 这个站点只做三件事，全部可复现：
+//! * `GET /set?name=&value=` 种一条非 HttpOnly cookie；
+//! * `GET /login?user=` 种 `ab_session`（HttpOnly），模拟登录；
+//! * `GET /me` 有 `ab_session` 返回 200 `{"user":...}`，没有返回 401。
+//!
+//! 3 个 Space 用同一台 `127.0.0.1` 站点互查 cookie，能直接证明 Space 之间不串。
+
+use std::collections::HashMap;
+
+use axum::extract::Query;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::json;
+
+/// 只接受 HTTP token 里安全的字符，避免把 `;` / 换行注入 Set-Cookie。
+fn safe_token(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > 128 {
+        return None;
+    }
+    if raw
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+async fn index() -> Html<&'static str> {
+    Html(
+        "<!doctype html><meta charset=\"utf-8\"><title>ab testsite</title>\
+         <h1>agent-browser test site</h1>\
+         <p><a href=\"/login?user=alice\">/login?user=alice</a> · \
+         <a href=\"/me\">/me</a> · <a href=\"/set?name=tag&value=a\">/set?name=tag&amp;value=a</a></p>",
+    )
+}
+
+async fn set_cookie(Query(params): Query<HashMap<String, String>>) -> Response {
+    let (Some(name), Some(value)) = (
+        params.get("name").and_then(|v| safe_token(v)),
+        params.get("value").and_then(|v| safe_token(v)),
+    ) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "name/value 只能是 [A-Za-z0-9._-]{1,128}"})),
+        )
+            .into_response();
+    };
+    let cookie = format!("{name}={value}; Path=/; SameSite=Lax; Max-Age=3600");
+    (
+        [(header::SET_COOKIE, cookie)],
+        Json(json!({"ok": true, "name": name, "value": value})),
+    )
+        .into_response()
+}
+
+/// 多个 `Set-Cookie` 必须用 append：元组数组走的是 insert，后一条会把前一条覆盖掉。
+fn set_cookie_headers(cookies: &[String]) -> HeaderMap {
+    let mut map = HeaderMap::new();
+    for cookie in cookies {
+        if let Ok(value) = HeaderValue::from_str(cookie) {
+            map.append(header::SET_COOKIE, value);
+        }
+    }
+    map
+}
+
+async fn login(Query(params): Query<HashMap<String, String>>) -> Response {
+    let Some(user) = params.get("user").and_then(|v| safe_token(v)) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "user 只能是 [A-Za-z0-9._-]{1,128}"})),
+        )
+            .into_response();
+    };
+    let headers = set_cookie_headers(&[
+        format!("ab_session={user}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600"),
+        format!("ab_user={user}; Path=/; SameSite=Lax; Max-Age=3600"),
+    ]);
+    (headers, Json(json!({"ok": true, "user": user}))).into_response()
+}
+
+async fn logout() -> Response {
+    let headers = set_cookie_headers(&[
+        "ab_session=; Path=/; HttpOnly; Max-Age=0".to_string(),
+        "ab_user=; Path=/; Max-Age=0".to_string(),
+    ]);
+    (headers, Json(json!({"ok": true}))).into_response()
+}
+
+fn parse_cookies(headers: &HeaderMap) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for value in headers.get_all(header::COOKIE) {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        for pair in text.split(';') {
+            let pair = pair.trim();
+            if let Some((k, v)) = pair.split_once('=') {
+                out.insert(k.trim().to_string(), v.trim().to_string());
+            }
+        }
+    }
+    out
+}
+
+async fn me(headers: HeaderMap) -> Response {
+    match parse_cookies(&headers).get("ab_session") {
+        Some(user) => Json(json!({"user": user, "logged_in": true})).into_response(),
+        None => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"user": null, "logged_in": false})),
+        )
+            .into_response(),
+    }
+}
+
+async fn cookies(headers: HeaderMap) -> Json<serde_json::Value> {
+    Json(json!({"cookies": parse_cookies(&headers)}))
+}
+
+async fn health() -> &'static str {
+    "ok"
+}
+
+/// 启动并阻塞到进程结束。
+pub async fn serve(port: u16) -> ab_core::Result<u8> {
+    let app = Router::new()
+        .route("/", get(index))
+        .route("/set", get(set_cookie))
+        .route("/login", get(login))
+        .route("/logout", get(logout))
+        .route("/me", get(me))
+        .route("/cookies", get(cookies))
+        .route("/health", get(health));
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|e| ab_core::AbError::other(format!("测试站点绑定 127.0.0.1:{port} 失败: {e}")))?;
+    println!("testserver listening on http://127.0.0.1:{port}");
+    axum::serve(listener, app)
+        .await
+        .map_err(|e| ab_core::AbError::other(format!("测试站点退出: {e}")))?;
+    Ok(0)
+}

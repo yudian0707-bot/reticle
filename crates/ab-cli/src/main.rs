@@ -3,6 +3,7 @@
 //! 退出码约定见 `docs/spec-s0-s1.md`：1 通用错误，2 参数错误，3 内核不可用，4 元素未找到。
 
 mod cli;
+mod testserver;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -15,9 +16,12 @@ fn main() -> ExitCode {
     let _log_guard = ab_core::logging::init(if parsed.verbose { Some("debug") } else { None });
 
     let json = parsed.json;
-    // `serve` 是常驻服务，不能套看门狗（否则到点就被杀）；其余命令都有硬上限，
+    // `serve` / `testserver` 是常驻服务，不能套看门狗（否则到点就被杀）；其余命令都有硬上限，
     // 保证「再糟也会结束并说清卡在哪一步」，而不是像之前那样 40 秒没输出然后挂死。
-    let is_serve = matches!(parsed.cmd, cli::Command::Serve { .. });
+    let is_serve = matches!(
+        parsed.cmd,
+        cli::Command::Serve { .. } | cli::Command::TestServer { .. }
+    );
     if !is_serve {
         ab_core::watchdog::arm(watchdog_limit(), json);
     }

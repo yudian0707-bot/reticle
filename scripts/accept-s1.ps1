@@ -110,29 +110,38 @@ function Get-AbJson {
 
 # 只统计属于本工具 Space 的内核进程（命令行里带我们的 profile 路径）
 function Get-KernelProcessCount {
-    $procs = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine -like "*$profileHint*" })
-    return $procs.Count
+    param([string]$SpaceName = $Space)
+    # 只数**本次验收 Space** 的进程：共享机器上别的会话会常驻自己的 Space，
+    # 把别人的内核算进来会让「无堆积」永远不成立（S3 期间实测到过）。
+    $needle = "$profileHint\$SpaceName"
+    return @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine -like "*$needle*" }).Count
 }
 
 # 内核**主进程**（命令行里没有 --type= 的那条）：每个 Space 应当恒为 1 个。
 # 这项比总数更能说明「有没有真的堆内核」——渲染器/工具进程是按需起停的，主进程不是。
 function Get-KernelBrowserPids {
+    param([string]$SpaceName = $Space)
+    $needle = "$profileHint\$SpaceName"
     $procs = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" |
         Where-Object {
-            $_.CommandLine -and $_.CommandLine -like "*$profileHint*" -and
+            $_.CommandLine -and $_.CommandLine -like "*$needle*" -and
             $_.CommandLine -notlike "*--type=*"
         })
     return @($procs | ForEach-Object { [int]$_.ProcessId } | Sort-Object)
 }
 
 function Get-KernelBrowserCount {
-    return @(Get-KernelBrowserPids).Count
+    param([string]$SpaceName = $Space)
+    return @(Get-KernelBrowserPids -SpaceName $SpaceName).Count
 }
 
 # 还赖着没退出的 CLI 进程（一次 open 应当干干净净地退出，不留后台 CLI）。
 function Get-CliProcessCount {
-    return @(Get-Process -Name 'agent-browser' -ErrorAction SilentlyContinue).Count
+    param([string]$SpaceName = $Space)
+    $needle = "--space $SpaceName"
+    return @(Get-CimInstance Win32_Process -Filter "Name='agent-browser.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine -like "*$needle*" }).Count
 }
 
 # 在给定窗口里连续采样内核进程数，返回 min/max 与主进程峰值。
@@ -144,12 +153,12 @@ function Get-CliProcessCount {
 # 因此这里采一个窗口，用**同一内核的实测摆幅**当噪声带（自校准），
 # 判据是「跑完之后不超过 基线峰值 + 噪声带」——真的每次 open 漏一个进程会远远超出去。
 function Measure-KernelWindow {
-    param([int]$Samples = 12, [int]$IntervalMs = 1000)
+    param([int]$Samples = 12, [int]$IntervalMs = 1000, [string]$SpaceName = $Space)
     $totals = @()
     $browsers = @()
     for ($i = 0; $i -lt $Samples; $i++) {
-        $totals += Get-KernelProcessCount
-        $browsers += Get-KernelBrowserCount
+        $totals += Get-KernelProcessCount -SpaceName $SpaceName
+        $browsers += Get-KernelBrowserCount -SpaceName $SpaceName
         if ($i -lt ($Samples - 1)) { Start-Sleep -Milliseconds $IntervalMs }
     }
     return [pscustomobject]@{

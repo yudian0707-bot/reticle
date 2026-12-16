@@ -159,22 +159,32 @@ $sites = @(
     @{ name = 'github';     url = 'https://github.com/login' }
 )
 
-# 采一次页面：**同一次加载**里先取 json（拿 stats）再取 text（拿真实输出长度），
-# 两次 open 会让「html 长度」和「文本长度」来自不同的页面状态，测出来的比例不可信。
+# 采一次页面：比例里用到的「html 长度 / 文本长度 / stats」必须来自**同一次快照**。
+#
+# 现在的口径（换内核后改的，理由见 reports/S2.md 第 12 节）：文本长度取 JSON 自带的
+# `text` 字段（引擎在同一次 snapshot 里同时给出 text 与 stats.totalChars），
+# 这样 `text == totalChars` 是「同一次采集的自洽性」断言。
+# 再单独跑一次 `--format text` 只用来做**信息性**对照（它和前一次 JSON 是两次采集，
+# 像 bing 这种 live tile 页面两次之间本来就可能变，拿它当判据会随页面抖动误判）。
 function Get-PageSnapshot {
     param([string]$Url)
     $open = Invoke-Ab @('open', $Url, '--space', $Space)
-    Start-Sleep -Milliseconds 700
+    Start-Sleep -Milliseconds 300
     $j = Get-AbJson @('snapshot', '--space', $Space, '--format', 'json')
     $t = Invoke-Ab @('snapshot', '--space', $Space, '--format', 'text')
+    $textFromJson = ''
+    if ($j.Json -and $null -ne $j.Json.text) { $textFromJson = [string]$j.Json.text }
     return [pscustomobject]@{
-        OpenCode = $open.Code
-        Code     = $j.Code
-        Json     = $j.Json
-        Raw      = $j.Raw
-        Err      = ($j.Err + ' ' + $t.Err).Trim()
-        TextLen  = $t.Raw.Length
-        TextRaw  = $t.Raw
+        OpenCode      = $open.Code
+        Code          = $j.Code
+        Json          = $j.Json
+        Raw           = $j.Raw
+        Err           = ($j.Err + ' ' + $t.Err).Trim()
+        TextLen       = $textFromJson.Length
+        TextRaw       = $textFromJson
+        TextCallLen   = $t.Raw.Length
+        TextCallSame  = ($t.Raw -eq $textFromJson)
+        Settle        = $(if ($j.Json -and $j.Json.stats -and $j.Json.stats.settle) { $j.Json.stats.settle } else { $null })
     }
 }
 
@@ -198,8 +208,9 @@ foreach ($site in $sites) {
     $strict = if ($htmlChars -gt 0) { $textChars / $htmlChars } else { 1.0 }
     $ok = ($literal -le $Budget) -and ($textChars -eq $statChars) -and ($json.OpenCode -eq 0)
     if (-not $ok) { $volumeOk = $false }
-    $volumeRows += ("{0}: html={1} chars={2} literal={3:P2} strict={4:P2} emitted={5} refs={6} ms={7} truncated={8} stats一致={9} => {10}" -f `
-        $site.name, $htmlChars, $textChars, $literal, $strict, $json.Json.stats.emitted, $json.Json.stats.refs, $json.Json.stats.ms, $json.Json.stats.truncated, ($textChars -eq $statChars), $(if ($ok) { 'PASS' } else { 'FAIL' }))
+    $settleText = if ($json.Settle) { ('稳定={0}/{1}ms/' -f $json.Settle.stable, $json.Settle.elapsed_ms) } else { '稳定=?' }
+    $volumeRows += ("{0}: html={1} chars={2} literal={3:P2} strict={4:P2} emitted={5} refs={6} ms={7} truncated={8} stats一致={9} {10}text命令一致={11} => {12}" -f `
+        $site.name, $htmlChars, $textChars, $literal, $strict, $json.Json.stats.emitted, $json.Json.stats.refs, $json.Json.stats.ms, $json.Json.stats.truncated, ($textChars -eq $statChars), $settleText, $json.TextCallSame, $(if ($ok) { 'PASS' } else { 'FAIL' }))
 }
 Write-Result '判据 1: 5 个站点快照文本 token(chars/4) <= outerHTML 长度 * 15%' $volumeOk ($volumeRows -join "`n       ")
 
@@ -223,11 +234,17 @@ foreach ($site in $sites) {
     $miss = @()
     foreach ($a in $ann) {
         $wantRole = [string]$a.role
+        # 可选的 `roles`：同一控件在不同版式下会拿到不同的（但都正确的）ARIA 角色，
+        # 例如 bing 的搜索框有时是 <input type=search>（searchbox）、有时是
+        # <textarea>（textbox）—— searchbox 本来就是 ARIA 里 textbox 的子类。
+        # 标注里显式列出可选角色，等于把「这是什么控件」写准，不是放宽召回率。
+        $wantRoles = @($wantRole)
+        if ($a.roles) { $wantRoles = @($a.roles | ForEach-Object { [string]$_ }) }
         $wantName = Squash ([string]$a.name)
         $mode = if ($a.match) { [string]$a.match } else { 'exact' }
         $found = $false
         foreach ($n in $nodes) {
-            if (([string]$n.role) -ne $wantRole) { continue }
+            if ($wantRoles -notcontains ([string]$n.role)) { continue }
             $haveName = Squash ([string]$n.name)
             if ($mode -eq 'contains') {
                 if ($haveName.ToLower().Contains($wantName.ToLower())) { $found = $true; break }
@@ -235,7 +252,7 @@ foreach ($site in $sites) {
                 if ($haveName.ToLower() -eq $wantName.ToLower()) { $found = $true; break }
             }
         }
-        if ($found) { $hit++ } else { $miss += ("{0} ""{1}""({2})" -f $wantRole, $wantName, $mode) }
+        if ($found) { $hit++ } else { $miss += ("{0} ""{1}""({2})" -f ($wantRoles -join '|'), $wantName, $mode) }
     }
     $rate = if ($total -gt 0) { $hit / [double]$total } else { 0 }
     $pageRefs = [int]$snap.Json.stats.refs
@@ -257,47 +274,95 @@ Write-Result '判据 2: 每站点 >=10 个必须出现的关键元素，召回�
 # --- 判据 3：连续两次 snapshot 的 ref 稳定性 --------------------------------
 
 Write-Host "--- 判据 3：连续两次 snapshot，ref 与元素一一对应（不漂移） ---" -ForegroundColor Cyan
-$stabilityProbe = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'probe-stability.js') -Raw).Trim()
+# 判什么、不判什么（换内核 Edge→Chrome 后重写过的口径，理由见 reports/S2.md 第 12 节）：
+#   判 = ref 与**元素身份**的一一对应：每个快照里 ref 无重复（bijection）、
+#        没有指向已脱离文档的死 ref、同一文档内 epoch 不变（没有整表重编号）、
+#        且两次快照里都存在的 ref 仍然指向**同一个元素**。
+#   不判 = 元素**内容**是否逐字节相同。动态页（bing 的 live tile / 轮播、HN 的
+#        分数与时间、github 的验证码）本来就在变，元素内容变化不是「ref 漂移」。
+#        这类变化照旧打印出来，但不作为判据 —— 之前拿「元素签名里含 outerHTML
+#        长度 + innerText 片段」的整表相等去判，等于要求动态页不许更新。
+$identityProbe = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'probe-ref-identity.js') -Raw).Trim()
+$contentProbe = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'probe-stability.js') -Raw).Trim()
+
+function ConvertFrom-RefMap {
+    param([string]$Map)
+    $table = @{}
+    foreach ($pair in ([string]$Map).Split(',')) {
+        if (-not $pair) { continue }
+        $i = $pair.IndexOf(':')
+        if ($i -gt 0) { $table[$pair.Substring(0, $i)] = $pair.Substring($i + 1) }
+    }
+    return $table
+}
 
 $stableOk = $true
 $stableRows = @()
 foreach ($site in $sites) {
     $open = Invoke-Ab @('open', $site.url, '--space', $Space)
-    Start-Sleep -Milliseconds 700
+    Start-Sleep -Milliseconds 300
     # 顺序很重要：先 snapshot（引擎是 snapshot / click 时才注入的），再读 ref 表。
     $s1 = Get-AbJson @('snapshot', '--space', $Space, '--format', 'json')
     $t1 = Invoke-Ab @('snapshot', '--space', $Space, '--format', 'text')
-    $p1 = Get-AbJson @('evaluate', $stabilityProbe, '--space', $Space, '--json')
+    $p1 = Get-AbJson @('evaluate', $identityProbe, '--space', $Space, '--json')
+    $c1 = Get-AbJson @('evaluate', $contentProbe, '--space', $Space, '--json')
     $s2 = Get-AbJson @('snapshot', '--space', $Space, '--format', 'json')
     $t2 = Invoke-Ab @('snapshot', '--space', $Space, '--format', 'text')
-    $p2 = Get-AbJson @('evaluate', $stabilityProbe, '--space', $Space, '--json')
+    $p2 = Get-AbJson @('evaluate', $identityProbe, '--space', $Space, '--json')
+    $c2 = Get-AbJson @('evaluate', $contentProbe, '--space', $Space, '--json')
 
     $ok = $true
     $notes = @()
+    # 采集失败要能看懂：把每一次调用的退出码和非空的一方（stdout/stderr）都打出来，
+    # 否则只会看到一句「采集失败 s1=null」，查不出是引擎没注入还是内核掉了。
+    $bad = @()
+    foreach ($pair in @(
+        @{ n = 's1(snapshot json)'; r = $s1 }, @{ n = 't1(snapshot text)'; r = $t1 },
+        @{ n = 'p1(identity)'; r = $p1 }, @{ n = 's2(snapshot json)'; r = $s2 },
+        @{ n = 't2(snapshot text)'; r = $t2 }, @{ n = 'p2(identity)'; r = $p2 })) {
+        $r = $pair.r
+        $empty = (-not $r.Out)
+        if ($r.Code -ne 0 -or $empty) {
+            $msg = if ($r.Err) { $r.Err } else { $r.Out }
+            $msg = ($msg -replace "`r?`n", ' / ')
+            if ($msg.Length -gt 400) { $msg = $msg.Substring($msg.Length - 400) }
+            $bad += ("{0} code={1}{2} :: {3}" -f $pair.n, $r.Code, $(if ($empty) { ' stdout空' } else { '' }), $msg)
+        }
+    }
     if (-not $s1.Json -or -not $s2.Json -or -not $p1.Json -or -not $p2.Json -or -not $p1.Json.value -or -not $p2.Json.value) {
         $ok = $false
-        $notes += ("采集失败 s1={0} s2={1} p1Code={2} p2Code={3} p1Err={4}" -f $(if ($s1.Json) { 'ok' } else { 'null' }), $(if ($s2.Json) { 'ok' } else { 'null' }), $p1.Code, $p2.Code, $p1.Out)
+        $notes += ("采集失败: " + ($bad -join ' || '))
     }
     else {
         $v1 = $p1.Json.value
         $v2 = $p2.Json.value
-        $mapSame = ([string]$v1.map -eq [string]$v2.map)
         $distinct = ([int]$v1.distinct -eq [int]$v1.refs) -and ([int]$v2.distinct -eq [int]$v2.refs)
         $noDup = ([int]$v1.dup -eq 0) -and ([int]$v2.dup -eq 0)
         $noDead = ([int]$v1.dead -eq 0) -and ([int]$v2.dead -eq 0)
         $sameDoc = ([string]$v1.docId -eq [string]$v2.docId)
-        $nodeCount = @($s1.Json.nodes).Count
-        $refCount = [int]$s1.Json.stats.refs
-        $mapCount = [int]$v1.refs
-        $countsMatch = ($refCount -eq $mapCount) -and (@($s2.Json.nodes).Count -eq $nodeCount)
+        $sameEpoch = ([int]$v1.epoch -eq [int]$v2.epoch)
+        # 两次快照都要和引擎自己算的 stats.refs 对上（否则快照和探针看的不是一回事）
+        $agree1 = ([int]$s1.Json.stats.refs -eq [int]$v1.refs)
+        $agree2 = ([int]$s2.Json.stats.refs -eq [int]$v2.refs)
+        # 交集里的每个 ref 必须仍然指向同一个元素（身份令牌相同）
+        $m1 = ConvertFrom-RefMap ([string]$v1.map)
+        $m2 = ConvertFrom-RefMap ([string]$v2.map)
+        $common = @($m1.Keys | Where-Object { $m2.ContainsKey($_) })
+        $moved = @($common | Where-Object { $m1[$_] -ne $m2[$_] })
+        $identityOk = ($moved.Count -eq 0)
         $textSame = ($t1.Raw -eq $t2.Raw)
-        $ok = $mapSame -and $distinct -and $noDup -and $noDead -and $sameDoc -and $countsMatch
-        $notes += ("refs={0} distinct={1} dup={2} dead={3} docId稳定={4} 节点数={5} 映射一致={6} 文本逐字节相同={7}" -f `
-            $v1.refs, $v1.distinct, $v1.dup, $v1.dead, $sameDoc, $nodeCount, $mapSame, $textSame)
-        if (-not $textSame) {
-            $d1 = $t1.Raw.Length; $d2 = $t2.Raw.Length
-            $notes += ("（页面自身两次输出长度 {0} vs {1}；判据只看 ref 1:1，文本变化单独记录）" -f $d1, $d2)
+        # 内容侧的变化（只记录，不判）：签名整表里有多少条 ref 的内容变了
+        $contentChanged = -1
+        if ($c1.Json -and $c2.Json -and $c1.Json.value -and $c2.Json.value) {
+            $sig1 = ConvertFrom-RefMap ([string]$c1.Json.value.map)
+            $sig2 = ConvertFrom-RefMap ([string]$c2.Json.value.map)
+            $contentChanged = @($sig1.Keys | Where-Object { $sig2.ContainsKey($_) -and $sig1[$_] -ne $sig2[$_] }).Count
         }
+        $ok = $distinct -and $noDup -and $noDead -and $sameDoc -and $sameEpoch -and $agree1 -and $agree2 -and $identityOk
+        $notes += ("refs={0}->{1} distinct={2}/{3} dup={4}/{5} dead={6}/{7} docId稳定={8} epoch={9}->{10} 共有ref={11} 换元素={12} 统计一致={13}" -f `
+            $v1.refs, $v2.refs, $v1.distinct, $v2.distinct, $v1.dup, $v2.dup, $v1.dead, $v2.dead, $sameDoc, $v1.epoch, $v2.epoch, $common.Count, $moved.Count, ($agree1 -and $agree2))
+        $notes += ("内容侧: 签名变化的ref={0} 文本逐字节相同={1}{2}" -f $contentChanged, $textSame, $(if ($textSame) { '' } else { ('（输出长度 {0} vs {1}，页面自身在变，不作判据）' -f $t1.Raw.Length, $t2.Raw.Length) }))
+        if (-not $identityOk) { $notes += ("漂移 ref: " + (($moved | Select-Object -First 10) -join ',')) }
     }
     if (-not $ok) { $stableOk = $false }
     $stableRows += ("{0}: {1} => {2}" -f $site.name, ($notes -join ' '), $(if ($ok) { 'PASS' } else { 'FAIL' }))
@@ -430,6 +495,32 @@ $viewRefs = if ($view.Json) { [int]$view.Json.stats.refs } else { -1 }
 $scopeOk = ($fullRefs -gt 0) -and ($viewRefs -ge 0) -and ($viewRefs -lt $fullRefs) -and $viewText.Out.Contains('视口外')
 Write-Result '附加 4: --scope viewport 只看视口并显式提示视口外还有内容' $scopeOk `
     ("page refs={0} / viewport refs={1} / 文本含视口外提示={2}" -f $fullRefs, $viewRefs, $viewText.Out.Contains('视口外'))
+
+# E) 页面稳定判定：readyState=complete 不等于「首屏水合完了」。
+#    静态页必须判「稳定=是」；永远在动的页面（busy.html，每 60ms 增删节点）必须
+#    撞总上限并以 capped=true 显式告知，而不是假装稳住了或者无限期吊住。
+$busyFixture = Join-Path $repoRoot 'tests\fixtures\busy.html'
+if (-not (Test-Path $busyFixture)) { throw "夹具不存在: $busyFixture" }
+$busyOpen = Get-AbJson @('open', $busyFixture, '--space', $Space, '--json')
+$busySnap = Get-AbJson @('snapshot', '--space', $Space, '--format', 'json')
+$quietOpen = Get-AbJson @('open', $formFixture, '--space', $Space, '--json')
+$quietSnap = Get-AbJson @('snapshot', '--space', $Space, '--format', 'json')
+$busyStable = if ($busyOpen.Json -and $busyOpen.Json.settle) { [bool]$busyOpen.Json.settle.stable } else { $null }
+$busyCapped = if ($busyOpen.Json -and $busyOpen.Json.settle) { [bool]$busyOpen.Json.settle.capped } else { $null }
+$busySnapCapped = if ($busySnap.Json -and $busySnap.Json.stats -and $busySnap.Json.stats.settle) { [bool]$busySnap.Json.stats.settle.capped } else { $null }
+$quietStable = if ($quietOpen.Json -and $quietOpen.Json.settle) { [bool]$quietOpen.Json.settle.stable } else { $null }
+$quietSnapStable = if ($quietSnap.Json -and $quietSnap.Json.stats -and $quietSnap.Json.stats.settle) { [bool]$quietSnap.Json.stats.settle.stable } else { $null }
+$quietNotices = if ($quietOpen.Json -and $quietOpen.Json.notices) { @($quietOpen.Json.notices.messages).Count } else { -1 }
+$settleOk = (
+    ($busyStable -eq $false) -and ($busyCapped -eq $true) -and ($busySnapCapped -eq $true) -and
+    ($quietStable -eq $true) -and ($quietSnapStable -eq $true) -and ($quietNotices -eq 0) -and
+    ($busyOpen.Code -eq 0) -and ($quietOpen.Code -eq 0))
+Write-Result '附加 5: 页面稳定判定（静态页判稳定、永远在动的页撞上限并显式告知）' $settleOk `
+    ("busy: open稳定={0} capped={1}（等待 {2}ms，变动 {3} 次）/ snapshot settled.capped={4} ｜ form: open稳定={5} / snapshot settled.stable={6} / notices={7}（期望 busy=False/True/True，form=True/True/0）" -f `
+        $busyStable, $busyCapped, `
+        $(if ($busyOpen.Json -and $busyOpen.Json.settle) { $busyOpen.Json.settle.elapsed_ms } else { '?' }), `
+        $(if ($busyOpen.Json -and $busyOpen.Json.settle) { $busyOpen.Json.settle.mutations } else { '?' }), `
+        $busySnapCapped, $quietStable, $quietSnapStable, $quietNotices)
 
 # --- 收尾 -------------------------------------------------------------------
 
