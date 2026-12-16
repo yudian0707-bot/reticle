@@ -171,10 +171,27 @@ $sites = @(
 # 再单独跑一次 `--format text` 只用来做**信息性**对照（它和前一次 JSON 是两次采集，
 # 像 bing 这种 live tile 页面两次之间本来就可能变，拿它当判据会随页面抖动误判）。
 function Get-PageSnapshot {
-    param([string]$Url)
+    # `-MinRefs`：页面「还没渲染出主体结构」时的重试门槛。实测 github 登录页在连续
+    # 快速加载（判据 1 刚跑完 5 个站点、判据 2 立刻重开）偶尔只采到 3 个可交互元素
+    # （正常 15-20），隔一会儿再开就恢复——是页面自身未稳定，不是引擎漏采。
+    # 低于门槛时重新 open 再采，最多重试 $Retries 次；**断言本身不放宽**。
+    param([string]$Url, [int]$MinRefs = 0, [int]$Retries = 0, [int]$RetryDelayMs = 1500)
+    $attempt = 0
+    while ($true) {
     $open = Invoke-Ab @('open', $Url, '--space', $Space)
     Start-Sleep -Milliseconds 300
     $j = Get-AbJson @('snapshot', '--space', $Space, '--format', 'json')
+    if ($MinRefs -gt 0 -and $j.Json -and $j.Json.stats) {
+        $refs = [int]$j.Json.stats.refs
+        if ($refs -lt $MinRefs -and $attempt -lt $Retries) {
+            $attempt++
+            Write-Host ("      [retry] {0}: refs={1} < {2}，{3}ms 后重开重采（第 {4}/{5} 次）" -f $Url, $refs, $MinRefs, $RetryDelayMs, $attempt, $Retries) -ForegroundColor DarkYellow
+            Start-Sleep -Milliseconds $RetryDelayMs
+            continue
+        }
+    }
+    break
+    }
     $t = Invoke-Ab @('snapshot', '--space', $Space, '--format', 'text')
     $textFromJson = ''
     if ($j.Json -and $null -ne $j.Json.text) { $textFromJson = [string]$j.Json.text }
@@ -189,6 +206,7 @@ function Get-PageSnapshot {
         TextCallLen   = $t.Raw.Length
         TextCallSame  = ($t.Raw -eq $textFromJson)
         Settle        = $(if ($j.Json -and $j.Json.stats -and $j.Json.stats.settle) { $j.Json.stats.settle } else { $null })
+        Retries       = $attempt
     }
 }
 
@@ -226,7 +244,11 @@ $recallRows = @()
 foreach ($site in $sites) {
     $ann = $annotations.sites.($site.name)
     if (-not $ann) { $recallOk = $false; $recallRows += ("{0}: 没有标注" -f $site.name); continue }
-    $snap = Get-PageSnapshot -Url $site.url
+    # 期望结构量 = 标注条数（页面至少要能装下这些元素）；低于它就当作「还没渲染完」重采。
+    # 只在标注数 >= 10 时启用：标注集小于 10 的站点（example.com 全页只有 1 个 <a>）
+    # 本身就是「可交互元素很少」的页面，refs 小于标注数是常态，重试纯属浪费。
+    $minRefs = if (@($ann).Count -ge 10) { @($ann).Count } else { 0 }
+    $snap = Get-PageSnapshot -Url $site.url -MinRefs $minRefs -Retries 2
     if (-not $snap.Json) {
         $recallOk = $false
         $recallRows += ("{0}: 采集失败 snap={1} err={2}" -f $site.name, $snap.Code, $snap.Err)
