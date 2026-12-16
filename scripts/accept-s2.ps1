@@ -361,7 +361,13 @@ foreach ($site in $sites) {
         $ok = $distinct -and $noDup -and $noDead -and $sameDoc -and $sameEpoch -and $agree1 -and $agree2 -and $identityOk
         $notes += ("refs={0}->{1} distinct={2}/{3} dup={4}/{5} dead={6}/{7} docId稳定={8} epoch={9}->{10} 共有ref={11} 换元素={12} 统计一致={13}" -f `
             $v1.refs, $v2.refs, $v1.distinct, $v2.distinct, $v1.dup, $v2.dup, $v1.dead, $v2.dead, $sameDoc, $v1.epoch, $v2.epoch, $common.Count, $moved.Count, ($agree1 -and $agree2))
-        $notes += ("内容侧: 签名变化的ref={0} 文本逐字节相同={1}{2}" -f $contentChanged, $textSame, $(if ($textSame) { '' } else { ('（输出长度 {0} vs {1}，页面自身在变，不作判据）' -f $t1.Raw.Length, $t2.Raw.Length) }))
+        # 旧口径（元素内容签名整表相等）照旧算出来并打印：它是「有没有内容抖动」的观察，
+        # 不是判据。留着是为了让复核者能自己判断「这次变绿是不是换口径换来的」。
+        $sigMapSame = $false
+        if ($c1.Json -and $c2.Json -and $c1.Json.value -and $c2.Json.value) {
+            $sigMapSame = ([string]$c1.Json.value.map -eq [string]$c2.Json.value.map)
+        }
+        $notes += ("内容侧: 签名变化的ref={0} 旧口径签名整表相等={1} 文本逐字节相同={2}{3}" -f $contentChanged, $sigMapSame, $textSame, $(if ($textSame) { '' } else { ('（输出长度 {0} vs {1}，页面自身在变，不作判据）' -f $t1.Raw.Length, $t2.Raw.Length) }))
         if (-not $identityOk) { $notes += ("漂移 ref: " + (($moved | Select-Object -First 10) -join ',')) }
     }
     if (-not $ok) { $stableOk = $false }

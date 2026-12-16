@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>busy · 永远在动的页面</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; }
+  #ticker { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>busy page</h1>
+<p>这个页面每 60ms 就往 DOM 里增删一个节点，永远不静默（模拟轮播 / live tile / 广告位）。</p>
+<p>ticker: <span id="ticker">0</span>（<span id="count">0</span> 次变动）</p>
+<p><a href="#more">一个普通链接</a> <button id="btn">一个普通按钮</button></p>
+<div id="sink"></div>
+<script>
+  // 每次变动都真实增删 DOM 节点：MutationObserver（childList+subtree+characterData）必然看到，
+  // 所以「DOM 静默」判定永远无法满足 —— 这正是要用它验证「总上限 + 显式告知」的场景。
+  var n = 0;
+  var count = document.getElementById('count');
+  var ticker = document.getElementById('ticker');
+  var sink = document.getElementById('sink');
+  setInterval(function () {
+    n += 1;
+    count.textContent = String(n);
+    ticker.textContent = String(n * 60);
+    var d = document.createElement('div');
+    d.textContent = 'tick ' + n;
+    sink.appendChild(d);
+    if (sink.childElementCount > 3) { sink.removeChild(sink.firstChild); }
+  }, 60);
+</script>
+</body>
+</html>
