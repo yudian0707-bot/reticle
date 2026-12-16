@@ -5,16 +5,26 @@
 # 用法： bash scripts/deploy-22.sh
 set -euo pipefail
 
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+# dev worktree 可选带的隔离默认值（主树没有这个文件，行为不变）。
+# 必须在下面这些默认值**之前** source，否则 REMOTE 会先被主树路径填上。
+if [ -f "$ROOT/scripts/dev-env.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$ROOT/scripts/dev-env.sh"
+fi
+
 HOST=${HOST:-yudia@192.168.3.22}
 REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser}
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# WINROOT 默认由 REMOTE 推出（同一条路径的 Windows 写法），这样只覆盖 REMOTE 就够了。
+WINROOT=${WINROOT:-${REMOTE//\//\\}}
 
 if [ ! -f "$ROOT/target/release/agent-browser.exe" ]; then
   echo "先 cargo build --release" >&2
   exit 1
 fi
 
-ssh "$HOST" "mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\target\\release\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\tests\\fixtures\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\scripts\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\skills\\agent-browser\" 2>nul & mkdir \"C:\\Users\\yudia\\projects\\agent-browser\\docs\" 2>nul & echo dirs-ok" 2>/dev/null || true
+ssh "$HOST" "mkdir \"$WINROOT\\target\\release\" 2>nul & mkdir \"$WINROOT\\tests\\fixtures\" 2>nul & mkdir \"$WINROOT\\scripts\" 2>nul & mkdir \"$WINROOT\\skills\\agent-browser\" 2>nul & mkdir \"$WINROOT\\docs\" 2>nul & echo dirs-ok" 2>/dev/null || true
 
 scp -q "$ROOT/target/release/agent-browser.exe"     "$HOST:$REMOTE/target/release/agent-browser.exe"
 if [ -f "$ROOT/target/release/agent-browser-gui.exe" ]; then
@@ -46,5 +56,26 @@ for f in "$ROOT"/scripts/*.js; do
   [ -e "$f" ] && scp -q "$f" "$HOST:$REMOTE/scripts/$(basename "$f")"
 done
 scp -q "$ROOT/tests/fixtures/s2-annotations.json" "$HOST:$REMOTE/tests/fixtures/s2-annotations.json"
+
+# 可选：给这个部署根写一份环境片段（AGENT_BROWSER_HOME / 验收端口）。
+# 主树部署时这些变量不设置，片段会被删除，行为保持与以前完全一致。
+ENV_FILE="$ROOT/.deploy-env.cmd"
+ENV_KEYS="AGENT_BROWSER_HOME AB_LOCAL_PORT AB_GUI_PORT AB_PORT_S3 AB_PORT_S4 AB_PORT_S5 AB_PORT_S6"
+ENV_ANY=0
+for k in $ENV_KEYS; do eval "v=\${$k:-}"; [ -n "$v" ] && ENV_ANY=1; done
+if [ "$ENV_ANY" = "1" ]; then
+  {
+    echo "@echo off"
+    for k in $ENV_KEYS; do
+      eval "v=\${$k:-}"
+      [ -n "$v" ] && echo "set $k=$v"
+    done
+  } > "$ENV_FILE"
+  scp -q "$ENV_FILE" "$HOST:$REMOTE/scripts/ab-env.cmd"
+  rm -f "$ENV_FILE"
+  echo "已写入 ab-env.cmd（AGENT_BROWSER_HOME=${AGENT_BROWSER_HOME:-<未设置>} AB_LOCAL_PORT=${AB_LOCAL_PORT:-<默认>} AB_GUI_PORT=${AB_GUI_PORT:-<默认>}）"
+else
+  ssh "$HOST" "if exist \"$WINROOT\\scripts\\ab-env.cmd\" del /q \"$WINROOT\\scripts\\ab-env.cmd\"" 2>/dev/null || true
+fi
 
 echo "已部署到 $HOST:$REMOTE"

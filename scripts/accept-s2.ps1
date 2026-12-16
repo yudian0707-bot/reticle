@@ -20,6 +20,10 @@ param(
     [double]$Budget = 0.15
 )
 
+# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# Space 状态文件，验收结论就是错的。
+$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
 $script:Lines = New-Object System.Collections.ArrayList
@@ -55,7 +59,7 @@ foreach ($p in @($spaFixture, $formFixture, $annotationsPath)) {
     if (-not (Test-Path $p)) { throw "夹具不存在: $p" }
 }
 
-$stateFile = Join-Path $env:LOCALAPPDATA ("agent-browser\spaces\{0}.json" -f $Space)
+$stateFile = Join-Path $abHome ("spaces\{0}.json" -f $Space)
 $profileHint = 'agent-browser\profiles'
 
 Write-Host ""

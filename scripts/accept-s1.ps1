@@ -21,6 +21,10 @@ param(
     [string]$Space = 'accept-s1'
 )
 
+# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# Space 状态文件，验收结论就是错的。
+$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
 $script:Lines = New-Object System.Collections.ArrayList
@@ -52,8 +56,11 @@ if (-not (Test-Path $Exe)) { throw "可执行文件不存在: $Exe" }
 $fixture = Join-Path $repoRoot 'tests\fixtures\form.html'
 if (-not (Test-Path $fixture)) { throw "夹具不存在: $fixture" }
 
-$stateFile = Join-Path $env:LOCALAPPDATA ("agent-browser\spaces\{0}.json" -f $Space)
-$profileHint = 'agent-browser\profiles'
+$stateFile = Join-Path $abHome ("spaces\{0}.json" -f $Space)
+# profile 提示必须跟着数据根走（AGENT_BROWSER_HOME）：主树是
+# %LOCALAPPDATA%\agent-browser\profiles，dev 树是 ab-dev-home\profiles。
+# 写死的话在隔离环境匹配不到任何内核进程，判据 5 的计数全为 0。
+$profileHint = Join-Path $abHome 'profiles'
 
 Write-Host ""
 Write-Host "agent-browser S1 验收" -ForegroundColor Cyan

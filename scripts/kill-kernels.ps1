@@ -1,31 +1,44 @@
 <#
-    List / kill only OUR kernel processes on the .22 box (ASCII only: no BOM, PS 5.1 reads as ANSI).
+    List / kill only OUR kernel and CLI processes on the .22 box (ASCII only: no BOM, PS 5.1 reads as ANSI).
 
-    Why not `taskkill /IM chrome.exe`: the box may have a real Chrome open, and killing all of
-    them is collateral damage. Our kernels are identifiable by their user-data-dir: every Space
-    launches with `--user-data-dir=...\agent-browser\profiles\<space>`, so we match on that.
+    Why not `taskkill /IM chrome.exe` / `taskkill /IM agent-browser.exe`: the box is shared.
+    Another session may run its own kernels and CLI, or have a real Chrome open; killing by
+    image name is collateral damage.
+
+    How we identify ours:
+      * kernels: command line carries `--user-data-dir=<ProfileRoot>\profiles\<space>`;
+      * CLI:     its executable path is under `-CliRoot`.
+    Both are scoped to this deployment (its own AGENT_BROWSER_HOME and deploy root), so two
+    deployments on one machine never touch each other.
 
     Usage:
-        powershell -NoProfile -ExecutionPolicy Bypass -File scripts\kill-kernels.ps1
-        powershell ... -File scripts\kill-kernels.ps1 -ListOnly
-        powershell ... -File scripts\kill-kernels.ps1 -Spaces accept-s1,accept-s2
-        (with -Spaces only those spaces' kernels are touched: other warm Spaces are left alone)
+        powershell -NoProfile -ExecutionPolicy Bypass -File scripts\kill-kernels.ps1 -ListOnly
+        powershell ... -File scripts\kill-kernels.ps1 -ProfileRoot C:\Users\yudia\ab-dev-home
+        powershell ... -File scripts\kill-kernels.ps1 -ProfileRoot ... -CliRoot ... -Spaces a,b
 #>
 [CmdletBinding()]
 param(
     [switch]$ListOnly,
-    [string[]]$Spaces = @()
+    [string[]]$Spaces = @(),
+    # data root of the deployment (AGENT_BROWSER_HOME); profiles live under <root>\profiles
+    [string]$ProfileRoot = '',
+    # deploy root; only CLI processes whose image path is under it are considered ours
+    [string]$CliRoot = ''
 )
 
-$profileHint = 'agent-browser\profiles'
+if (-not $ProfileRoot) {
+    $ProfileRoot = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+}
+$profileHint = Join-Path $ProfileRoot 'profiles'
 $spaceFilters = @($Spaces | Where-Object { $_ })
+
 $inScope = {
     param([string]$CommandLine)
     if (-not $CommandLine) { return $false }
     if (-not $CommandLine.Contains($profileHint)) { return $false }
     if ($spaceFilters.Count -eq 0) { return $true }
     foreach ($s in $spaceFilters) {
-        if ($CommandLine.Contains('profiles\' + $s)) { return $true }
+        if ($CommandLine.Contains((Join-Path $profileHint $s))) { return $true }
     }
     return $false
 }
@@ -37,12 +50,20 @@ foreach ($name in @('chrome.exe', 'msedge.exe')) {
         if (& $inScope ([string]$p.CommandLine)) { $targets += $p }
     }
 }
-# our own CLI (a stuck `serve` / acceptance child would hold the exe and break scp)
-$cli = Get-CimInstance Win32_Process -Filter "Name='agent-browser.exe'" -ErrorAction SilentlyContinue
-foreach ($p in @($cli)) { $targets += $p }
+# our own CLI (a stuck `serve` / acceptance child would hold the exe and break scp);
+# only those launched from THIS deploy root.
+if ($CliRoot) {
+    $cli = Get-CimInstance Win32_Process -Filter "Name='agent-browser.exe'" -ErrorAction SilentlyContinue
+    foreach ($p in @($cli)) {
+        $exePath = [string]$p.ExecutablePath
+        if ($exePath -and $exePath.StartsWith($CliRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $targets += $p
+        }
+    }
+}
 
 if ($targets.Count -eq 0) {
-    Write-Output "KERNELS=none"
+    Write-Output ("KERNELS=none (profileRoot={0})" -f $ProfileRoot)
     exit 0
 }
 
@@ -66,4 +87,4 @@ foreach ($p in $targets) {
         }
     }
 }
-Write-Output ("TOTAL={0}" -f $targets.Count)
+Write-Output ("TOTAL={0} (profileRoot={1})" -f $targets.Count, $ProfileRoot)

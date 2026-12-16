@@ -18,9 +18,13 @@ param(
     [string]$Exe = '',
     [string]$Gui = '',
     [string]$Chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe',
-    [int]$LocalPort = 18096,
-    [int]$GuiPort = 18105
+    [int]$LocalPort = $(if ($env:AB_PORT_S5) { [int]$env:AB_PORT_S5 } elseif ($env:AB_LOCAL_PORT) { [int]$env:AB_LOCAL_PORT } else { 18096 }),
+    [int]$GuiPort = $(if ($env:AB_GUI_PORT) { [int]$env:AB_GUI_PORT } else { 18105 })
 )
+
+# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# Space 状态文件，验收结论就是错的。
+$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -182,7 +186,7 @@ $ts = Start-Process $Exe -ArgumentList @('testserver', '--port', "$LocalPort") -
 for ($i = 0; $i -lt 40; $i++) { if (Test-Port $LocalPort) { break }; Start-Sleep -Milliseconds 200 }
 if (-not (Test-Port $LocalPort)) { throw "本地测试站点没起来（端口 $LocalPort）" }
 
-$stateFile = Join-Path $env:LOCALAPPDATA 'agent-browser\spaces\s5gui.json'
+$stateFile = Join-Path $abHome 'spaces\s5gui.json'
 
 # ===========================================================================
 # 判据 1：画面延迟 < 500 ms

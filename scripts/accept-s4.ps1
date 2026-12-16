@@ -15,8 +15,12 @@
 param(
     [string]$Exe = '',
     [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-    [int]$LocalPort = 18097
+    [int]$LocalPort = $(if ($env:AB_PORT_S4) { [int]$env:AB_PORT_S4 } elseif ($env:AB_LOCAL_PORT) { [int]$env:AB_LOCAL_PORT } else { 18097 })
 )
+
+# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# Space 状态文件，验收结论就是错的。
+$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -175,7 +179,9 @@ if ($hn.Json -and $hn.Json.titles) {
 $cliBlocked = Invoke-Exe @('--chrome', $Edge, '--headless', '--allow-domain', '127.0.0.1', '--json', 'open', 'https://example.com/')
 $cliOk = ($cliBlocked.Code -eq 5) -and (($cliBlocked.Json.kind -eq 'blocked') -or (($cliBlocked.Err + $cliBlocked.Out) -match 'allowlist'))
 Start-TestServer
-$mcpBlocked = Invoke-Client @('--exe', $Exe, '--chrome', $Edge, '--space', 's4allowlist', '--task', 'allowlist')
+# --local-url 必须跟着 $LocalPort 走（dev 树用 18197）；不传时客户端默认 18097，
+# 在多实例环境下会连到另一个部署的测试站点上，判据 3 会假失败。
+$mcpBlocked = Invoke-Client @('--exe', $Exe, '--chrome', $Edge, '--space', 's4allowlist', '--local-url', "http://127.0.0.1:$LocalPort", '--task', 'allowlist')
 $mcpOk = $mcpBlocked.Code -eq 0 -and $mcpBlocked.Json -and $mcpBlocked.Json.ok
 $message = if ($cliBlocked.Json) { [string]$cliBlocked.Json.error } else { $cliBlocked.Err }
 Write-Result '判据 3: allowlist 外域名被拒（CLI 退出码 5、MCP isError）' ($cliOk -and $mcpOk) `

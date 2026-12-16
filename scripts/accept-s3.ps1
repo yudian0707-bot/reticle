@@ -19,9 +19,13 @@
 param(
     [string]$Exe = '',
     [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-    [int]$LocalPort = 18099,
+    [int]$LocalPort = $(if ($env:AB_PORT_S3) { [int]$env:AB_PORT_S3 } elseif ($env:AB_LOCAL_PORT) { [int]$env:AB_LOCAL_PORT } else { 18099 }),
     [string]$RealSite = 'https://quotes.toscrape.com'
 )
+
+# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# Space 状态文件，验收结论就是错的。
+$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -237,7 +241,7 @@ Start-Sleep -Seconds 3
 $memRows = @()
 $memTotal = 0.0
 foreach ($n in $spaces) {
-    $statePath = Join-Path $env:LOCALAPPDATA ("agent-browser\spaces\{0}.json" -f $n)
+    $statePath = Join-Path $abHome ("spaces\{0}.json" -f $n)
     $rootPid = 0
     if (Test-Path $statePath) {
         try { $rootPid = [int](Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json).pid } catch { $rootPid = 0 }
@@ -246,9 +250,13 @@ foreach ($n in $spaces) {
     $memRows += [pscustomobject]@{ Space = $n; Pid = $rootPid; Mb = $mb }
     $memTotal += $mb
 }
-$memOk = $memTotal -lt 2500
+# 读不到任何一个 pid 就等于没测到，不能当成 0 MB「通过」（多 HOME 环境下踩过：
+# 状态文件读错了目录，三个 Space 全是 0 MB，判据被静默放行）。
+$missingPid = @($memRows | Where-Object { $_.Pid -le 0 })
+$memOk = ($memTotal -gt 0) -and ($missingPid.Count -eq 0) -and ($memTotal -lt 2500)
 Write-Result '判据 4: 3 个 Space 空闲常驻内存 < 2.5 GB' $memOk `
-    (("{0} MB 合计（" -f [math]::Round($memTotal, 1)) + (($memRows | ForEach-Object { "{0}={1}MB" -f $_.Space, $_.Mb }) -join ', ') + "）")
+    (("{0} MB 合计（" -f [math]::Round($memTotal, 1)) + (($memRows | ForEach-Object { "{0}={1}MB" -f $_.Space, $_.Mb }) -join ', ') + `
+        $(if ($missingPid.Count) { "；未取到 pid: " + (($missingPid | ForEach-Object { $_.Space }) -join ',') } else { '' }) + "）")
 
 # --- 判据 3a：本地确定性站点 —— 登录态导出/导入 -----------------------------
 

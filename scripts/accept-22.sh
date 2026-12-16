@@ -61,10 +61,24 @@ case "$MODE" in
     ;;
 esac
 
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+# dev worktree 可选带的隔离默认值（主树没有这个文件，行为不变）。
+# 必须在 HOST/REMOTE/WINROOT 的默认值之前 source。
+if [ -f "$ROOT/scripts/dev-env.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$ROOT/scripts/dev-env.sh"
+fi
+
 HOST=${HOST:-yudia@192.168.3.22}
 REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser}
-WINROOT=${WINROOT:-C:\\Users\\yudia\\projects\\agent-browser}
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+WINROOT=${WINROOT:-${REMOTE//\//\\}}
+
+# 计划任务名带上部署根指纹：主树与 dev 树同时用一台机器时，不会互相覆盖任务/日志。
+if [ "$REMOTE" != "C:/Users/yudia/projects/agent-browser" ]; then
+  SUFFIX=$(printf '%s' "$REMOTE" | cksum | cut -d' ' -f1)
+  TASK_NAME="${TASK_NAME}_D${SUFFIX}"
+fi
 
 # .22 的默认 shell 是 cmd.exe，中文输出是 GBK；用 -c 吞掉转换不了的残字节，
 # 避免 iconv 在截断的多字节字符上直接失败。
@@ -74,10 +88,10 @@ if [ "${SKIP_DEPLOY:-0}" != "1" ]; then
   # .22 上还在跑的 agent-browser.exe / 内核会锁住文件导致 scp 失败，先清掉。
   # 只清**本次验收这两个 Space** 的内核：换内核到 Chrome 之后，`taskkill /IM chrome.exe`
   # 会把机器上任何别人正在用的 Chrome 一起杀掉（.22 上还有人工留着的 warm Space）。
-  echo "== 清 .22 上的残留进程（仅本验收的两个 Space）"
+  echo "== 清本部署根自己的残留（不碰别人的 CLI / 内核）"
   scp -q "$ROOT/scripts/kill-kernels.ps1" "$HOST:$REMOTE/scripts/kill-kernels.ps1"
-  ssh "$HOST" "taskkill /IM agent-browser.exe /F" 2>&1 | gbk | tr -d '\r'
-  ssh "$HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File $WINROOT\\\\scripts\\\\kill-kernels.ps1 -Spaces accept-s1,accept-s2,accept" 2>&1 | gbk | tr -d '\r'
+  # -Root 限定在本次部署根：同一台机器上另一会话的 CLI/内核不会被误杀。
+  ssh "$HOST" "powershell -NoProfile -ExecutionPolicy Bypass -File $WINROOT\\\\scripts\\\\kill-kernels.ps1 -Root \"$WINROOT\" -Spaces accept-s1,accept-s2,accept,accept-s3,accept-s4,accept-s5,accept-s6,s3a,s3b,s3c,s5gui,s6" 2>&1 | gbk | tr -d '\r'
   bash "$ROOT/scripts/deploy-22.sh" || { echo "部署失败，停止"; exit 1; }
 fi
 scp -q "$ROOT/scripts/$CMD_NAME" "$HOST:$REMOTE/scripts/$CMD_NAME" || exit 1

@@ -13,7 +13,11 @@ rem   schtasks /Run /TN AB_ACCEPT
 rem Result: ROOT\accept.log, last line is EXITCODE=n (0 means all five checks passed).
 
 setlocal
-set ROOT=C:\Users\yudia\projects\agent-browser
+rem ROOT is derived from this script's location (%~dp0 = <root>\scripts\),
+rem so the same wrapper works in any deploy root (main tree / dev tree).
+for %%I in ("%~dp0..") do set "ROOT=%%~fI"
+rem Optional per-deploy env (AGENT_BROWSER_HOME / ports), written by deploy-22.sh.
+if exist "%ROOT%\scripts\ab-env.cmd" call "%ROOT%\scripts\ab-env.cmd"
 set LOG=%ROOT%\accept.log
 
 if not exist "%ROOT%\target\release\agent-browser.exe" (

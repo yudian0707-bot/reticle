@@ -22,8 +22,12 @@
 param(
     [string]$Exe = '',
     [string]$Chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe',
-    [int]$LocalPort = 18095
+    [int]$LocalPort = $(if ($env:AB_PORT_S6) { [int]$env:AB_PORT_S6 } elseif ($env:AB_LOCAL_PORT) { [int]$env:AB_LOCAL_PORT } else { 18095 })
 )
+
+# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# Space 状态文件，验收结论就是错的。
+$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -182,7 +186,7 @@ Invoke-Ab @('--chrome', $Chrome, '--space', 's6', '--json', 'open', $localUrl) |
 $row = Get-SpaceRow
 $pidBefore = if ($row) { [int]$row.pid } else { 0 }
 $portBefore = if ($row) { [int]$row.port } else { 0 }
-$stateFile = Join-Path $env:LOCALAPPDATA 'agent-browser\spaces\s6.json'
+$stateFile = Join-Path $abHome 'spaces\s6.json'
 $stateCountBefore = @(Get-ChildItem (Split-Path $stateFile) -Filter 's6.json' -ErrorAction SilentlyContinue).Count
 $cliBefore = @(Get-CimInstance Win32_Process -Filter "Name='agent-browser.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -like '*--space s6*' }).Count
 
@@ -243,7 +247,7 @@ Write-Result '判据 5: 单 Space 内存 < 800 MB' ($memMb -gt 0 -and $memMb -lt
 
 # --- 判据 6：结构化日志（JSON Lines） ----------------------------------------
 
-$logsDir = Join-Path $env:LOCALAPPDATA 'agent-browser\logs'
+$logsDir = Join-Path $abHome 'logs'
 $logOk = $false
 $logDetail = '未找到日志文件'
 $latest = Get-ChildItem $logsDir -Filter 'agent-browser.log*' -ErrorAction SilentlyContinue |
