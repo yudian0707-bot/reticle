@@ -54,6 +54,7 @@ scp -q "$ROOT/scripts/accept-s3.ps1"             "$HOST:$REMOTE/scripts/accept-s
 scp -q "$ROOT/scripts/accept-s4.ps1"             "$HOST:$REMOTE/scripts/accept-s4.ps1"
 scp -q "$ROOT/scripts/accept-s5.ps1"             "$HOST:$REMOTE/scripts/accept-s5.ps1"
 scp -q "$ROOT/scripts/accept-s6.ps1"             "$HOST:$REMOTE/scripts/accept-s6.ps1"
+scp -q "$ROOT/scripts/accept-serve.ps1"          "$HOST:$REMOTE/scripts/accept-serve.ps1"
 scp -q "$ROOT/README.md"                        "$HOST:$REMOTE/README.md"
 scp -q "$ROOT/docs/protocol.md"                 "$HOST:$REMOTE/docs/protocol.md"
 scp -q "$ROOT/scripts/mcp_client.py"             "$HOST:$REMOTE/scripts/mcp_client.py"

@@ -4,7 +4,8 @@ rem Reads the powershell file name from scripts\task.target, runs it in the
 rem interactive session (the task is created with schtasks /IT), and writes
 rem C:\Users\yudia\projects\agent-browser\<name>.log ending with TASKEXIT=n.
 setlocal
-set ROOT=C:\Users\yudia\projects\agent-browser
+rem ROOT = the tree that owns this file (works for both main and -dev roots)
+for %%I in ("%~dp0..") do set ROOT=%%~fI
 set TARGETFILE=%ROOT%\scripts\task.target
 set PS1=
 for /f "usebackq tokens=* delims=" %%i in ("%TARGETFILE%") do if not defined PS1 set PS1=%%i

@@ -1,15 +1,27 @@
 //! 本地 HTTP 底座（axum）。只绑 `127.0.0.1`。
 //!
-//! S0/S1 只提供 `open / title / url / health` 四个端点；CLI 不走这条链路，
-//! 它直接调 `ab-core`，这里是为 S4 的 MCP/HTTP 消费端预留的同一底座。
+//! 两个角色：
+//! - S0/S1 起就有的 `open / title / url / health`（给外部 HTTP 消费端）；
+//! - **常驻 serve 快速通道**（`/cmd/<op>`）：每个 Space 在进程内持有一条 CDP 长连接，
+//!   CLI 命中时只做一次本机 HTTP 往返，省掉「冷启动 + 连接 + 等稳定」。
+//!   命令实现与 CLI 直连共用 [`ab_core::agent::cmd`]，输出字节由结构保证一致。
+//!
+//! 发现文件：`<AGENT_BROWSER_HOME>/serve.json`，CLI 读它拿端口 / token / pid。
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use ab_core::action::Approval;
+use ab_core::agent::cmd::{self, Op};
+use ab_core::agent::Policy;
 use ab_core::error::AbError;
 use ab_core::kernel::LaunchOptions;
+use ab_core::paths;
 use ab_core::space::Session;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Path as AxumPath, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -18,10 +30,22 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+/// 空闲多久释放某个 Space 的缓存连接（秒）；`AB_SERVE_TTL_SECS` 可覆盖。
+const DEFAULT_SERVE_TTL_SECS: u64 = 300;
+
+fn serve_ttl() -> Duration {
+    let secs = std::env::var("AB_SERVE_TTL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(DEFAULT_SERVE_TTL_SECS);
+    Duration::from_secs(secs)
+}
+
 /// 服务配置。
 #[derive(Debug, Clone)]
 pub struct ServeConfig {
-    /// 监听端口（默认 8787）
+    /// 监听端口（默认 8787；0 = 由系统分配）
     pub port: u16,
     /// 可选 token；提供时除 `/health` 外都需要 `Authorization: Bearer <token>`
     pub token: Option<String>,
@@ -39,11 +63,51 @@ impl Default for ServeConfig {
     }
 }
 
+/// 一个 Space 的缓存会话。`last_used` 用毫秒时间戳（原子），TTL 扫描读它。
+struct CachedSession {
+    sess: Arc<tokio::sync::Mutex<Session>>,
+    last_used_ms: Arc<AtomicU64>,
+}
+
+impl CachedSession {
+    fn touch(&self) {
+        self.last_used_ms.store(paths::now_ms(), Ordering::Relaxed);
+    }
+}
+
 #[derive(Clone)]
 struct ApiState {
     token: Option<String>,
     started_at: Instant,
     launch: LaunchOptions,
+    sessions: Arc<Mutex<HashMap<String, CachedSession>>>,
+    ttl: Duration,
+}
+
+/// 发现文件内容（CLI 读取）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ServeInfo {
+    pub port: u16,
+    pub token: Option<String>,
+    pub pid: u32,
+    pub version: String,
+    pub started_at_ms: u64,
+    /// 数据根目录，防止读到别的实例的 serve.json。
+    pub home: String,
+}
+
+fn info_path() -> std::path::PathBuf {
+    paths::root_dir().join("serve.json")
+}
+
+fn write_info(info: &ServeInfo) -> ab_core::Result<()> {
+    paths::ensure_dir(&paths::root_dir())?;
+    let path = info_path();
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(info)?;
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
 }
 
 /// 启动 HTTP 服务（阻塞直到进程退出或出错）。
@@ -52,21 +116,71 @@ pub async fn serve(cfg: ServeConfig) -> ab_core::Result<()> {
         token: cfg.token.clone(),
         started_at: Instant::now(),
         launch: cfg.launch.clone(),
+        sessions: Arc::new(Mutex::new(HashMap::new())),
+        ttl: serve_ttl(),
     };
-    let app = router(state);
+    let app = router(state.clone());
     let addr = SocketAddr::from(([127, 0, 0, 1], cfg.port));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| AbError::Other(format!("监听 {addr} 失败: {e}")))?;
+    let bound = listener
+        .local_addr()
+        .map_err(|e| AbError::Other(format!("获取本地端口失败: {e}")))?;
+
+    let info = ServeInfo {
+        port: bound.port(),
+        token: cfg.token.clone(),
+        pid: std::process::id(),
+        version: ab_core::VERSION.to_string(),
+        started_at_ms: paths::now_ms(),
+        home: paths::root_dir().display().to_string(),
+    };
+    if let Err(e) = write_info(&info) {
+        tracing::warn!(error = %e, "写 serve.json 失败：CLI 将不会走快速通道");
+    }
+
+    spawn_ttl_sweeper(state.clone());
 
     tracing::info!(
-        %addr,
+        %bound,
         auth = if cfg.token.is_some() { "token" } else { "none" },
-        "HTTP 服务已启动"
+        info = %info_path().display(),
+        "HTTP 服务已启动（/cmd 快速通道就绪）"
     );
-    axum::serve(listener, app)
+    let result = axum::serve(listener, app)
         .await
-        .map_err(|e| AbError::Other(format!("HTTP 服务异常退出: {e}")))
+        .map_err(|e| AbError::Other(format!("HTTP 服务异常退出: {e}")));
+    // 正常退出时把发现文件清掉（崩溃退出靠 pid 存活校验兜底）。
+    let _ = std::fs::remove_file(info_path());
+    result
+}
+
+/// 后台清扫：空闲超过 TTL 的 Space 释放 CDP 连接（内核进程不动，交给 reaper）。
+fn spawn_ttl_sweeper(state: ApiState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            let now = paths::now_ms();
+            let ttl_ms = state.ttl.as_millis() as u64;
+            let mut map = match state.sessions.lock() {
+                Ok(m) => m,
+                Err(e) => e.into_inner(),
+            };
+            let stale: Vec<String> = map
+                .iter()
+                .filter(|(_, c)| {
+                    now.saturating_sub(c.last_used_ms.load(Ordering::Relaxed)) >= ttl_ms
+                })
+                .map(|(k, _)| k.clone())
+                .collect();
+            for name in &stale {
+                map.remove(name);
+                tracing::info!(space = %name, ttl_s = state.ttl.as_secs(), "缓存会话空闲超时，已释放 CDP 连接");
+            }
+        }
+    });
 }
 
 /// 构造路由。
@@ -76,6 +190,8 @@ fn router(state: ApiState) -> Router {
         .route("/open", post(open))
         .route("/title", get(title))
         .route("/url", get(url))
+        .route("/cmd/{op}", post(cmd_route))
+        .route("/space/close", post(space_close))
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state, auth))
 }
@@ -127,10 +243,13 @@ fn error_response(err: AbError) -> Response {
 }
 
 async fn health(State(state): State<ApiState>) -> Json<Value> {
+    let cached = state.sessions.lock().map(|m| m.len()).unwrap_or_default();
     Json(json!({
         "ok": true,
         "version": ab_core::VERSION,
         "uptime_ms": state.started_at.elapsed().as_millis() as u64,
+        "cached_spaces": cached,
+        "pid": std::process::id(),
     }))
 }
 
@@ -147,9 +266,158 @@ struct OpenRequest {
     space: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct CloseRequest {
+    space: String,
+}
+
 fn space_of(name: Option<String>) -> String {
     name.filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "default".to_string())
+}
+
+/// `/cmd/<op>` 请求体：CLI 把自己那份参数原样带过来。
+#[derive(Debug, Deserialize)]
+struct CmdRequest {
+    #[serde(default)]
+    space: Option<String>,
+    /// 域名 allowlist（CLI 的 `--allow-domain` / `--allowlist` 展开后的结果）
+    #[serde(default)]
+    allow: Vec<String>,
+    /// CLI 的 `--approve`
+    #[serde(default)]
+    approve: Option<String>,
+    /// 输出是否按 `--json` 渲染
+    #[serde(default)]
+    json: bool,
+    /// 命令本身（serde tag = "op"）
+    op: Op,
+}
+
+async fn cmd_route(
+    State(state): State<ApiState>,
+    AxumPath(name): AxumPath<String>,
+    Json(body): Json<CmdRequest>,
+) -> Response {
+    let space = space_of(body.space);
+    let started = Instant::now();
+    if name != body.op.name() {
+        return error_response(AbError::BadArg(format!(
+            "路由 /cmd/{name} 与请求体 op={} 不一致",
+            body.op.name()
+        )));
+    }
+    let policy = Policy::new(body.allow);
+    let approval = match Approval::from_flag(body.approve.as_deref().unwrap_or("")) {
+        Ok(a) => a,
+        Err(e) => return error_response(e),
+    };
+
+    if let Err(e) = cmd::precheck(&policy, &body.op) {
+        return error_response(e);
+    }
+    let reply = match run_cached(&state, &space, &policy, approval, body.op).await {
+        Ok(r) => r,
+        Err(e) => return error_response(e),
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    tracing::info!(
+        target: "ab.serve",
+        evt = "serve_cmd",
+        cmd = %name,
+        space = %space,
+        elapsed_ms,
+        "serve 命令完成"
+    );
+    Json(json!({
+        "ok": true,
+        "stdout": reply.render(body.json),
+        "exit_code": 0,
+        "elapsed_ms": elapsed_ms,
+    }))
+    .into_response()
+}
+
+/// 取（必要时新建）缓存会话并执行命令；CDP/内核层报错时丢弃缓存重开一次
+/// （内核可能被 TTL reaper 关掉了，旧连接是死链）。
+async fn run_cached(
+    state: &ApiState,
+    space: &str,
+    policy: &Policy,
+    approval: Approval,
+    op: Op,
+) -> ab_core::Result<cmd::Reply> {
+    let sideless = !op.has_side_effect();
+    let name = op.name();
+    let entry = session_for(state, space).await?;
+    let mut guard = entry.sess.lock().await;
+    match cmd::exec(&mut guard, space, policy, approval, op.clone()).await {
+        Ok(reply) => Ok(reply),
+        Err(e) if sideless && is_stale(&e) => {
+            tracing::warn!(space = %space, cmd = %name, error = %e, "缓存连接失效，重开一次");
+            drop(guard);
+            invalidate(state, space);
+            let entry = session_for(state, space).await?;
+            let mut guard = entry.sess.lock().await;
+            cmd::exec(&mut guard, space, policy, approval, op).await
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn is_stale(err: &AbError) -> bool {
+    matches!(err, AbError::Cdp(_) | AbError::Kernel(_) | AbError::Io(_))
+}
+
+fn invalidate(state: &ApiState, space: &str) {
+    if let Ok(mut map) = state.sessions.lock() {
+        map.remove(space);
+    }
+}
+
+async fn session_for(state: &ApiState, space: &str) -> ab_core::Result<CachedSession> {
+    if let Ok(map) = state.sessions.lock() {
+        if let Some(entry) = map.get(space) {
+            entry.touch();
+            return Ok(CachedSession {
+                sess: entry.sess.clone(),
+                last_used_ms: entry.last_used_ms.clone(),
+            });
+        }
+    }
+    let session = Session::open(space, &state.launch).await?;
+    let fresh = CachedSession {
+        sess: Arc::new(tokio::sync::Mutex::new(session)),
+        last_used_ms: Arc::new(AtomicU64::new(paths::now_ms())),
+    };
+    let mut map = match state.sessions.lock() {
+        Ok(m) => m,
+        Err(e) => e.into_inner(),
+    };
+    // 并发首开：别人先塞进去就用别人的，别留两条 CDP 连接。
+    if let Some(entry) = map.get(space) {
+        entry.touch();
+        return Ok(CachedSession {
+            sess: entry.sess.clone(),
+            last_used_ms: entry.last_used_ms.clone(),
+        });
+    }
+    map.insert(space.to_string(), fresh);
+    Ok(read_entry(&map[space]))
+}
+
+fn read_entry(entry: &CachedSession) -> CachedSession {
+    CachedSession {
+        sess: entry.sess.clone(),
+        last_used_ms: entry.last_used_ms.clone(),
+    }
+}
+
+/// `space close` 之后把缓存连接放掉（尽力而为，失败不影响 CLI）。
+async fn space_close(State(state): State<ApiState>, Json(body): Json<CloseRequest>) -> Response {
+    invalidate(&state, &body.space);
+    tracing::info!(target: "ab.serve", evt = "space_close", space = %body.space, "已释放缓存会话");
+    Json(json!({"ok": true, "space": body.space})).into_response()
 }
 
 async fn open(State(state): State<ApiState>, Json(body): Json<OpenRequest>) -> Response {

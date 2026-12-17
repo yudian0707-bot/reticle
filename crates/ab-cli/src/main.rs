@@ -4,6 +4,7 @@
 
 mod cli;
 mod mcp;
+mod remote;
 mod testserver;
 
 use std::io::Write;

@@ -8,6 +8,7 @@
 //! （避免回归）；MCP 走本层，参数/返回形状与 CLI 的 `--json` 一致，并由 S4 验收
 //! 机械比对（同一页面同一表达式，CLI 与 MCP 的结果必须逐字段相等）。
 
+pub mod cmd;
 pub mod policy;
 
 use std::path::PathBuf;
