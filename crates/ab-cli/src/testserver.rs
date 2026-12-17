@@ -200,6 +200,52 @@ async fn health() -> &'static str {
     "ok"
 }
 
+/// S7 验收页：1 个跨源 iframe（localhost 与 127.0.0.1 不同源，通常是 OOPIF）
+/// + 1 个 closed shadow root + 1 个 sandbox（禁脚本）iframe（应显式降级）。
+async fn frames_page(headers: HeaderMap) -> Html<String> {
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("127.0.0.1:8899")
+        .to_string();
+    let port = host.rsplit(':').next().unwrap_or("8899").to_string();
+    // 127.0.0.0/8 整段都是本机回环；换一个地址就是**另一个站点**（OOPIF），
+    // 又不依赖 DNS（实测 `localhost` 在 .22 的 Chrome 里解析不到 ::1 之外）。
+    let other = "127.0.0.2";
+    Html(format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>frames fixture</title></head>
+<body>
+<h1>frames fixture</h1>
+<button id="top-btn">顶层按钮</button>
+<div id="inner-result">not-clicked</div>
+<iframe id="xo" name="xo-cross" title="跨源子页" src="http://{other}:{port}/frames-inner" width="420" height="220"></iframe>
+<iframe id="sandboxed" name="sandboxed" title="沙箱子页" sandbox="" src="http://{other}:{port}/frames-inner?sb=1" width="420" height="120"></iframe>
+<iframe id="dead" name="dead" title="打不开的子页" src="http://127.0.0.2:1/nope" width="420" height="80"></iframe>
+<div id="closed-host">closed-shadow-host-text</div>
+<script>
+  const host = document.getElementById('closed-host');
+  const root = host.attachShadow({{ mode: 'closed' }});
+  root.innerHTML = '<button id="shadow-btn">shadow button</button>';
+  window.addEventListener('message', (e) => {{
+    if (e.data && e.data.type === 'ab-inner-clicked') {{
+      document.getElementById('inner-result').textContent = 'inner-clicked';
+    }}
+  }});
+</script>
+</body></html>"#
+    ))
+}
+
+/// 跨源子页：点按钮改自己的标题并通过 postMessage 通知父页。
+async fn frames_inner() -> Html<&'static str> {
+    Html(
+        "<!doctype html><meta charset=\"utf-8\"><title>frames-inner</title>\
+         <h2>跨源子页</h2>\
+         <button id=\"inner-btn\" onclick=\"document.title='inner-clicked';parent.postMessage({type:'ab-inner-clicked'},'*');\">跨源按钮</button>\
+         <div id=\"inner-text\">inner body</div>",
+    )
+}
+
 /// 启动并阻塞到进程结束。
 pub async fn serve(port: u16) -> ab_core::Result<u8> {
     let app = Router::new()
@@ -213,11 +259,14 @@ pub async fn serve(port: u16) -> ab_core::Result<u8> {
         .route("/logout", get(logout))
         .route("/me", get(me))
         .route("/cookies", get(cookies))
+        .route("/frames", get(frames_page))
+        .route("/frames-inner", get(frames_inner))
         .route("/health", get(health));
 
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+    // 0.0.0.0：S7 的跨源 fixture 用 127.0.0.2 访问同一个测试站点（127/8 都是回环）。
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await
-        .map_err(|e| ab_core::AbError::other(format!("测试站点绑定 127.0.0.1:{port} 失败: {e}")))?;
+        .map_err(|e| ab_core::AbError::other(format!("测试站点绑定 0.0.0.0:{port} 失败: {e}")))?;
     println!("testserver listening on http://127.0.0.1:{port}");
     axum::serve(listener, app)
         .await

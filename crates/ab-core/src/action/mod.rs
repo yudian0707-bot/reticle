@@ -332,6 +332,101 @@ impl Approval {
 ///
 /// `expect_doc`：最近一次快照所属的文档身份（`Snapshot::doc_id`）。传了它，
 /// 引擎会先校验 ref 是不是**当前文档**发出的，跨文档的旧 ref 一律判 stale。
+/// S7：ref 落在子 frame 里时，把点击投递到该 frame 的上下文。
+///
+/// 为什么不复用真实鼠标点击：跨进程 frame 的鼠标坐标要把 iframe 在父文档里的
+/// 位置和 frame 内的位置叠加，还要处理缩放/滚动，跨版本不稳；这里用 frame 内的
+/// DOM click（`el.click()`），语义与 `mode:"dom"` 的回退路径一致。
+/// 安全闸门（危险动作）在点击之前拦，规则与主 frame 完全相同。
+pub async fn click_in_frame(
+    client: &CdpClient,
+    frame_id: &str,
+    target: &Target,
+    approval: Approval,
+    space: &str,
+) -> Result<ClickOutcome> {
+    use crate::snapshot::frames;
+    let probe =
+        frames::eval_in_frame(client, frame_id, &with_target(CLICK_PROBE_JS, target, None)).await?;
+    if probe.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&probe, "click", target));
+    }
+    if probe.get("disabled").and_then(Value::as_bool) == Some(true) {
+        return Err(AbError::Other(format!(
+            "click {}: 元素处于 disabled 状态",
+            target.describe()
+        )));
+    }
+    let danger = probe
+        .get("danger")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let danger_reason = probe
+        .get("danger_reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let reason = if danger_reason.is_empty() {
+        "危险动作".to_string()
+    } else {
+        danger_reason.clone()
+    };
+    if danger {
+        match approval {
+            Approval::Auto => {}
+            Approval::Deny => {
+                return Err(AbError::Policy(format!(
+                    "{}（{}）；确认要执行请加 --approve（MCP: \"approve\": true），或用 --approve gui 交给 GUI 审批",
+                    target.describe(),
+                    reason
+                )))
+            }
+            Approval::Gui => {
+                crate::control::request_approval(
+                    space,
+                    &target.describe(),
+                    &reason,
+                    std::time::Duration::from_secs(60),
+                )
+                .await?;
+            }
+        }
+    }
+    let clicked =
+        frames::eval_in_frame(client, frame_id, &with_target(FRAME_CLICK_JS, target, None)).await?;
+    if clicked.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&clicked, "click", target));
+    }
+    Ok(ClickOutcome {
+        mode: "frame",
+        tag: clicked
+            .get("tag")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        name: clicked
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        danger,
+        danger_reason,
+    })
+}
+
+/// frame 内点击（与 `CLICK_FALLBACK_JS` 同语义，但不需要坐标）。
+const FRAME_CLICK_JS: &str = r#"(() => {
+  'use strict';
+/*TARGET*/
+  if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
+  try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
+  const tag = String(el.tagName || '');
+  const name = String(el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 60);
+  try { if (el.focus) el.focus(); } catch (e) {}
+  try { el.click(); } catch (e) { return { ok: false, reason: 'click-failed', hint: String((e && e.message) || e) }; }
+  return { ok: true, tag, name };
+})()"#;
+
 pub async fn click(
     client: &CdpClient,
     target: &Target,
@@ -616,6 +711,48 @@ fn key_spec(raw: &str) -> Result<KeySpec> {
         "不认识的按键: {raw}（支持 Enter/Tab/Escape/Backspace/Delete/Arrow*/Home/End/PageUp/PageDown/F1-F12 以及单个可见字符）"
     )))
 }
+/// S7：ref 落在子 frame 里时，把输入投递到该 frame 的上下文。
+///
+/// 跨进程 frame 里 `Input.insertText` 依赖「父页面焦点」，而焦点能否跨进程落到
+/// 子 frame 的输入框取决于浏览器版本；这里直接在 frame 里写值并派发
+/// `input`/`change` 事件，与 `TYPE_FORCE_JS` 的回退语义一致。
+pub async fn type_in_frame(
+    client: &CdpClient,
+    frame_id: &str,
+    target: &Target,
+    text: &str,
+) -> Result<String> {
+    use crate::snapshot::frames;
+    let literal = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
+    let js = with_target(TYPE_FRAME_JS, target, None).replace("/*TEXT*/", &literal);
+    let value = frames::eval_in_frame(client, frame_id, &js).await?;
+    if value.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&value, "type", target));
+    }
+    Ok(value
+        .get("value")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string())
+}
+
+/// frame 内输入（写值 + input/change 事件）。
+const TYPE_FRAME_JS: &str = r#"(() => {
+  'use strict';
+/*TARGET*/
+  if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
+  const value = /*TEXT*/;
+  try { if (el.focus) el.focus(); } catch (e) {}
+  try {
+    if ('value' in el) el.value = value;
+    else el.textContent = value;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  } catch (e) {
+    return { ok: false, reason: 'type-failed', hint: String((e && e.message) || e) };
+  }
+  return { ok: true, value: String(('value' in el) ? el.value : (el.textContent || '')) };
+})()"#;
 
 /// 按下一个键（keyDown + keyUp）。
 pub async fn press(client: &CdpClient, raw_key: &str) -> Result<KeySpec> {

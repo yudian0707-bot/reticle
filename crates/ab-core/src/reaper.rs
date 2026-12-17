@@ -252,6 +252,7 @@ pub(crate) mod tests {
             snapshot_script_id: None,
             next_ref_seed: None,
             snapshot_doc_id: None,
+            frame_refs: Default::default(),
             created_at_ms: 0,
             last_used_at_ms: 0,
         }

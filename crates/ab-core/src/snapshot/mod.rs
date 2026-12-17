@@ -13,11 +13,15 @@
 //! - 元素被移除/替换 → 该 ref 退休；整个文档换了（路由切换、大换血）→ 全表重编号（epoch++）；
 //! - 缺失 / 过期 / 无法解析的 ref **必须要求重新拍快照**，绝不按 role/name 猜替身。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::cdp::CdpClient;
 use crate::error::Result;
+
+pub mod frames;
 
 /// 注入脚本源码（编译期嵌入，和二进制同版本）。
 pub const INJECTED_JS: &str = include_str!("injected.js");
@@ -93,6 +97,13 @@ pub struct SnapshotNode {
     /// 语义缩进层级（只统计产出了节点的祖先）
     #[serde(default)]
     pub depth: u32,
+    /// 所属子 frame：`Some(frameId)` = 正常采集到的子 frame；
+    /// `Some("unreachable")` = 够不到的跨源/OOPIF frame（显式降级，不静默丢）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<String>,
+    /// iframe 元素的绝对 `src`（只用于和子 frame 的 url 配对，不渲染）
+    #[serde(default, rename = "frameUrl", skip_serializing_if = "Option::is_none")]
+    pub frame_url: Option<String>,
 }
 
 /// 一次快照的结果。
@@ -116,6 +127,10 @@ pub struct Snapshot {
     pub diff: Option<Value>,
     /// 差分的紧凑文本（`unchanged` 或 `+2 -1 ~1` 明细）
     pub diff_text: Option<String>,
+    /// 子 frame 里的 ref → frameId（动作侧按它投递到对应 frame）
+    pub frame_refs: BTreeMap<u32, String>,
+    /// 本次采集到的子 frame 摘要（JSON 里输出，便于验收断言）
+    pub frames: Vec<Value>,
 }
 
 impl Snapshot {
@@ -158,6 +173,7 @@ impl Snapshot {
             "stats": self.stats,
             "diff": self.diff,
             "diff_text": self.diff_text,
+            "frames": self.frames,
         })
     }
 
@@ -277,7 +293,7 @@ pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
         .get("diffText")
         .and_then(Value::as_str)
         .map(str::to_string);
-    Ok(Snapshot {
+    let mut snap = Snapshot {
         url: value
             .get("url")
             .and_then(Value::as_str)
@@ -299,7 +315,273 @@ pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
         stats: value.get("stats").cloned().unwrap_or(Value::Null),
         diff,
         diff_text,
-    })
+        frame_refs: BTreeMap::new(),
+        frames: Vec::new(),
+    };
+    enrich_frames(client, &mut snap).await?;
+    Ok(snap)
+}
+
+/// S7：把子 frame 的节点挂到 iframe 行下面，并把 closed shadow root 写成降级行。
+///
+/// 规则（`docs/ref-egolite.md` 第六节第 2 条）：
+/// - 采到的子 frame：iframe 行的 `frame=` 填 frameId，子节点缩进一级接在后面；
+/// - 够不到的：`frame=unreachable`，**保留 iframe 行本身**；
+/// - closed shadow root：宿主行后面接一行 `shadow_root [mode=closed, unreachable]`。
+async fn enrich_frames(client: &CdpClient, snap: &mut Snapshot) -> Result<()> {
+    let base_seed = snap
+        .stats
+        .get("seed")
+        .and_then(Value::as_u64)
+        .unwrap_or(1000);
+    let caps = frames::capture_children(client, base_seed).await;
+    let shadow_hosts = closed_shadow_hosts(client, &snap.stats).await;
+    if caps.is_empty() && shadow_hosts.is_empty() {
+        return Ok(());
+    }
+
+    // --- iframe 行 ↔ frame tree 对齐：先按 name 配，剩下的按文档顺序配 ---
+    let slots: Vec<usize> = snap
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.role == "iframe")
+        .map(|(i, _)| i)
+        .collect();
+    let mut assign: Vec<Option<usize>> = vec![None; slots.len()];
+    let mut used = vec![false; caps.len()];
+    // 先按 iframe 的 src 与子 frame 的 url 精确配（同 url 的多个 iframe 再退回顺序配）
+    for (i, idx) in slots.iter().enumerate() {
+        let url = snap.nodes[*idx]
+            .frame_url
+            .as_deref()
+            .unwrap_or_default()
+            .trim();
+        if url.is_empty() {
+            continue;
+        }
+        for (ci, c) in caps.iter().enumerate() {
+            if !used[ci] && c.url.trim() == url {
+                used[ci] = true;
+                assign[i] = Some(ci);
+                break;
+            }
+        }
+    }
+    let mut next = 0usize;
+    for slot in assign.iter_mut() {
+        if slot.is_some() {
+            continue;
+        }
+        while next < caps.len() && used[next] {
+            next += 1;
+        }
+        if next < caps.len() {
+            used[next] = true;
+            *slot = Some(next);
+        }
+    }
+
+    // --- 合并节点 ---
+    let mut merged: Vec<SnapshotNode> = Vec::with_capacity(snap.nodes.len());
+    let mut frame_refs: BTreeMap<u32, String> = BTreeMap::new();
+    let mut summary: Vec<Value> = Vec::new();
+    let mut slot_cursor = 0usize;
+    for node in snap.nodes.iter() {
+        if node.role != "iframe" {
+            merged.push(node.clone());
+            continue;
+        }
+        let mut head = node.clone();
+        let cap = assign.get(slot_cursor).and_then(|s| s.map(|i| &caps[i]));
+        slot_cursor += 1;
+        match cap {
+            Some(c) if c.error.is_none() => {
+                let short = short_frame_id(&c.frame_id);
+                head.frame = Some(short.clone());
+                let head_depth = head.depth;
+                merged.push(head);
+                summary.push(json!({
+                    "frame": short,
+                    "frameId": c.frame_id,
+                    "url": c.url,
+                    "reachable": true,
+                    "nodes": c.nodes.len(),
+                    "stats": c.stats,
+                }));
+                for mut child in c.nodes.iter().cloned() {
+                    child.depth += head_depth + 1;
+                    child.frame = None;
+                    if child.id != 0 {
+                        frame_refs.insert(child.id, c.frame_id.clone());
+                    }
+                    merged.push(child);
+                }
+            }
+            other => {
+                head.frame = Some("unreachable".to_string());
+                let reason = other
+                    .and_then(|c| c.error.clone())
+                    .unwrap_or_else(|| "frame tree 里没有对应子 frame".to_string());
+                let head_name = head.name.clone();
+                merged.push(head);
+                summary.push(json!({
+                    "frame": "unreachable",
+                    "name": head_name,
+                    "url": other.map(|c| c.url.clone()).unwrap_or_default(),
+                    "reachable": false,
+                    "reason": reason,
+                    "nodes": 0,
+                }));
+            }
+        }
+    }
+
+    // --- closed shadow root 降级行 ---
+    for (host_ref, note) in shadow_hosts {
+        let marker = SnapshotNode {
+            id: 0,
+            role: "shadow_root".to_string(),
+            name: String::new(),
+            value: None,
+            // 渲染时 states 用逗号连缀；这里合成一个，输出正好是
+            // `shadow_root [mode=closed, unreachable]`（与 ref-egolite 文档一致）。
+            states: vec!["mode=closed, unreachable".to_string()],
+            href: None,
+            sel: String::new(),
+            sels: Vec::new(),
+            depth: 0,
+            frame: None,
+            frame_url: None,
+        };
+        let at = if host_ref == 0 {
+            None
+        } else {
+            merged.iter().position(|n| n.id == host_ref)
+        };
+        match at {
+            Some(i) => {
+                let mut m = marker;
+                m.depth = merged[i].depth + 1;
+                merged.insert(i + 1, m);
+            }
+            None => merged.push(marker),
+        }
+        summary.push(json!({ "shadowRoot": "closed", "hostRef": host_ref, "note": note }));
+    }
+
+    // --- 用主 frame 的渲染器重排文本（同一份代码，格式不漂移）---
+    let refs = merged.iter().filter(|n| n.id != 0).count();
+    let payload = json!({
+        "title": snap.title,
+        "url": snap.url,
+        "nodes": merged,
+        "refs": refs,
+        "scope": snap.stats.get("scope").cloned().unwrap_or(json!("page")),
+        "omitted": snap.stats.get("omitted").cloned().unwrap_or(json!(0)),
+        "truncated": snap.stats.get("truncated").cloned().unwrap_or(json!(false)),
+    });
+    let js = format!(
+        "window.__ab.renderMerged({})",
+        serde_json::to_string(&payload)?
+    );
+    let text = client.evaluate(&js).await?;
+    if let Some(t) = text.as_str() {
+        snap.text = t.to_string();
+    }
+    snap.nodes = merged;
+    snap.frame_refs = frame_refs;
+    snap.frames = summary;
+    if let Some(obj) = snap.stats.as_object_mut() {
+        obj.insert("emitted".to_string(), json!(snap.nodes.len()));
+        obj.insert("refs".to_string(), json!(refs));
+        // 与 JS 侧 `render().length` 同口径：字符数，不是字节数（中文页面差很多）。
+        obj.insert("totalChars".to_string(), json!(snap.text.chars().count()));
+        obj.insert("frames".to_string(), json!(snap.frames));
+    }
+    Ok(())
+}
+
+fn short_frame_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+/// closed shadow root 的宿主 ref（JS 侧完全看不到 closed root，只能走 CDP DOM 域）。
+///
+/// 大页面直接跳过：`DOM.getDocument(depth=-1,pierce)` 是整棵树的一次序列化，
+/// 8000 节点以上的页面不值得为「可能不存在的 closed root」付这个钱
+/// （跳过时 `stats.frames` 里不会有 shadowRoot 项，不是静默丢节点）。
+async fn closed_shadow_hosts(client: &CdpClient, stats: &Value) -> Vec<(u32, String)> {
+    let dom_nodes = stats.get("domNodes").and_then(Value::as_u64).unwrap_or(0);
+    if dom_nodes > 8000 {
+        return Vec::new();
+    }
+    let doc = match client
+        .page_call("DOM.getDocument", json!({ "depth": -1, "pierce": true }))
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::debug!(error = %e, "DOM.getDocument 失败，跳过 closed shadow root 检查");
+            return Vec::new();
+        }
+    };
+    let mut hosts: Vec<u64> = Vec::new();
+    if let Some(root) = doc.get("root") {
+        collect_closed_hosts(root, &mut hosts);
+    }
+    let mut out = Vec::new();
+    for backend in hosts {
+        let resolved = match client
+            .page_call("DOM.resolveNode", json!({ "backendNodeId": backend }))
+            .await
+        {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let Some(object_id) = resolved.pointer("/object/objectId").and_then(Value::as_str) else {
+            continue;
+        };
+        let args = json!({
+            "objectId": object_id,
+            "functionDeclaration": "function(){try{return (window.__ab && window.__ab.refOf) ? window.__ab.refOf(this) : 0}catch(e){return 0}}",
+            "returnByValue": true,
+        });
+        let value = match client.page_call("Runtime.callFunctionOn", args).await {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let host_ref = value
+            .pointer("/result/value")
+            .and_then(Value::as_u64)
+            .unwrap_or(0_u64) as u32;
+        out.push((host_ref, "closed shadow root 不暴露给脚本".to_string()));
+    }
+    out
+}
+
+fn collect_closed_hosts(node: &Value, out: &mut Vec<u64>) {
+    if let Some(roots) = node.get("shadowRoots").and_then(Value::as_array) {
+        let closed = roots.iter().any(|r| {
+            r.get("shadowRootType").and_then(Value::as_str) == Some("closed")
+                || r.pointer("/shadowRootType").and_then(Value::as_str) == Some("closed")
+        });
+        if closed {
+            if let Some(b) = node.get("backendNodeId").and_then(Value::as_u64) {
+                out.push(b);
+            }
+        }
+    }
+    if let Some(children) = node.get("children").and_then(Value::as_array) {
+        for c in children {
+            collect_closed_hosts(c, out);
+        }
+    }
+    if let Some(roots) = node.get("shadowRoots").and_then(Value::as_array) {
+        for r in roots {
+            collect_closed_hosts(r, out);
+        }
+    }
 }
 
 /// 让页面里所有 ref 失效（导航、raw CDP 操作之后调用）。
@@ -347,6 +629,8 @@ mod tests {
                 ..Default::default()
             }],
             epoch: 1,
+            frame_refs: Default::default(),
+            frames: Vec::new(),
             doc_id: "abc".into(),
             stats: Value::Null,
             diff: None,

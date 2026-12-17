@@ -6,6 +6,7 @@
 //! → 活着就复用 / 死了就自动重启 → 连接 CDP → 干活 → 状态写回 → CLI 退出（浏览器继续跑）。
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -59,6 +60,10 @@ pub struct SpaceState {
     /// 否则「快照 → 页面跳转 → 用旧 ref 点」会点到新页面上恰好同号的那个元素。
     #[serde(default)]
     pub snapshot_doc_id: Option<String>,
+    /// 子 frame 里的 ref → frameId（S7：动作按它把点击/输入投递到对应 frame）。
+    /// 跟着快照走，换文档时被新快照整体替换。
+    #[serde(default)]
+    pub frame_refs: BTreeMap<u32, String>,
     /// 首次创建时间（毫秒）
     #[serde(default)]
     pub created_at_ms: u64,
@@ -226,6 +231,10 @@ impl Session {
             snapshot_script_id: previous.as_ref().and_then(|s| s.snapshot_script_id.clone()),
             next_ref_seed: previous.as_ref().and_then(|s| s.next_ref_seed),
             snapshot_doc_id: previous.as_ref().and_then(|s| s.snapshot_doc_id.clone()),
+            frame_refs: previous
+                .as_ref()
+                .map(|s| s.frame_refs.clone())
+                .unwrap_or_default(),
             created_at_ms: previous.map(|s| s.created_at_ms).unwrap_or(now),
             last_used_at_ms: now,
         };
@@ -249,6 +258,11 @@ impl Session {
         if self.state.snapshot_doc_id.as_deref() != Some(doc_id) {
             self.state.snapshot_doc_id = Some(doc_id.to_string());
         }
+    }
+
+    /// 记下子 frame 的 ref → frameId 映射（换文档时整体替换）。
+    pub fn remember_frame_refs(&mut self, refs: &BTreeMap<u32, String>) {
+        self.state.frame_refs = refs.clone();
     }
 
     /// 确保 snapshot 引擎（注入脚本）已常驻本 tab，并刷新当前文档里的实例。
