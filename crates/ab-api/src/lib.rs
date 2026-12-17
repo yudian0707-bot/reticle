@@ -313,6 +313,9 @@ async fn cmd_route(
         Err(e) => return error_response(e),
     };
 
+    if let Err(e) = cmd::precheck(&policy, &body.op) {
+        return error_response(e);
+    }
     let reply = match run_cached(&state, &space, &policy, approval, body.op).await {
         Ok(r) => r,
         Err(e) => return error_response(e),

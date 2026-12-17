@@ -130,6 +130,48 @@ impl Reply {
     }
 }
 
+/// 打开会话**之前**就能判定的参数/策略错误。
+///
+/// 语义与 S1/S2 一致：参数错、域名被拦，都不该先把内核拉起来
+/// （否则内核恰好起不来时，退出码会从 2/5 变成 3）。
+pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
+    match op {
+        Op::Open { url } => {
+            let target = crate::url::normalise(url);
+            policy.check_url(&target)?;
+        }
+        Op::Snapshot { format, scope, .. } => {
+            match format.to_ascii_lowercase().as_str() {
+                "json" | "text" => {}
+                other => {
+                    return Err(AbError::BadArg(format!(
+                        "--format 只支持 text 或 json，收到: {other}"
+                    )))
+                }
+            }
+            Scope::parse(scope)?;
+        }
+        Op::Click { target, .. } | Op::Type { target, .. } => {
+            Target::parse(target)?;
+        }
+        Op::Scroll { direction, .. } => {
+            ScrollSpec::parse(direction)?;
+        }
+        Op::CdpRaw { method, params, .. } => {
+            if method.trim().is_empty() {
+                return Err(AbError::BadArg("cdp_raw 需要 method".to_string()));
+            }
+            if !params.is_null() && !params.is_object() {
+                return Err(AbError::BadArg(
+                    "cdp_raw 的 params 必须是 JSON 对象".to_string(),
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// 在已打开的会话上执行一条命令。
 pub async fn exec(
     session: &mut Session,

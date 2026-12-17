@@ -811,6 +811,8 @@ fn op_want_json(op: &agent::cmd::Op, global_json: bool) -> bool {
 /// 2. 没有 serve / 连不上 / 响应坏 → 直连（`--direct` 强制走这条）；
 /// 3. serve 真的执行了命令并报错 → 原样返回错误，**不重放**（避免 click 跑两次）。
 async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
+    // 参数/策略错误在拉起内核之前就报（与 S1/S2 的退出码语义一致）。
+    agent::cmd::precheck(&ctx.policy, &op)?;
     let want_json = op_want_json(&op, ctx.json);
     let started = Instant::now();
     if !ctx.direct {
