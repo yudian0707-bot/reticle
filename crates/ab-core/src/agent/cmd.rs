@@ -172,6 +172,14 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
     Ok(())
 }
 
+/// ref → 所属子 frame 的 frameId（主 frame 的 ref 返回 None）。
+fn frame_of(session: &Session, target: &Target) -> Option<String> {
+    match target {
+        Target::Ref(r) => session.state.frame_refs.get(r).cloned(),
+        Target::Selector(_) => None,
+    }
+}
+
 /// 在已打开的会话上执行一条命令。
 pub async fn exec(
     session: &mut Session,
@@ -208,14 +216,22 @@ pub async fn exec(
         Op::Click { target, diff } => {
             let raw_target = target.clone();
             let target = Target::parse(&target)?;
-            let outcome = action::click(
-                &session.client,
-                &target,
-                session.state.snapshot_doc_id.as_deref(),
-                approve,
-                space,
-            )
-            .await?;
+            let frame = frame_of(session, &target);
+            let outcome = match frame {
+                Some(fid) => {
+                    action::click_in_frame(&session.client, &fid, &target, approve, space).await?
+                }
+                None => {
+                    action::click(
+                        &session.client,
+                        &target,
+                        session.state.snapshot_doc_id.as_deref(),
+                        approve,
+                        space,
+                    )
+                    .await?
+                }
+            };
             session.touch()?;
             if diff {
                 return exec_diff(session, space).await;
@@ -242,13 +258,19 @@ pub async fn exec(
         Op::Type { target, text, diff } => {
             let raw_target = target.clone();
             let target = Target::parse(&target)?;
-            let value = action::type_text(
-                &session.client,
-                &target,
-                &text,
-                session.state.snapshot_doc_id.as_deref(),
-            )
-            .await?;
+            let frame = frame_of(session, &target);
+            let value = match frame {
+                Some(fid) => action::type_in_frame(&session.client, &fid, &target, &text).await?,
+                None => {
+                    action::type_text(
+                        &session.client,
+                        &target,
+                        &text,
+                        session.state.snapshot_doc_id.as_deref(),
+                    )
+                    .await?
+                }
+            };
             session.touch()?;
             if diff {
                 return exec_diff(session, space).await;
@@ -446,6 +468,7 @@ async fn exec_snapshot(
     let mut snap = snapshot::capture(&session.client, snapshot::Options { scope, diff }).await?;
     attach_settle(&mut snap.stats, &settle);
     session.remember_snapshot_doc(&snap.doc_id);
+    session.remember_frame_refs(&snap.frame_refs);
     session.touch()?;
 
     let raw = if diff {
@@ -472,6 +495,7 @@ async fn exec_diff(session: &mut Session, space: &str) -> Result<Reply> {
     )
     .await?;
     session.remember_snapshot_doc(&snap.doc_id);
+    session.remember_frame_refs(&snap.frame_refs);
     Ok(Reply {
         json: json!({
             "ok": true,

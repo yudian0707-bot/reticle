@@ -594,6 +594,30 @@
       // 图标字体 / 装饰性 svg 折叠
       if (el.tagName === 'SVG' || el.tagName === 'svg') return;
 
+      // 子 frame：本 frame 的 DOM 里只有 iframe 元素本身，里面的内容在另一个
+      // document / 进程里。这里先产出一个 iframe 节点（ref 仍绑定这个元素），
+      // Rust 侧再逐帧注入同一份脚本，把子 frame 的节点挂到它下面；
+      // 够不到的（OOPIF / 跨源）改写成 frame=unreachable，绝不静默丢。
+      if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+        let box = null;
+        try {
+          box = el.getBoundingClientRect();
+        } catch (e) {
+          box = null;
+        }
+        if (box && (box.width <= 0 || box.height <= 0)) return;
+        const ref = refFor(el);
+        const name =
+          accessibleName(el) ||
+          squash(el.getAttribute('title')) ||
+          squash(el.getAttribute('name')) ||
+          '';
+        let url = '';
+        try { url = String(el.src || ''); } catch (e) { url = ''; }
+        push({ ref, role: 'iframe', name, depth, frame: 'pending', frameUrl: url });
+        return;
+      }
+
       let style = null;
       try {
         style = window.getComputedStyle(el);
@@ -769,6 +793,7 @@
     if (n.ref) attrs.push('ref=' + n.ref);
     if (n.value) attrs.push('value=' + quote(n.value));
     if (n.states && n.states.length) attrs.push(n.states.join(','));
+    if (n.frame) attrs.push('frame=' + n.frame);
     if (attrs.length) line += ' [' + attrs.join(', ') + ']';
     if (n.href) line += ' -> ' + shortHref(n.href);
     if (opts && opts.withSel && n.sel) line += ' @' + n.sel;
@@ -897,6 +922,7 @@
     const total = render(snap).length;
     snap.stats = {
       epoch: state.epoch,
+      seed: Math.max(0, Math.floor(Number(window.__abSeed) || 0)),
       docId: state.docId,
       html: (document.documentElement && document.documentElement.outerHTML.length) || 0,
       domNodes: document.getElementsByTagName('*').length,
@@ -914,8 +940,30 @@
     return snap;
   }
 
+  // 把任意元素解析成 ref（closed shadow root 的宿主用：Rust 侧先把 backendNodeId
+  // 解析成 DOM 对象，再 callFunctionOn 到这里拿 ref）。
+  function refOf(el) {
+    if (!el || el.nodeType !== 1) return 0;
+    return refFor(el);
+  }
+
+  // 用合并后的节点表重新渲染（子 frame 节点由 Rust 侧插进来，渲染仍走同一份代码）。
+  function renderMerged(p) {
+    return render({
+      title: p && p.title,
+      url: p && p.url,
+      nodes: (p && p.nodes) || [],
+      refCount: (p && p.refs) || 0,
+      scope: (p && p.scope) || 'page',
+      omitted: (p && p.omitted) || 0,
+      truncated: !!(p && p.truncated)
+    });
+  }
+
   const api = {
     v: V,
+    refOf,
+    renderMerged,
     get epoch() {
       return state.epoch;
     },

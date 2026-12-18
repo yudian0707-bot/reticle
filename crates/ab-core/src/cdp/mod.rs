@@ -97,6 +97,16 @@ impl CdpClient {
         self.transport.call(method, params, Some(&sid)).await
     }
 
+    /// 任意 session 的命令（OOPIF 等子 target 的扁平会话）。
+    pub async fn session_call(
+        &self,
+        session_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        self.transport.call(method, params, Some(session_id)).await
+    }
+
     /// 订阅 CDP 事件（例如 `Page.loadEventFired`）。
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Value> {
         self.transport.subscribe()
