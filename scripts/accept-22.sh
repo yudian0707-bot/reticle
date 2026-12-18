@@ -62,6 +62,13 @@ case "$MODE" in
     LOG_WIN_NAME=accept-s7.log
     DESC="S7"
     ;;
+  s8)
+    PS_NAME=accept-s8.ps1
+    CMD_NAME=run-accept-s8.cmd
+    TASK_NAME=AB_ACCEPT8
+    LOG_WIN_NAME=accept-s8.log
+    DESC="S8"
+    ;;
   ttl)
     PS_NAME=accept-ttl.ps1
     CMD_NAME=run-accept-ttl.cmd

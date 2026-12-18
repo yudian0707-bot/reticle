@@ -246,6 +246,28 @@ async fn frames_inner() -> Html<&'static str> {
     )
 }
 
+/// S8 验收页：可点性检查（enabled + 真实 hit target）的确定性用例。
+async fn clickcheck_page() -> Html<&'static str> {
+    Html(
+        "<!doctype html><meta charset=\"utf-8\"><title>click check</title>\
+         <h1>click check</h1>\
+         <button id=\"ok-btn\" onclick=\"mark('ok')\">普通按钮</button>\
+         <div style=\"position:relative;width:200px;height:60px\">\
+         <button id=\"covered-btn\" style=\"width:200px;height:60px\" onclick=\"mark('covered-clicked')\">被盖住的按钮</button>\
+         <div id=\"overlay\" style=\"position:absolute;left:0;top:0;width:200px;height:60px\" onclick=\"mark('overlay-clicked')\"></div>\
+         </div>\
+         <button id=\"pe-none\" style=\"pointer-events:none\" onclick=\"mark('pe-clicked')\">pointer none</button>\
+         <button id=\"hidden-btn\" style=\"display:none\" onclick=\"mark('hidden-clicked')\">隐藏按钮</button>\
+         <button id=\"disabled-btn\" disabled onclick=\"mark('disabled-clicked')\">禁用按钮</button>\
+         <div style=\"position:relative;width:200px;height:80px\">\
+         <button id=\"partial-btn\" style=\"width:200px;height:80px\" onclick=\"mark('partial-clicked')\">部分遮挡按钮</button>\
+         <div id=\"partial-overlay\" style=\"position:absolute;left:0;top:0;width:200px;height:44px\" onclick=\"mark('partial-overlay-clicked')\"></div>\
+         </div>\
+         <div id=\"log\">none</div>\
+         <script>function mark(x){var l=document.getElementById('log');l.textContent=(l.textContent==='none'?'':l.textContent+'+')+x;}</script>",
+    )
+}
+
 /// 启动并阻塞到进程结束。
 pub async fn serve(port: u16) -> ab_core::Result<u8> {
     let app = Router::new()
@@ -261,6 +283,7 @@ pub async fn serve(port: u16) -> ab_core::Result<u8> {
         .route("/cookies", get(cookies))
         .route("/frames", get(frames_page))
         .route("/frames-inner", get(frames_inner))
+        .route("/clickcheck", get(clickcheck_page))
         .route("/health", get(health));
 
     // 0.0.0.0：S7 的跨源 fixture 用 127.0.0.2 访问同一个测试站点（127/8 都是回环）。
