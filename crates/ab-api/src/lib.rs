@@ -294,15 +294,49 @@ struct CmdRequest {
     op: Op,
 }
 
+/// `/cmd/{op}?raw=1` 的查询参数。
+///
+/// 为什么要有 raw：调用方（比如 Alma 自己的 `ab` 脚本）不需要 {ok,stdout,exit_code}
+/// 这层信封，也不想为此启动一个 JSON 解析器（Windows 上 python 冷启动 250-300ms，
+/// 比浏览器本身还慢）。raw=1 时直接吐命令的正文，HTTP 状态码就是退出码语义。
+#[derive(Debug, Deserialize)]
+struct RawQuery {
+    #[serde(default)]
+    raw: Option<String>,
+}
+
 async fn cmd_route(
     State(state): State<ApiState>,
     AxumPath(name): AxumPath<String>,
+    Query(q): Query<RawQuery>,
     Json(body): Json<CmdRequest>,
 ) -> Response {
+    let raw = matches!(q.raw.as_deref(), Some("1") | Some("true"));
+    // raw 模式下正文就是给人/脚本直接读的，所以强制走人类可读渲染（不走 --json）
+    let want_json = body.json && !raw;
+    let fail = |err: AbError| -> Response {
+        if raw {
+            let status = match err {
+                AbError::BadArg(_) => StatusCode::BAD_REQUEST,
+                AbError::ElementNotFound(_) => StatusCode::NOT_FOUND,
+                AbError::Kernel(_) => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            let body = format!("{}: {}\n", err.kind(), err);
+            (
+                status,
+                [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                body,
+            )
+                .into_response()
+        } else {
+            error_response(err)
+        }
+    };
     let space = space_of(body.space);
     let started = Instant::now();
     if name != body.op.name() {
-        return error_response(AbError::BadArg(format!(
+        return fail(AbError::BadArg(format!(
             "路由 /cmd/{name} 与请求体 op={} 不一致",
             body.op.name()
         )));
@@ -310,15 +344,15 @@ async fn cmd_route(
     let policy = Policy::new(body.allow);
     let approval = match Approval::from_flag(body.approve.as_deref().unwrap_or("")) {
         Ok(a) => a,
-        Err(e) => return error_response(e),
+        Err(e) => return fail(e),
     };
 
     if let Err(e) = cmd::precheck(&policy, &body.op) {
-        return error_response(e);
+        return fail(e);
     }
     let reply = match run_cached(&state, &space, &policy, approval, body.op).await {
         Ok(r) => r,
-        Err(e) => return error_response(e),
+        Err(e) => return fail(e),
     };
     let elapsed_ms = started.elapsed().as_millis() as u64;
     tracing::info!(
@@ -329,9 +363,21 @@ async fn cmd_route(
         elapsed_ms,
         "serve 命令完成"
     );
+    if raw {
+        let mut text = reply.render(want_json);
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            text,
+        )
+            .into_response();
+    }
     Json(json!({
         "ok": true,
-        "stdout": reply.render(body.json),
+        "stdout": reply.render(want_json),
         "exit_code": 0,
         "elapsed_ms": elapsed_ms,
     }))

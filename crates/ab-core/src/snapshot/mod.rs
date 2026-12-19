@@ -25,6 +25,9 @@ pub mod frames;
 
 /// 注入脚本源码（编译期嵌入，和二进制同版本）。
 pub const INJECTED_JS: &str = include_str!("injected.js");
+/// 反自动化痕迹补丁（webdriver / permissions 一致性 / languages / cdc_ 残留）。
+/// 和 INJECTED_JS 一起注册到每个新文档，先跑。
+pub const STEALTH_JS: &str = include_str!("stealth.js");
 
 /// 快照范围。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -210,6 +213,7 @@ pub async fn ensure(
     // 种子先写进 window，注入脚本初始化时读它作为 ref 号起点。
     let source = format!(
         "window.__abSeed={seed};
+{STEALTH_JS}
 {INJECTED_JS}"
     );
 
