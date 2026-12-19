@@ -148,12 +148,21 @@ const QUERY_HELPER_JS: &str = r#"
   };
 "#;
 
+/// 点击前的**一次注入**里做完所有可点性检查（对齐 ego 「click 需要 enabled + 真实 hit target」）：
+///
+/// 1. 解析 ref/选择器 → 元素还在（`detached` 单独报）；
+/// 2. 渲染检查：`display:none` / `visibility:hidden` / 宽高 < 1 → `not-visible`；
+/// 3. enabled：`disabled` / `aria-disabled=true` / 祖先 `[inert]` → 回 `disabled:true`；
+/// 4. **真实命中**：`scrollIntoView` 后在 rect 内取候选点逐个 `elementFromPoint`
+///    （穿透 open shadow root），命中元素本身或其后代才算可点；
+/// 5. 危险动作识别（与 `--approve` 闸门配套）。
+///
+/// 全部在一个 `Runtime.evaluate` 往返里完成，命中点 x/y 直接就是鼠标事件要派发的坐标；
+/// 找不到任何可命中点就报 `obscured`（带上挡住它的元素），**绝不退化成 DOM click 误点别的元素**。
 const CLICK_PROBE_JS: &str = r#"(() => {
   'use strict';
 /*TARGET*/
   if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
-  try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
-  const r = el.getBoundingClientRect();
   const tag = String(el.tagName || '');
   const type = String(el.type || '').toLowerCase();
   const name = String(el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 60);
@@ -168,26 +177,98 @@ const CLICK_PROBE_JS: &str = r#"(() => {
   const submitsForm = !!el.form && (tag === 'INPUT' ? type === 'submit' : (tag === 'BUTTON' && type === 'submit'));
   const danger = highRisk || (submitsForm && midRisk);
   const reason = highRisk ? '付款/删除类操作' : (danger ? '会提交表单' : '');
+
+  const disabled = el.disabled === true
+    || String(el.getAttribute('aria-disabled') || '').toLowerCase() === 'true'
+    || (typeof el.closest === 'function' && !!el.closest('[inert]'));
+
+  try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
+  const r = el.getBoundingClientRect();
+  const vw = window.innerWidth || 0;
+  const vh = window.innerHeight || 0;
+
+  let cs = null;
+  try { cs = window.getComputedStyle(el); } catch (e) {}
+  const invisible = !cs
+    || cs.display === 'none'
+    || cs.visibility === 'hidden'
+    || cs.visibility === 'collapse'
+    || r.width < 1
+    || r.height < 1;
+  if (invisible) {
+    return {
+      ok: false,
+      reason: 'not-visible',
+      hint: '元素不可见或无尺寸（display:none / visibility:hidden / 宽高 < 1）: ' + tag,
+      tag, name, disabled, danger, danger_reason: reason
+    };
+  }
+
+  const hitAt = (px, py) => {
+    let h = null;
+    try { h = document.elementFromPoint(px, py); } catch (e) { return null; }
+    for (let i = 0; i < 8 && h && h.shadowRoot; i++) {
+      let inner = null;
+      try { inner = h.shadowRoot.elementFromPoint(px, py); } catch (e) { inner = null; }
+      if (!inner || inner === h) break;
+      h = inner;
+    }
+    return h;
+  };
+  const isHit = (h) => !!h && (h === el || el.contains(h));
+  const describe = (h) => {
+    if (!h) return '(视口外)';
+    const t = String(h.tagName || '(unknown)').toLowerCase();
+    const id = h.id ? '#' + h.id : '';
+    let cls = '';
+    try {
+      if (typeof h.className === 'string' && h.className.trim()) {
+        cls = '.' + h.className.trim().split(/\s+/).slice(0, 2).join('.');
+      }
+    } catch (e) {}
+    return t + id + cls;
+  };
+
+  // 候选点：中心优先，再 25%/75%/10%/90% 的九宫格（大元素被固定头/浮动条盖住一角时仍可点）。
+  const FRACS = [0.5, 0.25, 0.75, 0.1, 0.9];
+  let px = 0;
+  let py = 0;
+  let found = false;
+  for (let yi = 0; yi < FRACS.length && !found; yi++) {
+    for (let xi = 0; xi < FRACS.length && !found; xi++) {
+      const cx = r.left + r.width * FRACS[xi];
+      const cy = r.top + r.height * FRACS[yi];
+      if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) continue;
+      if (isHit(hitAt(cx, cy))) { px = cx; py = cy; found = true; }
+    }
+  }
+  if (!found) {
+    const cx = Math.max(0, Math.min(vw - 1, r.left + r.width / 2));
+    const cy = Math.max(0, Math.min(vh - 1, r.top + r.height / 2));
+    const blocker = hitAt(cx, cy);
+    const inView = r.right > 0 && r.bottom > 0 && r.left < vw && r.top < vh;
+    return {
+      ok: false,
+      reason: 'obscured',
+      hint: inView
+        ? ('没有可命中的点：中心被 ' + describe(blocker) + ' 盖住或拦截（换个可点区域/关掉遮挡后重试）')
+        : '元素整体在视口外（滚动后仍不可见）',
+      blocked_by: describe(blocker),
+      tag, name, disabled, danger, danger_reason: reason
+    };
+  }
   return {
     ok: true,
-    x: r.left + r.width / 2,
-    y: r.top + r.height / 2,
+    x: px,
+    y: py,
     w: r.width,
     h: r.height,
     tag: tag,
     name: name,
-    disabled: el.disabled === true,
+    disabled: disabled,
     danger: danger,
     danger_reason: reason
   };
-})()"#;
-
-const CLICK_FALLBACK_JS: &str = r#"(() => {
-  'use strict';
-/*TARGET*/
-  if (!el.isConnected) return { ok: false, reason: 'detached' };
-  if (typeof el.click === 'function') { el.click(); return { ok: true }; }
-  return { ok: false, reason: 'no-click', hint: '元素既不支持坐标点击也不支持 DOM 点击' };
 })()"#;
 
 const TYPE_PREPARE_JS: &str = r#"(() => {
@@ -279,9 +360,8 @@ fn to_error(value: &Value, action: &str, target: &Target) -> AbError {
         }
     );
     match reason {
-        "ref-missing" | "ref-stale" | "ref-unknown" | "detached" | "not-found" => {
-            AbError::ElementNotFound(detail)
-        }
+        "ref-missing" | "ref-stale" | "ref-unknown" | "detached" | "not-found" | "obscured"
+        | "not-visible" => AbError::ElementNotFound(detail),
         "bad-selector" => AbError::BadArg(detail),
         "not-editable" => AbError::BadArg(detail),
         _ => AbError::Other(detail),
@@ -414,7 +494,7 @@ pub async fn click_in_frame(
     })
 }
 
-/// frame 内点击（与 `CLICK_FALLBACK_JS` 同语义，但不需要坐标）。
+/// frame 内点击（与主 frame 的 probe 同一套检查，但落点用 DOM click，不需要坐标）。
 const FRAME_CLICK_JS: &str = r#"(() => {
   'use strict';
 /*TARGET*/
@@ -502,32 +582,17 @@ pub async fn click(
         .to_string();
 
     let before_url = client.current_url().await.unwrap_or_default();
+    let _ = (w, h);
 
-    if w >= 1.0 && h >= 1.0 && x >= 0.0 && y >= 0.0 {
-        // 真实鼠标事件序列：move → press → release
-        dispatch_mouse(client, "mouseMoved", x, y).await?;
-        dispatch_mouse(client, "mousePressed", x, y).await?;
-        dispatch_mouse(client, "mouseReleased", x, y).await?;
-        settle(client, &before_url).await;
-        return Ok(ClickOutcome {
-            mode: "mouse",
-            tag,
-            name,
-            danger,
-            danger_reason,
-        });
-    }
-
-    // 坐标为 0（例如元素被隐藏或被 transform 挤到视口外）时回退 DOM click。
-    let fallback = client
-        .evaluate(&with_target(CLICK_FALLBACK_JS, target, expect_doc))
-        .await?;
-    if fallback.get("ok").and_then(Value::as_bool) != Some(true) {
-        return Err(to_error(&fallback, "click", target));
-    }
+    // probe 已经给出一个真实命中点（`elementFromPoint` 命中的是元素本身或其后代），
+    // 不再有「坐标退化 → DOM click 回退」：那条路会在遮挡时点到别的元素。
+    // 真实鼠标事件序列：move → press → release
+    dispatch_mouse(client, "mouseMoved", x, y).await?;
+    dispatch_mouse(client, "mousePressed", x, y).await?;
+    dispatch_mouse(client, "mouseReleased", x, y).await?;
     settle(client, &before_url).await;
     Ok(ClickOutcome {
-        mode: "dom",
+        mode: "mouse",
         tag,
         name,
         danger,
