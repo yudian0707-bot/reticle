@@ -19,7 +19,26 @@ L5 gui       Tauri 2 window: live view, input forwarding, approval dialog
 
 ## Install
 
-One command (Windows, PowerShell) — downloads `agent-browser.exe` (~15 MB), adds it to PATH,
+### Windows installer (recommended)
+
+Grab one of these from [Releases](https://github.com/yudian0707-bot/agent-browser/releases/latest):
+
+| File | What it is |
+|------|------------|
+| `agent-browser-setup-0.1.0.exe` | **Full installer** (~282 MB) — bundles the Chromium 162 kernel; per-user install to `%LOCALAPPDATA%\Programs\agent-browser`, adds PATH, sets `AGENT_BROWSER_KERNEL`, clean uninstall |
+| `agent-browser-setup-0.1.0-lite.exe` | **Lite installer** (~5 MB) — `agent-browser.exe` only; uses the system Chrome/Edge |
+| `agent-browser-win-x64.zip` | **Portable zip** (~399 MB) — no install; unzip and run `agent-browser.exe` |
+
+> Zip users: if the bundled kernel fails with "Sandbox cannot access executable", run
+> `kernel-permissions.cmd` once (grants the sandbox SID read access to `kernel\`).
+
+The installers are built with Inno Setup 6 from [`installer/agent-browser.iss`](installer/agent-browser.iss)
+(`powershell -File installer\build.ps1 [-Lite|-All]`). They are **unsigned** for now
+(SmartScreen will say "unknown publisher" — click "More info → Run anyway").
+
+### One command (PowerShell)
+
+Downloads `agent-browser.exe` (~15 MB), adds it to PATH,
 installs the agent skill, prints the MCP config:
 
 ```powershell

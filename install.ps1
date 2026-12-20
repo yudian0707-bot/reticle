@@ -39,6 +39,8 @@ if ($Full) {
   Copy-Item (Join-Path $tmp 'agent-browser-win-x64\*') $Dir -Recurse -Force
   Remove-Item $zip -Force -ErrorAction SilentlyContinue
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  # Chromium's sandbox needs RX for ALL RESTRICTED APPLICATION PACKAGES (S-1-15-2-1)
+  & icacls.exe (Join-Path $Dir 'kernel') '/grant' '*S-1-15-2-1:(OI)(CI)(RX)' '/T' '/Q' | Out-Null
   [Environment]::SetEnvironmentVariable('AGENT_BROWSER_KERNEL', (Join-Path $Dir 'kernel\chrome.exe'), 'User')
   Write-Host '  installed full bundle (kernel: ' -NoNewline; Write-Host (Join-Path $Dir 'kernel\chrome.exe') -NoNewline; Write-Host ')'
 } else {

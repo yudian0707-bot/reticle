@@ -30,5 +30,10 @@ First public release.
   structured logs, `doctor` self-check, per-command timing events.
 - **Cookie import/export** — read Chrome/Edge cookie DB (Windows DPAPI) and export/import
   across Spaces.
+- **Windows installers** (Inno Setup 6, `installer/`) — `agent-browser-setup-0.1.0.exe`
+  (bundles the Chromium kernel; per-user install, PATH, `AGENT_BROWSER_KERNEL`, clean uninstall)
+  and `agent-browser-setup-0.1.0-lite.exe` (exe only); portable zip kept as an alternative.
+- **One-command install** — `install.ps1` (PowerShell): downloads the exe, adds PATH, installs the
+  agent skill and prints the MCP config.
 - **Docs & examples** — `docs/protocol.md` (tool contract), `examples/`, English README,
   Chinese README (`README.zh-CN.md`), GitHub Actions CI.
