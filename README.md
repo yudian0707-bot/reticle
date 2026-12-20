@@ -19,6 +19,29 @@ L5 gui       Tauri 2 window: live view, input forwarding, approval dialog
 
 ## Install
 
+One command (Windows, PowerShell) — downloads `agent-browser.exe` (~15 MB), adds it to PATH,
+installs the agent skill, prints the MCP config:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/agent-browser/releases/latest/download/install.ps1 | iex"
+```
+
+Then wire it into an agent host — MCP (recommended) or plain CLI:
+
+```bash
+claude mcp add agent-browser -- agent-browser mcp --space work --headless
+codex mcp add  agent-browser -- agent-browser mcp --space work --headless
+```
+
+or any MCP host JSON config:
+
+```json
+{"mcpServers":{"agent-browser":{"command":"agent-browser","args":["mcp","--space","work","--headless"]}}}
+```
+
+Want the bundled Chromium kernel too (no system Chrome needed)? Re-run the script with `-Full`
+(downloads the ~399 MB portable zip and sets `AGENT_BROWSER_KERNEL`).
+
 Build from source (Rust 1.80+):
 
 ```bash
