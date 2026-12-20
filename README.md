@@ -260,3 +260,5 @@ skills/          agent Skill definition
 ## License
 
 MIT — see [LICENSE](LICENSE).
+The bundled Chromium kernel is BSD-3-Clause (Chromium Authors) — see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/Chromium-LICENSE.txt`.

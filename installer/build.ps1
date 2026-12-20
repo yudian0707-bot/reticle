@@ -36,8 +36,11 @@ if (-not (Test-Path $stage)) {
 # 2) refresh staged files from the repo / cargo output
 $exe = Join-Path $root 'target\release\agent-browser.exe'
 if (Test-Path $exe) { Copy-Item $exe $stage -Force }
-foreach ($f in 'README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md') {
+foreach ($f in 'README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md') {
   Copy-Item (Join-Path $root $f) $stage -Force
+}
+if (Test-Path (Join-Path $root 'licenses')) {
+  Copy-Item (Join-Path $root 'licenses') $stage -Recurse -Force
 }
 Copy-Item (Join-Path $root 'skills\agent-browser\SKILL.md') $stage -Force
 Copy-Item (Join-Path $root 'examples\*') (Join-Path $stage 'examples') -Recurse -Force

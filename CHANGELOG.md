@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased
+
+### Fixed
+
+- **allowlist landing guard** — restored in the unified command path (`ab-core::agent::cmd`):
+  after an action, and before every command, the current URL is checked against the
+  allowlist; an out-of-scope landing (link click, `location=…`, timer redirect) is pulled
+  back to `about:blank` and returns exit code 5.
+- **`--space` name validation** — the global flag now enforces the same `[A-Za-z0-9_-]`
+  rule as `space new` / `space close` (previously `--space "a b"` was accepted and
+  silently sanitized to `a_b`).
+
+### Added
+
+- `tests/stress.sh` — 85-check stress & edge-case suite (CLI, serve, concurrency,
+  allowlist guard, 3000-row page, 40-command loop, error paths).
+- `THIRD_PARTY_NOTICES.md` + `licenses/Chromium-LICENSE.txt` (BSD-3-Clause notice for
+  the bundled Chromium kernel).
+
 ## 0.1.0 — 2026-12-20
 
 First public release.

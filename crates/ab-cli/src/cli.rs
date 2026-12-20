@@ -461,6 +461,14 @@ pub async fn run(cli: Cli) -> Result<u8> {
         headless: cli.headless,
         ..LaunchOptions::default()
     };
+    // 全局 --space 与 space 子命令用同一套命名规则：只允许 [A-Za-z0-9_-]。
+    // 不校验的话 "a b" 会被 sanitize 成 a_b 与真正的 a_b 撞同一个状态文件。
+    if paths::sanitize(&cli.space) != cli.space {
+        return Err(AbError::BadArg(format!(
+            "Space 名只能包含 [A-Za-z0-9_-]，收到: {}",
+            cli.space
+        )));
+    }
     let mut allow = cli.allow_domain.clone();
     if let Some(path) = &cli.allowlist {
         let text = std::fs::read_to_string(path).map_err(|e| {

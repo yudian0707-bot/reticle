@@ -464,7 +464,40 @@ fn frame_of(session: &Session, target: &Target) -> Option<String> {
 }
 
 /// 在已打开的会话上执行一条命令。
+///
+/// 前后各做一次 allowlist 落点校验（只在配置了 allowlist 时生效）：
+/// - 进入前：上一次动作或页面脚本可能已经把页面带出白名单（例如 `setTimeout(() => location=…)`）；
+/// - 动作后：点击链接 / JS 跳转越界 → 把页面拉回 `about:blank` 并返回安全闸门错误。
 pub async fn exec(
+    session: &mut Session,
+    space: &str,
+    policy: &Policy,
+    approve: Approval,
+    op: Op,
+) -> Result<Reply> {
+    guard_landing(policy, session).await?;
+    let reply = exec_op(session, space, policy, approve, op).await?;
+    guard_landing(policy, session).await?;
+    Ok(reply)
+}
+
+/// allowlist 开启时校验当前落点；越界就把页面拉回 `about:blank` 并返回安全闸门错误。
+async fn guard_landing(policy: &Policy, session: &mut Session) -> Result<()> {
+    if !policy.is_enabled() {
+        return Ok(());
+    }
+    let url = session.client.current_url().await.unwrap_or_default();
+    if url.is_empty() || url == "about:blank" {
+        return Ok(());
+    }
+    if let Err(err) = policy.check_url(&url) {
+        let _ = session.client.navigate("about:blank").await;
+        return Err(err);
+    }
+    Ok(())
+}
+
+async fn exec_op(
     session: &mut Session,
     space: &str,
     policy: &Policy,
