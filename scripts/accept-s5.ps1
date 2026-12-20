@@ -22,9 +22,9 @@ param(
     [int]$GuiPort = $(if ($env:AB_GUI_PORT) { [int]$env:AB_GUI_PORT } else { 18105 })
 )
 
-# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# 数据根：与 CLI/内核用同一套规则（RETICLE_HOME 覆盖），否则会去读另一个部署的
 # Space 状态文件，验收结论就是错的。
-$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+$abHome = if ($env:RETICLE_HOME) { $env:RETICLE_HOME } else { Join-Path $env:LOCALAPPDATA 'reticle' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -42,8 +42,8 @@ function Write-Result {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $Exe) { $Exe = Join-Path $repoRoot 'target\release\agent-browser.exe' }
-if (-not $Gui) { $Gui = Join-Path $repoRoot 'target\release\agent-browser-gui.exe' }
+if (-not $Exe) { $Exe = Join-Path $repoRoot 'target\release\reticle.exe' }
+if (-not $Gui) { $Gui = Join-Path $repoRoot 'target\release\reticle-gui.exe' }
 foreach ($p in @($Exe, $Gui)) { if (-not (Test-Path $p)) { throw "找不到: $p" } }
 if (-not (Test-Path $Chrome)) { throw "找不到内核: $Chrome" }
 
@@ -51,7 +51,7 @@ $tmp = Join-Path $env:TEMP 'ab-s5'
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
 Write-Host ""
-Write-Host "agent-browser S5 验收" -ForegroundColor Cyan
+Write-Host "reticle S5 验收" -ForegroundColor Cyan
 Write-Host "  cli   : $Exe"
 Write-Host "  gui   : $Gui"
 Write-Host "  kernel: $Chrome"
@@ -131,7 +131,7 @@ function Stop-Gui {
         Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue
         $Proc.WaitForExit(5000) | Out-Null
     }
-    Get-Process agent-browser-gui -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process reticle-gui -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 600
 }
 

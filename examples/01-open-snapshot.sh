@@ -9,7 +9,7 @@
 set -euo pipefail
 
 URL="${1:-https://example.com}"
-AB="${AGENT_BROWSER_BIN:-agent-browser}"
+AB="${RETICLE_BIN:-reticle}"
 
 # A Space = isolated kernel process + profile + debug port. Reused across calls.
 SPACE="demo"

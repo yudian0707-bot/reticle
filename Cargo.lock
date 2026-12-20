@@ -3,69 +3,6 @@
 version = 3
 
 [[package]]
-name = "ab-api"
-version = "0.1.0"
-dependencies = [
- "ab-core",
- "axum",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ab-cli"
-version = "0.1.0"
-dependencies = [
- "ab-api",
- "ab-core",
- "axum",
- "clap",
- "jsonschema",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ab-core"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "base64 0.22.1",
- "futures-util",
- "reqwest 0.12.28",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite 0.24.0",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "ab-gui"
-version = "0.1.0"
-dependencies = [
- "ab-core",
- "axum",
- "base64 0.22.1",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3046,6 +2983,69 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
+]
+
+[[package]]
+name = "reticle-api"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "reticle-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "reticle-cli"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "clap",
+ "jsonschema",
+ "reticle-api",
+ "reticle-core",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "reticle-core"
+version = "0.2.0"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "futures-util",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.24.0",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "reticle-gui"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "reticle-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

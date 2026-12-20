@@ -20,9 +20,9 @@ param(
     [double]$Budget = 0.15
 )
 
-# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# 数据根：与 CLI/内核用同一套规则（RETICLE_HOME 覆盖），否则会去读另一个部署的
 # Space 状态文件，验收结论就是错的。
-$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+$abHome = if ($env:RETICLE_HOME) { $env:RETICLE_HOME } else { Join-Path $env:LOCALAPPDATA 'reticle' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -46,9 +46,9 @@ function Write-Result {
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) {
-    $release = Join-Path $repoRoot 'target\release\agent-browser.exe'
-    $debug = Join-Path $repoRoot 'target\debug\agent-browser.exe'
-    if (Test-Path $release) { $Exe = $release } elseif (Test-Path $debug) { $Exe = $debug } else { throw "找不到 agent-browser.exe，请先 cargo build --release" }
+    $release = Join-Path $repoRoot 'target\release\reticle.exe'
+    $debug = Join-Path $repoRoot 'target\debug\reticle.exe'
+    if (Test-Path $release) { $Exe = $release } elseif (Test-Path $debug) { $Exe = $debug } else { throw "找不到 reticle.exe，请先 cargo build --release" }
 }
 if (-not (Test-Path $Exe)) { throw "可执行文件不存在: $Exe" }
 
@@ -60,10 +60,10 @@ foreach ($p in @($spaFixture, $formFixture, $annotationsPath)) {
 }
 
 $stateFile = Join-Path $abHome ("spaces\{0}.json" -f $Space)
-$profileHint = 'agent-browser\profiles'
+$profileHint = 'reticle\profiles'
 
 Write-Host ""
-Write-Host "agent-browser S2 验收" -ForegroundColor Cyan
+Write-Host "reticle S2 验收" -ForegroundColor Cyan
 Write-Host "  exe    : $Exe"
 Write-Host "  space  : $Space"
 Write-Host "  budget : $Budget（literal 口径：快照 chars/4 <= outerHTML chars * budget）"

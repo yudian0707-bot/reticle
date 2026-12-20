@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agent-browser MCP 验收客户端（只用标准库）。
+"""reticle MCP 验收客户端（只用标准库）。
 
 任务：
   hn       走 MCP 抓 HN 首页前 10 条标题，并用 urllib 直接抓 HTML 做独立核对
@@ -8,7 +8,7 @@
   tools    在本地确定性站点上逐个调用 12 个工具
 
 用法：
-  python mcp_client.py --exe agent-browser.exe --chrome msedge.exe --task hn
+  python mcp_client.py --exe reticle.exe --chrome msedge.exe --task hn
 输出：最后一行是单行 JSON（供 PowerShell 断言），退出码 0/1。
 """
 
@@ -144,7 +144,7 @@ def fetch_hn_titles(retries=3):
 
 def _fetch_hn_titles_once():
     req = urllib.request.Request(
-        HN_URL, headers={"User-Agent": "Mozilla/5.0 agent-browser-acceptance"}
+        HN_URL, headers={"User-Agent": "Mozilla/5.0 reticle-acceptance"}
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         body = resp.read().decode("utf-8", "replace")

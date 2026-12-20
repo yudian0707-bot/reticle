@@ -1,11 +1,11 @@
 # 工具契约（CLI · MCP · 安全闸门）
 
 本文件是 agent 侧的唯一契约来源：参数、返回形状、退出码、审批语义。
-CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回形状按本节为准。
+CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；返回形状按本节为准。
 
 ## 1. 通用
 
-- 全局参数（CLI）：`--space NAME`、`--json`、`--chrome PATH`、`--headless`、`-v`、
+- 全局参数（CLI）：`--space NAME`、`--json`、`--chrome PATH`、`--headful`（默认 headless；旧 `--headless` 兼容 no-op）、`-v`、
   `--allow-domain HOST`（可重复）、`--allowlist PATH`、`--approve [true|gui]`、`--log-json`。
 - MCP：每个工具都接受可选 `space`，覆盖 server 启动时的默认 Space。
 - 所有 `--json` 输出都是**单行 JSON**；人类可读输出不保证稳定，别用脚本解析。
@@ -214,7 +214,7 @@ S9 补充的边界（如实记录）：
 
 ## 5. TTL 回收（space reap）
 
-- `agent-browser space reap`：常驻回收器。空闲超过 TTL（默认 600 s，`AB_TTL_SECS` 覆盖，0/非法回默认）
+- `reticle space reap`：常驻回收器。空闲超过 TTL（默认 600 s，`RETICLE_TTL_SECS` 覆盖，0/非法回默认）
   的 Space 内核被 `taskkill /T /F` 关闭（连渲染器一起；**profile 保留**），状态文件删除
   （`space list` 不再显示；下次 `open` 起全新内核复用旧 profile）。不做 CDP `Browser.close`：
   reap 是纯同步进程、不建 tokio runtime，与 CDP 的异步环境隔离（见 reports/TTL.md §2）。
@@ -235,7 +235,7 @@ S9 补充的边界（如实记录）：
 
 ## 7. GUI 控制（验收/自动化用，非 agent 契约）
 
-`agent-browser-gui` 在 `127.0.0.1:<port>` 暴露：
+`reticle-gui` 在 `127.0.0.1:<port>` 暴露：
 
 | 端点 | 说明 |
 |------|------|

@@ -1,12 +1,12 @@
 # 并入主树后的整体回归（收官复验）
 
 - 日期：2026-12-16
-- 验收基准树：`D:\本地项目\agent-browser`（main，HEAD `a89860f`，由 dev 分支 fast-forward 并入）
+- 验收基准树：`D:\本地项目\reticle`（main，HEAD `a89860f`，由 dev 分支 fast-forward 并入）
 - 目标机：`user@192.0.2.22`（Windows 10 19045）
-  - 部署根：`C:\Users\worker\projects\agent-browser`（**主部署根**，不是 dev 根）
-  - 数据根：默认 `C:\Users\worker\AppData\Local\agent-browser`（主树部署**不生成** `ab-env.cmd`）
+  - 部署根：`C:\Users\worker\projects\reticle`（**主部署根**，不是 dev 根）
+  - 数据根：默认 `C:\Users\worker\AppData\Local\reticle`（主树部署**不生成** `ab-env.cmd`）
   - 验收端口：18095–18099 / GUI 18105（dev 树用 18195–18199 / 18205，两棵树互不重叠）
-- 二进制：`agent-browser.exe` SHA-256 前 16 位 `41e680120a3a86af`（本机与 .22 远端哈希一致）
+- 二进制：`reticle.exe` SHA-256 前 16 位 `41e680120a3a86af`（本机与 .22 远端哈希一致）
 - 主机侧门禁：`cargo fmt --all --check` 干净、`cargo clippy --all-targets` 零 warning、
   `cargo test --release` **27 passed**
 
@@ -27,7 +27,7 @@
 文件头的原意是「只存在于 dev worktree，不会进主树」。但它作为普通文件被提交了，
 fast-forward 后自然出现在主树里；而 `accept-22.sh` / `deploy-22.sh` 是**只要文件
 存在就 source**。后果：在主树跑 `accept-22.sh s3`，`REMOTE` 会被悄悄改成
-`agent-browser-dev`、`AGENT_BROWSER_HOME` 会被改成 `ab-dev-home`、端口改成 18199
+`reticle-dev`、`RETICLE_HOME` 会被改成 `ab-dev-home`、端口改成 18199
 ——主树作为「验收基准」就名不副实了，而且表面上一切正常（跑的还是同一份代码）。
 
 修法：把「是否启用隔离默认值」的判断从「文件是否存在」改成「**工作树目录名是否以
@@ -42,13 +42,13 @@ esac
 ```
 
 目录名是跟着 worktree 走的事实，不依赖调用者记得设环境变量（漏设变量正是这套隔离
-机制最初踩过的坑）。验证：dev 树 `basename` = `agent-browser-dev` → 生效；
-主树 `basename` = `agent-browser` → 不生效。主树部署后远端 `scripts\ab-env.cmd`
+机制最初踩过的坑）。验证：dev 树 `basename` = `reticle-dev` → 生效；
+主树 `basename` = `reticle` → 不生效。主树部署后远端 `scripts\ab-env.cmd`
 确认**不存在**（`ENV-ABSENT`），验收走默认数据根与 18095–18099 端口。
 
 ## 2. 主树全量回归（S1→S6）
 
-命令：`SKIP_DEPLOY=1 bash scripts/accept-22.sh <档>`（部署根 `C:\Users\worker\projects\agent-browser`，
+命令：`SKIP_DEPLOY=1 bash scripts/accept-22.sh <档>`（部署根 `C:\Users\worker\projects\reticle`，
 数据根默认，schtasks /IT 交互会话）。
 
 第一轮结果：
@@ -101,9 +101,9 @@ param([string]$Url, [int]$MinRefs = 0, [int]$Retries = 0, [int]$RetryDelayMs = 1
 
 | 项 | dev 树（隔离，上一轮） | 主树（本轮，验收基准） |
 |----|----------------------|----------------------|
-| 工作树 | `D:\本地项目\agent-browser-dev`（branch dev） | `D:\本地项目\agent-browser`（main） |
-| .22 部署根 | `C:\Users\worker\projects\agent-browser-dev` | `C:\Users\worker\projects\agent-browser` |
-| 数据根 | `C:\Users\worker\ab-dev-home`（`ab-env.cmd` 注入） | `C:\Users\worker\AppData\Local\agent-browser`（默认，无 `ab-env.cmd`） |
+| 工作树 | `D:\本地项目\reticle-dev`（branch dev） | `D:\本地项目\reticle`（main） |
+| .22 部署根 | `C:\Users\worker\projects\reticle-dev` | `C:\Users\worker\projects\reticle` |
+| 数据根 | `C:\Users\worker\ab-dev-home`（`ab-env.cmd` 注入） | `C:\Users\worker\AppData\Local\reticle`（默认，无 `ab-env.cmd`） |
 | 验收端口 | 18195–18199 / GUI 18205 | **18095–18099 / GUI 18105** |
 | 计划任务名 | `AB_ACCEPT*_D<cksum>`（带部署根指纹） | `AB_ACCEPT*`（原名） |
 | 二进制 | `e196ca7078744fa7` | `41e680120a3a86af`（同源重建，`dev-env.sh` 守卫后） |
@@ -128,7 +128,7 @@ param([string]$Url, [int]$MinRefs = 0, [int]$Retries = 0, [int]$RetryDelayMs = 1
 S1 48 s / S2 74 s / S3 42 s / S4 53 s / S5 32 s / S6 64 s）。
 
 doctor 报 `checks=16` 而不是干净 home 的 9：主数据根
-`C:\Users\worker\AppData\Local\agent-browser` 里有历史 Space 状态文件
+`C:\Users\worker\AppData\Local\reticle` 里有历史 Space 状态文件
 （`accept-s1/accept-s2/alma/coldtest/default/s1test` 等），doctor 每个 Space 报一条。
 fail 仍为 0，判据不受影响——这是主树作为长期验收基准的正常状态。
 

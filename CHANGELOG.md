@@ -2,11 +2,34 @@
 
 All notable changes to this project are documented here.
 
+## 0.2.0 — 2026-12-21
+
+**Rename: agent-browser → reticle（准星）**
+
+- CLI / binary `agent-browser` → `reticle`; GUI `agent-browser-gui` → `reticle-gui`
+- crates `ab-core` / `ab-api` / `ab-cli` / `ab-gui` → `reticle-core` / `reticle-api` / `reticle-cli` / `reticle-gui`
+- env vars: `AGENT_BROWSER_*` → `RETICLE_*`; `AB_TTL_SECS` → `RETICLE_TTL_SECS`; `AB_SERVE_TTL_SECS` → `RETICLE_SERVE_TTL_SECS`
+- data dir `%LOCALAPPDATA%\agent-browser` -> `%LOCALAPPDATA%\reticle`
+eticle`
+- installer: `reticle-setup-0.2.0.exe` / `reticle-setup-0.2.0-lite.exe` / `reticle-win-x64.zip`, new AppId, new icon
+- **new visual identity**: ink/paper/amber palette, reticle logo (corner brackets + ring + amber dot),
+  `assets/` icons (SVG + multi-size ICO), `docs/DESIGN.md`, README hero, GUI welcome state
+- uninstall of 0.1.x (`agent-browser`) is separate — both can coexist
+
 ## Unreleased
+
+### Changed
+
+- **Default browser mode is now headless** — `reticle` no longer pops up a window unless
+  asked: the kernel launches with `--headless=new` by default (for agent use). Pass the new
+  `--headful` (alias `--headed`) global flag — CLI or `reticle-gui` — to show a window for
+  manual takeover. `LaunchOptions::default().headless` is now `true` (`reticle-gui` keeps a
+  headful default for its human-facing shell).
+- `--headless` is kept as a backward-compatible no-op so existing scripts keep working.
 
 ### Fixed
 
-- **allowlist landing guard** — restored in the unified command path (`ab-core::agent::cmd`):
+- **allowlist landing guard** — restored in the unified command path (`reticle-core::agent::cmd`):
   after an action, and before every command, the current URL is checked against the
   allowlist; an out-of-scope landing (link click, `location=…`, timer redirect) is pulled
   back to `about:blank` and returns exit code 5.
@@ -50,10 +73,10 @@ First public release.
 - **Cookie import/export** — read Chrome/Edge cookie DB (Windows DPAPI) and export/import
   across Spaces.
 - **Code signing** — release binaries signed with a self-signed certificate
-  (`installer/agent-browser-codesign.cer`, `installer/sign.ps1`; also accepts `-Pfx` for a CA cert).
-- **Windows installers** (Inno Setup 6, `installer/`) — `agent-browser-setup-0.1.0.exe`
-  (bundles the Chromium kernel; per-user install, PATH, `AGENT_BROWSER_KERNEL`, clean uninstall)
-  and `agent-browser-setup-0.1.0-lite.exe` (exe only); portable zip kept as an alternative.
+  (`installer/reticle-codesign.cer`, `installer/sign.ps1`; also accepts `-Pfx` for a CA cert).
+- **Windows installers** (Inno Setup 6, `installer/`) — `reticle-setup-0.1.0.exe`
+  (bundles the Chromium kernel; per-user install, PATH, `RETICLE_KERNEL`, clean uninstall)
+  and `reticle-setup-0.1.0-lite.exe` (exe only); portable zip kept as an alternative.
 - **One-command install** — `install.ps1` (PowerShell): downloads the exe, adds PATH, installs the
   agent skill and prints the MCP config.
 - **Docs & examples** — `docs/protocol.md` (tool contract), `examples/`, English README,

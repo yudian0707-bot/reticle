@@ -1,0 +1,25 @@
+[package]
+name = "reticle-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "reticle GUI 壳（tauri 2）：Space 列表 / 实时画面 / 事件日志 / 审批弹窗"
+
+[[bin]]
+name = "reticle-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+reticle-core.workspace = true
+axum.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

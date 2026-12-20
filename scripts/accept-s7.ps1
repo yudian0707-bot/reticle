@@ -12,12 +12,12 @@ $ProgressPreference = 'SilentlyContinue'
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
 $HomeDir = 'C:\Users\worker\ab-dev-home'
-$Exe     = 'C:\Users\worker\projects\agent-browser-dev\target\release\agent-browser.exe'
+$Exe     = 'C:\Users\worker\projects\reticle-dev\target\release\reticle.exe'
 $Space   = 'accept-s7'
 $Port    = 18213
 
-$env:AGENT_BROWSER_HOME = $HomeDir
-Remove-Item Env:AGENT_BROWSER_DIRECT -ErrorAction SilentlyContinue
+$env:RETICLE_HOME = $HomeDir
+Remove-Item Env:RETICLE_DIRECT -ErrorAction SilentlyContinue
 
 $pass = 0
 $fail = 0

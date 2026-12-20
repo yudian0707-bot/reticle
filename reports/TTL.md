@@ -1,12 +1,12 @@
 # TTL 回收验收报告 · 空闲 Space 自动回收
 
 - 日期：2026-12-16
-- 目标机：`user@192.0.2.22`（Windows 10 19045），隔离环境（dev worktree → `agent-browser-dev`
+- 目标机：`user@192.0.2.22`（Windows 10 19045），隔离环境（dev worktree → `reticle-dev`
   部署根 + `ab-dev-home` 数据根）
 - 内核：`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` **145.0.3800.70**（显式 `--chrome`）
 - 二进制 sha256 前 16 位：`e196ca7078744fa7`（最终构建；ttl/s3/s6/s1/s2/s4/s5 七段同批复验）
 - 主机侧门禁：`cargo fmt --all` 干净、`cargo clippy --all-targets` 零 warning、
-  `cargo test --release` **ab-core 27 passed**（原 24 + 新增 reaper 3 个：TTL 环境解析、
+  `cargo test --release` **reticle-core 27 passed**（原 24 + 新增 reaper 3 个：TTL 环境解析、
   idle 时钟饱和、死状态清理 + fresh 跳过合并用例；改环境变量的测试用进程级
   `ENV_GATE` 串行化）
 
@@ -20,7 +20,7 @@
 
 | 项 | 内容 |
 |----|------|
-| `ab-core::reaper`（新模块） | TTL 判定（`last_used_at_ms` 距今 > TTL）+ 回收动作（taskkill /T /F + 删状态文件，**profile 保留**）+ 心跳文件 `reaper.heartbeat`（doctor 判在线） |
+| `reticle-core::reaper`（新模块） | TTL 判定（`last_used_at_ms` 距今 > TTL）+ 回收动作（taskkill /T /F + 删状态文件，**profile 保留**）+ 心跳文件 `reaper.heartbeat`（doctor 判在线） |
 | `SpaceLock::try_acquire`（新） | 非阻塞拿锁：reaper 抢不到 = Space 正被命令使用，跳过不杀 |
 | `space reap`（CLI，隐藏命令） | 常驻回收器（每 5 s 扫一轮）；`--once` 单轮模式给验收/排查，stdout 每行一个 Space 的处置 JSON |
 | `space list` | 新增 `idle_ms` / `idle` 字段 |
@@ -28,7 +28,7 @@
 | 验收 | `scripts/accept-ttl.ps1` + `accept-22.sh ttl` 档（复用 S3 的并发创建/进程树内存统计） |
 | 文档 | README「TTL 回收」小节 + 数据目录条目；`docs/protocol.md` §4b |
 
-默认 TTL 600 s，`AB_TTL_SECS` 覆盖（0/非法回默认）；验收用 20 s。
+默认 TTL 600 s，`RETICLE_TTL_SECS` 覆盖（0/非法回默认）；验收用 20 s。
 
 ## 2. 设计取舍
 
@@ -46,18 +46,18 @@
 
 ## 3. 验收判据与实数
 
-命令：`bash scripts/accept-22.sh ttl`（部署根 `C:\Users\worker\projects\agent-browser-dev`，
+命令：`bash scripts/accept-22.sh ttl`（部署根 `C:\Users\worker\projects\reticle-dev`，
 数据根 `C:\Users\worker\ab-dev-home`，TTL=20 s，schtasks /IT 交互会话）。
 `accept-ttl.ps1` 自己拉起常驻 reaper（`space reap`），判据 1 前先清掉上一轮残留。
 
 ```
-=== agent-browser TTL acceptance 2026/12/16 周三 20:01:59.28 === 
+=== reticle TTL acceptance 2026/12/16 周三 20:01:59.28 === 
 
-agent-browser TTL 回收验收
-  exe      : C:\Users\worker\projects\agent-browser-dev\target\release\agent-browser.exe
+reticle TTL 回收验收
+  exe      : C:\Users\worker\projects\reticle-dev\target\release\reticle.exe
   kernel   : C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
   home     : C:\Users\worker\ab-dev-home
-  TTL      : 20s（AB_TTL_SECS）
+  TTL      : 20s（RETICLE_TTL_SECS）
 
 [PASS] 判据 1: 3 个 Space 并发创建成功
        用时 2.3s; ttla: pid=22924 port=9223 | ttlb: pid=26896 port=9224 | ttlc: pid=25840 port=9225
@@ -101,10 +101,10 @@ TTL 改动只碰 `space` 生命周期与验收脚本，不碰 snapshot/action/co
 `bash scripts/accept-22.sh s3`，确认没有被 reaper/lock 改动带坏：
 
 ```
-=== agent-browser S3 acceptance 2026/12/16 周三 20:03:02.64 === 
+=== reticle S3 acceptance 2026/12/16 周三 20:03:02.64 === 
 
-agent-browser S3 验收
-  exe      : C:\Users\worker\projects\agent-browser-dev\target\release\agent-browser.exe
+reticle S3 验收
+  exe      : C:\Users\worker\projects\reticle-dev\target\release\reticle.exe
   kernel   : C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
   local    : http://127.0.0.1:18199
   real site: https://quotes.toscrape.com
@@ -151,20 +151,20 @@ EXITCODE=0
    再建 runtime → `there is no reactor running`。最终决定：reaper 全程同步、回收用
    taskkill（理由见 §2.1），main.rs 对 `space reap` **不建任何 runtime**。
 2. **测试并行踩环境变量**：新增的 reaper 测试与既有 `lock` 测试都改进程级
-   `AGENT_BROWSER_HOME` / `LOCALAPPDATA`，cargo test 默认并行 → `lock` 的
+   `RETICLE_HOME` / `LOCALAPPDATA`，cargo test 默认并行 → `lock` 的
    「drop 后锁文件应删除」偶发失败（单线程 27/27 全过）。修法：进程级
    `static ENV_GATE: Mutex<()>` 把所有动环境变量的测试串行化；`lock` 测试额外
-   显式清 `AGENT_BROWSER_HOME`。
+   显式清 `RETICLE_HOME`。
 3. **PS 脚本 BOM**：`accept-ttl.ps1` 首版没写 BOM，PS 5.1 按 ANSI 读中文，
    `Parser` 报 16 个语法错误。补 BOM 后 0 错误（与其它各期脚本一致）。
-4. **`--once` 输出被抑制**：首版按「有没有设置 AGENT_BROWSER_HOME」决定是否打印
+4. **`--once` 输出被抑制**：首版按「有没有设置 RETICLE_HOME」决定是否打印
    skip_* 行，导致验收里 `reap --once` 完全无输出。改成 `--once` 永远打印全部处置
    （skip_* 也是证据）。
 5. **死代码**：`reaper::overview()` 写完发现没有任何入口用它（`space list` 已带
    idle 字段）；`space reap --verbose` 同样没有实际行为差异。两者都删掉，不留半成品 API。
-6. **部署覆盖 exe 失败**：一次 `scp` 覆盖 `agent-browser.exe` 报
-   `dest open ... Failure`，而 `tasklist` 里没有任何 agent-browser 进程（杀软扫描窗口）。
-   修法：`deploy-22.sh` 改成先传 `agent-browser.new.exe` 再 `move /Y`（同卷改名），
+6. **部署覆盖 exe 失败**：一次 `scp` 覆盖 `reticle.exe` 报
+   `dest open ... Failure`，而 `tasklist` 里没有任何 reticle 进程（杀软扫描窗口）。
+   修法：`deploy-22.sh` 改成先传 `reticle.new.exe` 再 `move /Y`（同卷改名），
    GUI exe 同样处理；move 失败时明确报「远端 exe 仍被占用」。
 
 ## 4c. 七段全量回归（同一二进制 `e196ca7078744fa7`）
@@ -220,7 +220,7 @@ s2/s4 的首跑失败**不是产品回归**，是三处验收口径问题，本�
    会停更（重连即可恢复，`space new` 自动复活内核）。需要「GUI 打开时永不回收」
    的话要再加心跳豁免，本轮没做。
 7. **没有做「按名称豁免」**：不能把某个常驻 Space 排除在 TTL 之外（比如给 agent 长期
-   保活的登录态 Space）。临时手段是 `AB_TTL_SECS` 调大；更细的策略留待需要时加。
+   保活的登录态 Space）。临时手段是 `RETICLE_TTL_SECS` 调大；更细的策略留待需要时加。
 8. 回收只在 reaper 进程活着时发生；`space close` 与 `space new` 的行为完全不变
    （未启用 reaper 的部署与改动前一致）。
 
@@ -238,8 +238,8 @@ for m in s1 s2 s3 s4 s5 s6; do     # 全量回归
 done
 
 # 手工
-agent-browser space reap                       # 常驻，默认 TTL 600s
-AB_TTL_SECS=30 agent-browser space reap        # 调 TTL
-agent-browser space reap --once                # 单轮扫描，打印每个 Space 的处置
-agent-browser --json space list                # idle_ms / idle 字段
+reticle space reap                       # 常驻，默认 TTL 600s
+RETICLE_TTL_SECS=30 reticle space reap        # 调 TTL
+reticle space reap --once                # 单轮扫描，打印每个 Space 的处置
+reticle --json space list                # idle_ms / idle 字段
 ```

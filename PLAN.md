@@ -1,9 +1,9 @@
-# agent-browser · 施工计划与验收标准
+# reticle · 施工计划与验收标准
 
 一个专供 AI agent 使用的浏览器外壳。借鉴 ego(lite) 的四条核心卖点，但用 Rust 自建外壳与接口层，**不自研渲染引擎**。
 
 - 目标平台：Windows 10/11 优先（宿主 Edge/Chrome 内核），架构保留跨平台
-- 项目根：`D:\本地项目\agent-browser\`
+- 项目根：`D:\本地项目\reticle\`
 - 计划立定：2026-12-16
 - 验收原则：每一期（S）都有**可执行的验收命令 + 可量化的判据**，不靠"看起来能跑"
 
@@ -28,7 +28,7 @@
 ┌──────────────────────────────────────────────────────┐
 │ 消费端   Claude Code / Codex / Alma / 脚本            │
 └───────────────┬──────────────────┬───────────────────┘
-        MCP(stdio/HTTP)         CLI(agent-browser ...)
+        MCP(stdio/HTTP)         CLI(reticle ...)
                 └────────┬─────────┘
                  ┌───────▼────────┐
                  │  axum 本地服务  │ 127.0.0.1:8787  (token 鉴权)
@@ -75,14 +75,14 @@
 ### S0 · 工具链与骨架（0.5 天）
 
 - 装 Rust 工具链（rustup，stable，MSVC）
-- `cargo new --bin agent-browser`，建 workspace 骨架与目录
+- `cargo new --bin reticle`，建 workspace 骨架与目录
 - 最小 axum：`GET /health` → `{"ok":true,"version":"0.1.0"}`
 - 结构化日志（`tracing`），启动 banner 打印版本/内核路径/端口
 
 **验收**
 1. `cargo build --release` 零错误，警告 ≤ 5 条
-2. `agent-browser --version` 输出 `agent-browser 0.1.0`
-3. `agent-browser serve` 后 `curl 127.0.0.1:8787/health` 返回 `ok:true`
+2. `reticle --version` 输出 `reticle 0.1.0`
+3. `reticle serve` 后 `curl 127.0.0.1:8787/health` 返回 `ok:true`
 4. 无 Rust 环境的干净 shell 里 `cargo run` 可复现（写进 README）
 
 ### S1 · 单 Space 内核打通（1.5 天）
@@ -94,7 +94,7 @@
 - `screenshot` 落盘 PNG
 
 **验收**
-1. `agent-browser open https://example.com` 后 `title` 返回 `Example Domain`
+1. `reticle open https://example.com` 后 `title` 返回 `Example Domain`
 2. 在本地静态表单页 `tests/fixtures/form.html` 上：填入 name/email → 点击按钮 → 页面显示的返回值与预期一致（脚本断言，退出码 0）
 3. 关掉内核进程后下一条命令能自动重启内核并成功（崩溃恢复）
 4. 连续 20 次 `open example.com` 无端口泄漏、无进程堆积（`tasklist` 计数稳定）
@@ -134,11 +134,11 @@
 - MCP server：以下工具全部可用
   `open` `snapshot` `click` `type` `press` `scroll` `wait_for` `screenshot` `evaluate` `tabs` `spaces` `cdp_raw`
 - CLI 与 MCP 共用同一底座，参数/返回一致
-- 生成 skill：`~/.claude/skills/agent-browser/SKILL.md` + Alma 技能目录
+- 生成 skill：`~/.claude/skills/reticle/SKILL.md` + Alma 技能目录
 - 安全闸门：域名 allowlist、危险动作（submit/pay/delete）需 `--approve` 或 GUI 确认
 
 **验收**
-1. `agent-browser mcp --list` 输出 12 个工具，schema 合法（`jsonschema` 校验）
+1. `reticle mcp --list` 输出 12 个工具，schema 合法（`jsonschema` 校验）
 2. 用 MCP 客户端跑通一个真实任务：抓 HN 首页前 10 条标题并按序输出，与浏览器人工核对一致
 3. 未在 allowlist 的域名被拒（退出码非 0 + 明确错误信息）
 4. skill 装好后，agent 无需额外提示即可按 SKILL.md 完成任务（一次成功率 100%，3/3 次）
@@ -160,7 +160,7 @@
 
 - 性能：冷启动、动作往返、snapshot 耗时全部打点
 - 稳定性：100 次连续任务（含失败注入）无进程泄漏
-- 可观测性：结构化日志、`agent-browser doctor` 自检
+- 可观测性：结构化日志、`reticle doctor` 自检
 - 文档：README + `docs/protocol.md`（工具契约）+ 故障排查
 
 **最终验收判据**

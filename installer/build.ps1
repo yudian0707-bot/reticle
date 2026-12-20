@@ -1,11 +1,11 @@
-# Build the agent-browser Windows installer(s) with Inno Setup 6.
+# Build the reticle Windows installer(s) with Inno Setup 6.
 #
 #   powershell -File installer\build.ps1          # full installer (bundles Chromium kernel)
-#   powershell -File installer\build.ps1 -Lite    # lite installer (agent-browser.exe only)
+#   powershell -File installer\build.ps1 -Lite    # lite installer (reticle.exe only)
 #   powershell -File installer\build.ps1 -All     # both
 #
 # Prereq: Inno Setup 6  (winget install JRSoftware.InnoSetup)
-# Staging dir: dist\stage\agent-browser-win-x64  (auto-extracted from dist\agent-browser-win-x64.zip)
+# Staging dir: dist\stage\reticle-win-x64  (auto-extracted from dist\reticle-win-x64.zip)
 param(
   [switch]$Lite,
   [switch]$All,
@@ -14,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$stage = Join-Path $root 'dist\stage\agent-browser-win-x64'
+$stage = Join-Path $root 'dist\stage\reticle-win-x64'
 
 if (-not $Iscc) {
   $candidates = @(
@@ -28,13 +28,13 @@ if (-not $Iscc) {
 
 # 1) stage from the portable zip if not present
 if (-not (Test-Path $stage)) {
-  $zip = Join-Path $root 'dist\agent-browser-win-x64.zip'
+  $zip = Join-Path $root 'dist\reticle-win-x64.zip'
   if (-not (Test-Path $zip)) { throw "missing $zip (portable bundle) and no staging dir" }
   Expand-Archive -Path $zip -DestinationPath (Join-Path $root 'dist\stage') -Force
 }
 
 # 2) refresh staged files from the repo / cargo output
-$exe = Join-Path $root 'target\release\agent-browser.exe'
+$exe = Join-Path $root 'target\release\reticle.exe'
 if (Test-Path $exe) { Copy-Item $exe $stage -Force }
 foreach ($f in 'README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md') {
   Copy-Item (Join-Path $root $f) $stage -Force
@@ -42,11 +42,11 @@ foreach ($f in 'README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md', 'THIRD
 if (Test-Path (Join-Path $root 'licenses')) {
   Copy-Item (Join-Path $root 'licenses') $stage -Recurse -Force
 }
-Copy-Item (Join-Path $root 'skills\agent-browser\SKILL.md') $stage -Force
+Copy-Item (Join-Path $root 'skills\reticle\SKILL.md') $stage -Force
 Copy-Item (Join-Path $root 'examples\*') (Join-Path $stage 'examples') -Recurse -Force
 
 # 3) compile installer(s)
-$iss = Join-Path $PSScriptRoot 'agent-browser.iss'
+$iss = Join-Path $PSScriptRoot 'reticle.iss'
 if ($All -or -not $Lite) {
   & $Iscc $iss | Out-Host
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -56,5 +56,5 @@ if ($All -or $Lite) {
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 
-Get-ChildItem (Join-Path $root 'dist') -Filter 'agent-browser-setup-*.exe' |
+Get-ChildItem (Join-Path $root 'dist') -Filter 'reticle-setup-*.exe' |
   Select-Object Name, @{n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } | Format-Table -AutoSize

@@ -5,10 +5,10 @@
 ## 目录结构（crate 布局）
 
 ```
-D:\本地项目\agent-browser\
+D:\本地项目\reticle\
   Cargo.toml                # workspace
   crates/
-    ab-core/                # 内核 + CDP + Space + snapshot + 动作
+    reticle-core/                # 内核 + CDP + Space + snapshot + 动作
       src/
         lib.rs
         cdp/
@@ -25,8 +25,8 @@ D:\本地项目\agent-browser\
           injected.js       # 注入到页面的 JS（include_str!）
         action/
           mod.rs            # click/type/press/scroll/wait
-  crates/ab-api/         # axum 服务（S1 起只要 open/title/url/health）
-  crates/ab-cli/         # clap CLI，二进制名 agent-browser
+  crates/reticle-api/         # axum 服务（S1 起只要 open/title/url/health）
+  crates/reticle-cli/         # clap CLI，二进制名 reticle
   tests/fixtures/form.html
   reports/
 ```
@@ -36,29 +36,29 @@ D:\本地项目\agent-browser\
 ## CLI 契约（S0/S1）
 
 ```
-agent-browser --version
-agent-browser serve [--port 8787] [--token <t>]
-agent-browser doctor
-agent-browser open <url> [--space default] [--json]
-agent-browser title [--space default]
-agent-browser url   [--space default]
-agent-browser snapshot [--space default] [--format text|json]
-agent-browser click <ref|selector> [--space default]
-agent-browser type <ref|selector> <text> [--space default]
-agent-browser press <Key> [--space default]
-agent-browser scroll <up|down|top|bottom|N> [--space default]
-agent-browser screenshot [--space default] [-o path.png]
+reticle --version
+reticle serve [--port 8787] [--token <t>]
+reticle doctor
+reticle open <url> [--space default] [--json]
+reticle title [--space default]
+reticle url   [--space default]
+reticle snapshot [--space default] [--format text|json]
+reticle click <ref|selector> [--space default]
+reticle type <ref|selector> <text> [--space default]
+reticle press <Key> [--space default]
+reticle scroll <up|down|top|bottom|N> [--space default]
+reticle screenshot [--space default] [-o path.png]
 ```
 
 - 所有命令默认输出人类可读；`--json` 输出单行 JSON 到 stdout
 - 失败退出码：1 通用错误，2 参数错误，3 内核不可用，4 元素未找到
-- 内核进程必须**独立于 CLI 进程存活**（CLI 退出后浏览器继续跑），因此 Space 的进程信息落盘到 `%LOCALAPPDATA%\agent-browser\spaces\<name>.json`
+- 内核进程必须**独立于 CLI 进程存活**（CLI 退出后浏览器继续跑），因此 Space 的进程信息落盘到 `%LOCALAPPDATA%\reticle\spaces\<name>.json`
 
 ## 内核启动参数（固定）
 
 ```
 --remote-debugging-port=<port>          # 从 9222 起找空闲
---user-data-dir=<LOCALAPPDATA>\agent-browser\profiles\<space>
+--user-data-dir=<LOCALAPPDATA>\reticle\profiles\<space>
 --no-first-run --no-default-browser-check
 --disable-blink-features=AutomationControlled
 --disable-features=Translate,OptimizationHints
@@ -105,6 +105,6 @@ JSON 格式：`{"url":..,"title":..,"refs":[{"ref":1,"role":"link","name":"..","
 
 - 所有网络监听只绑 `127.0.0.1`
 - 不得写入用户真实 Chrome profile 目录
-- 日志：`tracing` → 控制台 + `%LOCALAPPDATA%\agent-browser\logs\`
+- 日志：`tracing` → 控制台 + `%LOCALAPPDATA%\reticle\logs\`
 - 代码注释与文档用中文，标识符英文
 - 提交前 `cargo fmt` + `cargo clippy -- -D warnings` 必须干净

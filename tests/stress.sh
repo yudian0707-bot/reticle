@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# stress.sh — edge-case & stress suite for agent-browser (Git Bash on Windows)
+# stress.sh — edge-case & stress suite for reticle (Git Bash on Windows)
 #
 #   bash tests/stress.sh
 #
-# Env: AGENT_BROWSER_BIN (default: agent-browser on PATH)
+# Env: RETICLE_BIN (default: reticle on PATH)
 # Runs headless kernels against local fixtures (no network needed) and a
 # 3000-row generated page; checks exit codes, outputs, concurrency, serve path.
 
 set -u
 
-AB="${AGENT_BROWSER_BIN:-agent-browser}"
+AB="${RETICLE_BIN:-reticle}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d 2>/dev/null || echo /tmp/ab-stress.$$)"
 mkdir -p "$WORK"
@@ -216,7 +216,7 @@ run "serve: open via serve"  0 "$AB" --space "$SP3" open "$F"
 run "serve: title"           0 "$AB" --space "$SP3" title
 has "serve: title text"      "表单夹具"
 # kill the kernel behind the serve; next command must recover
-KPID=$(grep -o '"pid"[^0-9]*[0-9]*' "$LOCALAPPDATA/agent-browser/spaces/$SP3.json" 2>/dev/null | head -1 | grep -o '[0-9]*')
+KPID=$(grep -o '"pid"[^0-9]*[0-9]*' "$LOCALAPPDATA/reticle/spaces/$SP3.json" 2>/dev/null | head -1 | grep -o '[0-9]*')
 if [ -n "${KPID:-}" ]; then
   taskkill //PID "$KPID" //T //F > /dev/null 2>&1
   sleep 1

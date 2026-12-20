@@ -1,14 +1,14 @@
 <#
     List / kill only OUR kernel and CLI processes on the .22 box (ASCII only: no BOM, PS 5.1 reads as ANSI).
 
-    Why not `taskkill /IM chrome.exe` / `taskkill /IM agent-browser.exe`: the box is shared.
+    Why not `taskkill /IM chrome.exe` / `taskkill /IM reticle.exe`: the box is shared.
     Another session may run its own kernels and CLI, or have a real Chrome open; killing by
     image name is collateral damage.
 
     How we identify ours:
       * kernels: command line carries `--user-data-dir=<ProfileRoot>\profiles\<space>`;
       * CLI:     its executable path is under `-CliRoot`.
-    Both are scoped to this deployment (its own AGENT_BROWSER_HOME and deploy root), so two
+    Both are scoped to this deployment (its own RETICLE_HOME and deploy root), so two
     deployments on one machine never touch each other.
 
     Usage:
@@ -20,14 +20,14 @@
 param(
     [switch]$ListOnly,
     [string[]]$Spaces = @(),
-    # data root of the deployment (AGENT_BROWSER_HOME); profiles live under <root>\profiles
+    # data root of the deployment (RETICLE_HOME); profiles live under <root>\profiles
     [string]$ProfileRoot = '',
     # deploy root; only CLI processes whose image path is under it are considered ours
     [string]$CliRoot = ''
 )
 
 if (-not $ProfileRoot) {
-    $ProfileRoot = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+    $ProfileRoot = if ($env:RETICLE_HOME) { $env:RETICLE_HOME } else { Join-Path $env:LOCALAPPDATA 'reticle' }
 }
 $profileHint = Join-Path $ProfileRoot 'profiles'
 $spaceFilters = @($Spaces | Where-Object { $_ })
@@ -53,7 +53,7 @@ foreach ($name in @('chrome.exe', 'msedge.exe')) {
 # our own CLI (a stuck `serve` / acceptance child would hold the exe and break scp);
 # only those launched from THIS deploy root.
 if ($CliRoot) {
-    $cli = Get-CimInstance Win32_Process -Filter "Name='agent-browser.exe'" -ErrorAction SilentlyContinue
+    $cli = Get-CimInstance Win32_Process -Filter "Name='reticle.exe'" -ErrorAction SilentlyContinue
     foreach ($p in @($cli)) {
         $exePath = [string]$p.ExecutablePath
         if ($exePath -and $exePath.StartsWith($CliRoot, [System.StringComparison]::OrdinalIgnoreCase)) {

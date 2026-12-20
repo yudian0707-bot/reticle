@@ -1,9 +1,16 @@
-# agent-browser
+<div align="center">
+  <img src="assets/reticle.svg" alt="reticle" width="88" height="88">
+  <h1>reticle</h1>
+  <p><strong>The browser an agent can aim.</strong></p>
+  <p><sub>给 AI agent 的浏览器外壳 · CLI · MCP · GUI · MIT</sub></p>
+</div>
 
-A browser shell for AI agents. It does not implement its own renderer — it drives a
-Chrome / Edge kernel over CDP, compresses the page into a compact structure an agent can
-read (`snapshot` + `ref`), and executes actions over CDP. The same core ships as a
-**CLI**, an **MCP server**, and a **GUI shell** (live view, input forwarding, dangerous-action approval).
+---
+
+`reticle` drives a Chrome / Edge kernel over CDP and turns the page into something an
+agent can read: a compact snapshot with stable `ref` targets, isolated Spaces, and
+safety gates. It does not implement its own renderer. Same core, three faces:
+**CLI**, **MCP server**, and a **GUI shell** (live view, input forwarding, dangerous-action approval).
 
 ```text
 L0 kernel    managed kernel: process, port, isolated user-data-dir, crash restart
@@ -15,33 +22,33 @@ L4 api       CLI · MCP (20 tools) · safety gates (allowlist / approval)
 L5 gui       Tauri 2 window: live view, input forwarding, approval dialog
 ```
 
-中文文档：[README.zh-CN.md](README.zh-CN.md)
+中文文档：[README.zh-CN.md](README.zh-CN.md) · 设计规范：[docs/DESIGN.md](docs/DESIGN.md)
 
 ## Install
 
 ### Windows installer (recommended)
 
-Grab one of these from [Releases](https://github.com/yudian0707-bot/agent-browser/releases/latest):
+Grab one of these from [Releases](https://github.com/yudian0707-bot/reticle/releases/latest):
 
 | File | What it is |
 |------|------------|
-| `agent-browser-setup-0.1.0.exe` | **Full installer** (~282 MB) — bundles the Chromium 162 kernel; per-user install to `%LOCALAPPDATA%\Programs\agent-browser`, adds PATH, sets `AGENT_BROWSER_KERNEL`, clean uninstall |
-| `agent-browser-setup-0.1.0-lite.exe` | **Lite installer** (~5 MB) — `agent-browser.exe` only; uses the system Chrome/Edge |
-| `agent-browser-win-x64.zip` | **Portable zip** (~399 MB) — no install; unzip and run `agent-browser.exe` |
+| `reticle-setup-0.1.0.exe` | **Full installer** (~282 MB) — bundles the Chromium 162 kernel; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
+| `reticle-setup-0.1.0-lite.exe` | **Lite installer** (~5 MB) — `reticle.exe` only; uses the system Chrome/Edge |
+| `reticle-win-x64.zip` | **Portable zip** (~399 MB) — no install; unzip and run `reticle.exe` |
 
 > Zip users: if the bundled kernel fails with "Sandbox cannot access executable", run
 > `kernel-permissions.cmd` once (grants the sandbox SID read access to `kernel\`).
 
-The installers are built with Inno Setup 6 from [`installer/agent-browser.iss`](installer/agent-browser.iss)
+The installers are built with Inno Setup 6 from [`installer/reticle.iss`](installer/reticle.iss)
 (`powershell -File installer\build.ps1 [-Lite|-All]`).
 
 **Code signing.** The release binaries are signed with a **self-signed** certificate
-(`CN=agent-browser (self-signed)`, public half: `installer/agent-browser-codesign.cer`).
+(`CN=reticle (self-signed)`, public half: `installer/reticle-codesign.cer`).
 Because the root is not trusted by default, Windows still shows "unknown publisher"
 click *More info → Run anyway*. To trust the signer once:
 
 ```powershell
-certutil -user -addstore Root installer\agent-browser-codesign.cer
+certutil -user -addstore Root installer\reticle-codesign.cer
 ```
 
 or right-click the `.cer` → Install Certificate → Current User → Trusted Root Certification Authorities.
@@ -50,85 +57,88 @@ Re-sign after rebuilding: `powershell -File installer\sign.ps1` (uses the cert f
 
 ### One command (PowerShell)
 
-Downloads `agent-browser.exe` (~15 MB), adds it to PATH,
+Downloads `reticle.exe` (~15 MB), adds it to PATH,
 installs the agent skill, prints the MCP config:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/agent-browser/releases/latest/download/install.ps1 | iex"
+powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/install.ps1 | iex"
 ```
 
 Then wire it into an agent host — MCP (recommended) or plain CLI:
 
 ```bash
-claude mcp add agent-browser -- agent-browser mcp --space work --headless
-codex mcp add  agent-browser -- agent-browser mcp --space work --headless
+claude mcp add reticle -- reticle mcp --space work
+codex mcp add  reticle -- reticle mcp --space work
 ```
 
 or any MCP host JSON config:
 
 ```json
-{"mcpServers":{"agent-browser":{"command":"agent-browser","args":["mcp","--space","work","--headless"]}}}
+{"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}
 ```
 
 Want the bundled Chromium kernel too (no system Chrome needed)? Re-run the script with `-Full`
-(downloads the ~399 MB portable zip and sets `AGENT_BROWSER_KERNEL`).
+(downloads the ~399 MB portable zip and sets `RETICLE_KERNEL`).
 
 Build from source (Rust 1.80+):
 
 ```bash
-cargo build --release          # → target/release/agent-browser(.exe), agent-browser-gui(.exe)
+cargo build --release          # → target/release/reticle(.exe), reticle-gui(.exe)
 ```
 
 Or grab the portable Windows x64 zip from the GitHub Releases page (comes with a bundled
-Chromium kernel under `kernel\`; without it, agent-browser falls back to the system
+Chromium kernel under `kernel\`; without it, reticle falls back to the system
 Chrome, then Edge).
 
 ## Quick start
 
 ```bash
 # open a page and print the structured snapshot
-agent-browser --chrome "C:\Program Files\Google\Chrome\Application\chrome.exe" \
+reticle --chrome "C:\Program Files\Google\Chrome\Application\chrome.exe" \
   --space work open https://example.com
-agent-browser --space work snapshot --format text
+reticle --space work snapshot --format text
 
 # click a ref (refs come from snapshot; after navigation old refs are invalid)
-agent-browser --space work click 1000
+reticle --space work click 1000
 
 # locators: ref / CSS, plus text= (visible text) and xpath=
-agent-browser --space work click "text=Sign in"
-agent-browser --space work click "xpath=//button[@type='submit']"
+reticle --space work click "text=Sign in"
+reticle --space work click "xpath=//button[@type='submit']"
 
 # hover / dblclick / drag / select / upload / dialog / fetch
-agent-browser --space work hover "text=Settings"
-agent-browser --space work dblclick 1000
-agent-browser --space work drag "#slider" "#target"
-agent-browser --space work select 1002 "cn"            # by value or visible text
-agent-browser --space work upload 1003 ./logo.png       # <input type=file>
-agent-browser --space work dialog accept                # or dismiss
-agent-browser --space work fetch /api/me --header "X-A: 1"   # --method/--body optional
+reticle --space work hover "text=Settings"
+reticle --space work dblclick 1000
+reticle --space work drag "#slider" "#target"
+reticle --space work select 1002 "cn"            # by value or visible text
+reticle --space work upload 1003 ./logo.png       # <input type=file>
+reticle --space work dialog accept                # or dismiss
+reticle --space work fetch /api/me --header "X-A: 1"   # --method/--body optional
 
 # wait-for: selector / text / JS expression / URL substring (pick one)
-agent-browser --space work wait-for --fn "!!document.querySelector('#list li')"
-agent-browser --space work wait-for --url "/dashboard"
+reticle --space work wait-for --fn "!!document.querySelector('#list li')"
+reticle --space work wait-for --url "/dashboard"
 
 # batch: many ops in a single call (same Space, same CDP connection)
 echo '[{"op":"open","url":"https://example.com"},
        {"op":"click","target":"text=Sign in"},
        {"op":"wait-for","selector":"h1","timeout_ms":5000},
-       {"op":"title"}]' | agent-browser --space work --json script
-agent-browser --space work script --file ops.json
+       {"op":"title"}]' | reticle --space work --json script
+reticle --space work script --file ops.json
 ```
 
 `--space` is a global flag: every Space = one kernel process + one profile directory + one
 debug port. The browser stays alive after the CLI exits and the next command reuses the
-same tab.
+same tab. **Kernels run headless by default** (no window pops up — this tool is built for
+agents); pass `--headful` (alias `--headed`) when you want a visible window for manual
+takeover, e.g. `reticle --space work --headful open https://example.com`. The old
+`--headless` flag is still accepted as a no-op for compatibility.
 
 ### TTL reaper (close idle kernels)
 
 ```bash
-agent-browser space reap          # daemon; default TTL 600s (override: AB_TTL_SECS)
-agent-browser space reap --once   # one sweep and exit
-agent-browser space list          # `idle` = seconds since last use
+reticle space reap          # daemon; default TTL 600s (override: RETICLE_TTL_SECS)
+reticle space reap --once   # one sweep and exit
+reticle space list          # `idle` = seconds since last use
 ```
 
 The reaper only reclaims **idle** Spaces — a Space in use holds its lock and is skipped.
@@ -137,14 +147,14 @@ Without it, idle kernels accumulate (~2.4 GB for 3 Spaces).
 ### MCP
 
 ```bash
-agent-browser mcp --chrome "<chrome.exe>" --headless --space work \
+reticle mcp --chrome "<chrome.exe>" --space work \
   --allow-domain example.com
 ```
 
 stdio JSON-RPC, 20 tools: `open snapshot click type press scroll wait_for screenshot
 evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script`.
 Failures set `isError=true` and carry `error / kind / exit_code` in the text payload.
-`agent-browser mcp --list` prints the tool list; `--validate` jsonschema-checks every
+`reticle mcp --list` prints the tool list; `--validate` jsonschema-checks every
 schema. See [`docs/protocol.md`](docs/protocol.md) for the full contract.
 
 ### CLI at a glance
@@ -168,7 +178,7 @@ schema. See [`docs/protocol.md`](docs/protocol.md) for the full contract.
 ### GUI
 
 ```bash
-agent-browser-gui --space=work --chrome="<chrome.exe>" --port=18100
+reticle-gui --space=work --chrome="<chrome.exe>" --port=18100
 ```
 
 Space list on the left, live page view (CDP screencast) in the middle, event log on the
@@ -202,28 +212,28 @@ code 5. Closing the window does not kill the Space.
 
 ## Persistent serve fast path
 
-`agent-browser serve` is also a CLI fast path: each Space keeps a cached CDP connection in
+`reticle serve` is also a CLI fast path: each Space keeps a cached CDP connection in
 the serve process, and a CLI call that finds the serve forwards to it (`/cmd/<name>`),
 skipping the “spawn kernel → connect CDP → wait for settle” fixed cost.
 
 - Discovery: `<data dir>\serve.json` (port / token / pid); a dead pid or a different data
   dir means “no serve”.
 - Fallback: no serve / unreachable / bad response → direct path automatically;
-  `--direct` (or `AGENT_BROWSER_DIRECT=1`) forces direct.
-- Consistency: both paths share `ab_core::agent::cmd`, stdout is byte-identical.
+  `--direct` (or `RETICLE_DIRECT=1`) forces direct.
+- Consistency: both paths share `reticle_core::agent::cmd`, stdout is byte-identical.
 - Lifetime: `space close` releases the Space connection; idle sessions expire after
-  `AB_SERVE_TTL_SECS` (default 300 s).
+  `RETICLE_SERVE_TTL_SECS` (default 300 s).
 
 ## Environment variables
 
 | Variable | Purpose |
 |----------|---------|
-| `AGENT_BROWSER_HOME` | data root (default `%LOCALAPPDATA%\agent-browser`) |
-| `AGENT_BROWSER_KERNEL` / `AGENT_BROWSER_CHROME` | explicit kernel executable path |
-| `AGENT_BROWSER_TIMEOUT_SECS` | per-command timeout override |
-| `AGENT_BROWSER_DIRECT` | force the direct path (no serve) |
-| `AB_TTL_SECS` | TTL for `space reap` (default 600) |
-| `AB_SERVE_TTL_SECS` | idle session TTL inside serve (default 300) |
+| `RETICLE_HOME` | data root (default `%LOCALAPPDATA%\reticle`) |
+| `RETICLE_KERNEL` / `RETICLE_CHROME` | explicit kernel executable path |
+| `RETICLE_TIMEOUT_SECS` | per-command timeout override |
+| `RETICLE_DIRECT` | force the direct path (no serve) |
+| `RETICLE_TTL_SECS` | TTL for `space reap` (default 600) |
+| `RETICLE_SERVE_TTL_SECS` | idle session TTL inside serve (default 300) |
 
 ## Data directory
 
@@ -234,16 +244,16 @@ reaper.heartbeat        reaper heartbeat (updated every 5 s; checked by doctor)
 serve.json              serve discovery file (port / token / pid)
 profiles\<name>\        kernel user-data-dir (login state lives here)
 control\                GUI approval channel (req-*.json / ans-*.json)
-logs\agent-browser.log  structured log (JSON Lines with --log-json)
+logs\reticle.log  structured log (JSON Lines with --log-json)
 ```
 
 ## Repository layout
 
 ```
-crates/ab-core   kernel / cdp / space / snapshot / action / agent / cookie / control / stability / reaper
-crates/ab-api    axum HTTP service (/cmd/<op> fast path)
-crates/ab-cli    CLI `agent-browser` + MCP server
-crates/ab-gui    tauri 2 GUI shell (view / input / approval)
+crates/reticle-core   kernel / cdp / space / snapshot / action / agent / cookie / control / stability / reaper
+crates/reticle-api    axum HTTP service (/cmd/<op> fast path)
+crates/reticle-cli    CLI `reticle` + MCP server
+crates/reticle-gui    tauri 2 GUI shell (view / input / approval)
 docs/            protocol contract & design notes
 examples/        ready-to-run samples
 reports/         real-machine acceptance notes (S1 … S8, TTL)

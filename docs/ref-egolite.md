@@ -2,7 +2,7 @@
 
 > 调研对象：Citro Labs 的 ego(lite) —— agent 专用 Chromium 浏览器 + `ego-browser` 运行时
 > 调研日期：2026-12-16
-> 调研目的：为 `agent-browser`（Rust 自建外壳）提取可直接复刻的接口与算法设计
+> 调研目的：为 `reticle`（Rust 自建外壳）提取可直接复刻的接口与算法设计
 > 证据来源：官方文档（中/英双语页面，用 headless Chrome 渲染后取 innerText）+ GitHub 公开仓库 `citrolabs/ego-lite`（MIT）源码
 >
 > **标注约定**：`〔来源〕` = 直接读到的事实；`⚠️推测` = 我的推断，未在原文验证；`⚠️冲突` = 两处来源互相矛盾，已在文中说明。
@@ -636,8 +636,8 @@ dist/out/
 **事实**：ego 官方认定"多步 JS 一次往返"是省时省 token 的**第一大**贡献者，snapshot 压缩排第二。〔llms-full.txt〕我们 PLAN.md S4 的 MCP 工具是 12 个单动作工具，正好落在最慢形态。
 
 **怎么做**：
-- 保留 12 个细粒度工具（agent 探索阶段需要），但**额外加一个 `run` 工具**：参数是一段 JS/Rhai/受限脚本，在 `ab-core` 里对着 `(space, page)` 执行，返回 `console.log` 收集到的输出数组 + 最后一行状态行。
-- 实现上不需要 JS 引擎：**把脚本原样 `Runtime.evaluate` 到一个注入了我们 helper 的页面上下文**不可行（那是页面上下文，没有 CDP 权限）。更合适的是走 `ab-core` 的**批处理 IR**：`[{op:"goto"},{op:"fill",target:"@3",text:"x"},{op:"click",target:"@5"},{op:"snapshot"}]`，一次 IPC 全跑完。⚠️这是我们的替代方案，ego 用的是真 Node.js 进程。
+- 保留 12 个细粒度工具（agent 探索阶段需要），但**额外加一个 `run` 工具**：参数是一段 JS/Rhai/受限脚本，在 `reticle-core` 里对着 `(space, page)` 执行，返回 `console.log` 收集到的输出数组 + 最后一行状态行。
+- 实现上不需要 JS 引擎：**把脚本原样 `Runtime.evaluate` 到一个注入了我们 helper 的页面上下文**不可行（那是页面上下文，没有 CDP 权限）。更合适的是走 `reticle-core` 的**批处理 IR**：`[{op:"goto"},{op:"fill",target:"@3",text:"x"},{op:"click",target:"@5"},{op:"snapshot"}]`，一次 IPC 全跑完。⚠️这是我们的替代方案，ego 用的是真 Node.js 进程。
 - 判据：把 S2 验收里"form.html 填表提交"改成**一次调用完成**，往返次数从 5 降到 1。
 
 ### 2. 承认 JS shim 的能力天花板，用"frame 白名单 + 显式降级"补偿
@@ -737,7 +737,7 @@ const isEmpty = v => v.replace(/[\s\p{Cf}]/gu, '') === '';
 
 **为什么值得抄**：agent 每次调用都免费获得"我有哪些 space / 每个 space 有哪些页面 / 哪些页面是用户的我不能关 / 哪个页面是我点击后新弹出来的"。这解决三个高频失败：一是点完没发现弹了新窗口；二是误关了用户的标签页；三是不确定该 continue 还是 claim。
 
-**我们怎么做**：`agent-browser` 的 CLI 与 MCP **所有**返回（包括 `snapshot`、`click`）在 stdout 末尾追加一行：
+**我们怎么做**：`reticle` 的 CLI 与 MCP **所有**返回（包括 `snapshot`、`click`）在 stdout 末尾追加一行：
 
 ```text
 [space=default state=ready: p1 "Example Domain"; space=work state=finished: p1 "Login" (user)]
@@ -751,15 +751,15 @@ const isEmpty = v => v.replace(/[\s\p{Cf}]/gu, '') === '';
 **事实**：Entry SKILL.md 只有 1.7KB（让 agent 去跑 `ego-browser skill`），完整 25KB 指南由 CLI 按**操作系统 + 安装版本**打出来；首尾有哨兵行 `[ego-browser:skill] usage guide v<ver> (<platform>)` / `[ego-browser:skill] end of guide v<ver>`，用哨兵检测截断；SDK 和指南**必须打包在同一个 `dist/out/` 单元里**；装到 `~/.agents/skills` 后**再不写第二次**。〔docs/ego-browser-skill-command.md〕
 
 **我们怎么做**（对应 PLAN.md S4 的"生成 skill"）：
-- `~/.claude/skills/agent-browser/SKILL.md` 只放：**何时用** + **`agent-browser skill` 这条命令** + 安装/排障引用。控制在 2KB 内。
-- `agent-browser skill` 子命令：从**二进制里 `include_str!` 嵌入**（保证指南和二进制同版本，比 ego 的"同目录同包"更强），按 `cfg!(windows)` 选 `SKILL.windows.md` / `SKILL.macos.md`。
+- `~/.claude/skills/reticle/SKILL.md` 只放：**何时用** + **`reticle skill` 这条命令** + 安装/排障引用。控制在 2KB 内。
+- `reticle skill` 子命令：从**二进制里 `include_str!` 嵌入**（保证指南和二进制同版本，比 ego 的"同目录同包"更强），按 `cfg!(windows)` 选 `SKILL.windows.md` / `SKILL.macos.md`。
 - 首尾哨兵：
   ```text
-  [agent-browser:skill] usage guide v0.1.0 (windows)
+  [reticle:skill] usage guide v0.1.0 (windows)
   ...
-  [agent-browser:skill] end of guide v0.1.0
+  [reticle:skill] end of guide v0.1.0
   ```
-- `description` 里必须写两句 ego 的原话精神：**"需要浏览器时默认读我"** + **"对话被压缩后重跑 `agent-browser skill`"**。
+- `description` 里必须写两句 ego 的原话精神：**"需要浏览器时默认读我"** + **"对话被压缩后重跑 `reticle skill`"**。
 - 判据（补进 S4 验收 4）：故意把输出接 `head -c 2000` 截断，确认 agent 能通过"缺哨兵"识别截断并落盘分段读。
 
 ### 8. Space 是"控制面隔离"，不是"账号隔离"；profile 只在创建时生效
@@ -771,7 +771,7 @@ const isEmpty = v => v.replace(/[\s\p{Cf}]/gu, '') === '';
 但要照抄两条纪律：
 - **`profileId` 只在创建 Space 时生效**，之后改无效。我们的等价物是 `--user-data-dir` 只在 Space 第一次 `space new` 时决定，不允许热切换（热切换会导致 cookie 注入和已有页面状态不一致）。
 - **不许 agent 自己挑 profile**：ego 的规则是 "The user names a browser profile. Only then inspect or choose a profile"。我们的 `space new --profile <name>` 应该是**显式参数**，并在没有该参数时用默认 Space，绝不自动挑选"看起来像工作号"的 profile。
-- **Space 名 = 人类可读自由字符串 + 唯一约束 + 错误码 `SPACE_NAME_IN_USE`**；**数字 ID 才是稳定主键**（ego 的 `listTaskSpaces` 注释原话："display names may be duplicated"）。我们的 `%LOCALAPPDATA%\agent-browser\spaces\<name>.json` 建议改成 `<id>.json` + 索引表，避免改名/重名踩坑。
+- **Space 名 = 人类可读自由字符串 + 唯一约束 + 错误码 `SPACE_NAME_IN_USE`**；**数字 ID 才是稳定主键**（ego 的 `listTaskSpaces` 注释原话："display names may be duplicated"）。我们的 `%LOCALAPPDATA%\reticle\spaces\<name>.json` 建议改成 `<id>.json` + 索引表，避免改名/重名踩坑。
 
 ---
 

@@ -25,9 +25,9 @@ param(
     [int]$LocalPort = $(if ($env:AB_PORT_S6) { [int]$env:AB_PORT_S6 } elseif ($env:AB_LOCAL_PORT) { [int]$env:AB_LOCAL_PORT } else { 18095 })
 )
 
-# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# 数据根：与 CLI/内核用同一套规则（RETICLE_HOME 覆盖），否则会去读另一个部署的
 # Space 状态文件，验收结论就是错的。
-$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+$abHome = if ($env:RETICLE_HOME) { $env:RETICLE_HOME } else { Join-Path $env:LOCALAPPDATA 'reticle' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -44,15 +44,15 @@ function Write-Result {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $Exe) { $Exe = Join-Path $repoRoot 'target\release\agent-browser.exe' }
-if (-not (Test-Path $Exe)) { throw "找不到 agent-browser.exe: $Exe" }
+if (-not $Exe) { $Exe = Join-Path $repoRoot 'target\release\reticle.exe' }
+if (-not (Test-Path $Exe)) { throw "找不到 reticle.exe: $Exe" }
 if (-not (Test-Path $Chrome)) { throw "找不到内核: $Chrome" }
 
 $tmp = Join-Path $env:TEMP 'ab-s6'
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
 Write-Host ""
-Write-Host "agent-browser S6 最终验收" -ForegroundColor Cyan
+Write-Host "reticle S6 最终验收" -ForegroundColor Cyan
 Write-Host "  exe   : $Exe"
 Write-Host "  kernel: $Chrome"
 Write-Host "  local : http://127.0.0.1:$LocalPort"
@@ -188,7 +188,7 @@ $pidBefore = if ($row) { [int]$row.pid } else { 0 }
 $portBefore = if ($row) { [int]$row.port } else { 0 }
 $stateFile = Join-Path $abHome 'spaces\s6.json'
 $stateCountBefore = @(Get-ChildItem (Split-Path $stateFile) -Filter 's6.json' -ErrorAction SilentlyContinue).Count
-$cliBefore = @(Get-CimInstance Win32_Process -Filter "Name='agent-browser.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -like '*--space s6*' }).Count
+$cliBefore = @(Get-CimInstance Win32_Process -Filter "Name='reticle.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -like '*--space s6*' }).Count
 
 $tasks = @()
 # 75 个应当成功的任务
@@ -228,7 +228,7 @@ Start-Sleep -Seconds 1
 $rowAfter = Get-SpaceRow
 $pidAfter = if ($rowAfter) { [int]$rowAfter.pid } else { 0 }
 $portAfter = if ($rowAfter) { [int]$rowAfter.port } else { 0 }
-$cliAfter = @(Get-CimInstance Win32_Process -Filter "Name='agent-browser.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -like '*--space s6*' }).Count
+$cliAfter = @(Get-CimInstance Win32_Process -Filter "Name='reticle.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -like '*--space s6*' }).Count
 $stateCountAfter = @(Get-ChildItem (Split-Path $stateFile) -Filter 's6.json' -ErrorAction SilentlyContinue).Count
 $noLeak = ($pidAfter -eq $pidBefore) -and ($portAfter -eq $portBefore) -and ($cliAfter -eq 0) -and `
     ($stateCountAfter -eq $stateCountBefore)
@@ -250,13 +250,13 @@ Write-Result '判据 5: 单 Space 内存 < 800 MB' ($memMb -gt 0 -and $memMb -lt
 $logsDir = Join-Path $abHome 'logs'
 $logOk = $false
 $logDetail = '未找到日志文件'
-$latest = Get-ChildItem $logsDir -Filter 'agent-browser.log*' -ErrorAction SilentlyContinue |
+$latest = Get-ChildItem $logsDir -Filter 'reticle.log*' -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $linesBefore = 0
 if ($latest) { $linesBefore = @(Get-Content $latest.FullName -ErrorAction SilentlyContinue).Count }
 $jsonRun = Invoke-Ab @('--chrome', $Chrome, '--space', 's6', '--log-json', '--json', 'evaluate', '1+2')
 if ($jsonRun.Code -eq 0) {
-    $latest = Get-ChildItem $logsDir -Filter 'agent-browser.log*' -ErrorAction SilentlyContinue |
+    $latest = Get-ChildItem $logsDir -Filter 'reticle.log*' -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($latest) {
         # 只取本次运行新增的行：同一文件里可能还有之前非 JSON 模式的旧日志。

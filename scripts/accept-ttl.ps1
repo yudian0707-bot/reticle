@@ -19,13 +19,13 @@ param(
     [string]$Exe = '',
     [string]$Edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
     [int]$LocalPort = $(if ($env:AB_PORT_S3) { [int]$env:AB_PORT_S3 } elseif ($env:AB_LOCAL_PORT) { [int]$env:AB_LOCAL_PORT } else { 18099 }),
-    [int]$TtlSecs = $(if ($env:AB_TTL_SECS) { [int]$env:AB_TTL_SECS } else { 20 }),
+    [int]$TtlSecs = $(if ($env:RETICLE_TTL_SECS) { [int]$env:RETICLE_TTL_SECS } else { 20 }),
     [int]$WaitSecs = 30
 )
 
-# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# 数据根：与 CLI/内核用同一套规则（RETICLE_HOME 覆盖），否则会去读另一个部署的
 # Space 状态文件，验收结论就是错的。
-$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+$abHome = if ($env:RETICLE_HOME) { $env:RETICLE_HOME } else { Join-Path $env:LOCALAPPDATA 'reticle' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -42,18 +42,18 @@ function Write-Result {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $Exe) { $Exe = Join-Path $repoRoot 'target\release\agent-browser.exe' }
-if (-not (Test-Path $Exe)) { throw "找不到 agent-browser.exe: $Exe" }
+if (-not $Exe) { $Exe = Join-Path $repoRoot 'target\release\reticle.exe' }
+if (-not (Test-Path $Exe)) { throw "找不到 reticle.exe: $Exe" }
 if (-not (Test-Path $Edge)) { throw "找不到 Edge: $Edge" }
 
 $spaces = @('ttla', 'ttlb', 'ttlc')
 
 Write-Host ""
-Write-Host "agent-browser TTL 回收验收" -ForegroundColor Cyan
+Write-Host "reticle TTL 回收验收" -ForegroundColor Cyan
 Write-Host "  exe      : $Exe"
 Write-Host "  kernel   : $Edge"
 Write-Host "  home     : $abHome"
-Write-Host "  TTL      : ${TtlSecs}s（AB_TTL_SECS）"
+Write-Host "  TTL      : ${TtlSecs}s（RETICLE_TTL_SECS）"
 Write-Host ""
 
 function Invoke-Ab {
@@ -143,7 +143,7 @@ foreach ($n in $spaces) {
 
 # reaper 从环境读 TTL，而 Start-Process 继承的是**启动那一刻**的环境，
 # 所以必须先把 -TtlSecs 写回环境再拉起它（顺序反了会用到 cmd wrapper 里的旧值）。
-$env:AB_TTL_SECS = "$TtlSecs"
+$env:RETICLE_TTL_SECS = "$TtlSecs"
 $reaperProc = Start-Process -FilePath $Exe `
     -ArgumentList @('space', 'reap') -PassThru -WindowStyle Hidden
 try {

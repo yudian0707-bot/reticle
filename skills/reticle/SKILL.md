@@ -1,0 +1,138 @@
+---
+name: reticle
+description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任务：打开页面、抓结构化快照、点击/输入/按键/滚动、等待元素、截图、执行 JS。适用于需要真实登录态、真实渲染或站点反爬较严的场景；MCP 优先，CLI 兜底。
+---
+
+# reticle
+
+一个「给 agent 用的浏览器外壳」：浏览器跑在远端/本机的独立 Space 里，CLI 与 MCP
+共用同一套底座；每个 Space 有自己的 profile、端口、进程。
+
+## 什么时候用它
+
+- 需要真实浏览器渲染（SPA、登录态、风控严格的站点）；
+- 需要跨步骤操作（打开 → 快照 → 点击 ref → 再快照）；
+- 需要把页面压缩成 agent 能读的结构，而不是整页 HTML。
+
+不需要浏览器的纯 HTTP 抓取，别用它。
+
+## 两种入口（参数/返回一致）
+
+### MCP（优先）
+
+```bash
+reticle mcp --chrome "<msedge.exe>" --headless --space work \
+  --allow-domain example.com --allow-domain 127.0.0.1
+```
+
+stdio JSON-RPC。工具（20 个）：
+
+| 工具 | 参数 | 说明 |
+|------|------|------|
+| `open` | `url`, `space?` | 打开 URL（裸域名会补 https） |
+| `snapshot` | `format?=text\|json`, `scope?=page\|viewport`, `diff?`, `space?` | 结构化快照；元素带 `ref` |
+| `click` | `target`, `diff?`, `approve?`, `space?` | 点 ref / CSS / `role=` / `href=` / `text=` / `xpath=` |
+| `hover` | `target`, `diff?`, `space?` | 鼠标移到元素中心（不点击） |
+| `dblclick` | `target`, `diff?`, `space?` | 双击元素 |
+| `drag` | `from`, `to`, `diff?`, `space?` | 从 from 元素拖到 to 元素 |
+| `select` | `target`, `value`, `diff?`, `space?` | 对 `<select>` 选中 option（按 value 或可见文本） |
+| `upload` | `target`, `files[]`, `diff?`, `space?` | 给 `<input type=file>` 设文件 |
+| `type` | `target`, `text`, `diff?`, `space?` | 输入文本 |
+| `press` | `key`, `diff?`, `space?` | Enter/Tab/Escape/Arrow*/F1-F12/单字符 |
+| `scroll` | `direction`, `diff?`, `space?` | up/down/top/bottom/像素数 |
+| `dialog` | `action: accept\|dismiss`, `space?` | 处理 JS 对话框（alert/confirm/prompt） |
+| `fetch` | `url`, `method?`, `body?`, `headers?[]`, `space?` | 页面上下文 `fetch()`（带 cookie） |
+| `wait_for` | `selector?` / `text?` / `fn?` / `url?` 四选一, `timeout_ms?`, `space?` | 等选择器 / 文本 / JS 表达式 / URL 包含 |
+| `screenshot` | `out?`, `space?` | PNG（文本含 path/bytes，另带 image 内容） |
+| `evaluate` | `expression`, `space?` | 页面里执行 JS |
+| `tabs` | `space?` | 标签页列表 |
+| `spaces` | – | 全机 Space 列表（pid/端口/标签数/存活） |
+| `cdp_raw` | `method`, `params?`, `session?=page\|browser`, `space?` | 原始 CDP |
+| `script` | `ops[]`, `space?` | 批量执行 op 数组：一次调用跑多步（省往返） |
+
+工具结果是一段 JSON 文本；失败时 `isError=true`，文本里有 `error/kind/exit_code`
+（`5` = 安全闸门拒绝，`4` = 元素未找到，`3` = 内核不可用）。
+
+### CLI（兜底/调试）
+
+```bash
+reticle --chrome "<msedge.exe>" --space work --json open https://example.com
+reticle --space work snapshot --format text
+reticle --space work click 1001
+reticle --space work click "text=登录"                 # 也支持 text= / xpath= / role= / href=
+reticle --space work hover "text=设置"
+reticle --space work type input#q "hello"
+reticle --space work wait-for --selector "#result" --timeout-ms 5000
+reticle --space work wait-for --fn "document.querySelectorAll('#list li').length > 0"
+reticle --space work wait-for --url "/dashboard"
+reticle --space work select 1002 "cn"
+reticle --space work upload 1003 ./logo.png
+reticle --space work fetch /api/me --header "X-A: 1"
+reticle --space work dialog accept
+reticle --space work tabs
+reticle --space work spaces
+```
+
+CLI 的 `--json` 与 MCP 同名工具返回同一形状（`open/evaluate/click/...`），可互换。
+
+### 多步批量 script（省往返）
+
+把多条 op 塞进一个 JSON 数组，一次调用在同一 Space 上顺序跑完（失败即停）：
+
+```bash
+echo '[{"op":"open","url":"https://example.com"},
+       {"op":"click","target":"text=登录"},
+       {"op":"wait-for","selector":"h1","timeout_ms":5000},
+       {"op":"title"}]' | reticle --space work --json script
+reticle --space work script --file ops.json
+```
+
+## 标准工作流
+
+1. `open` 目标页；
+2. `snapshot`（默认 text）拿到 `ref`；
+3. 用 `ref`（`1000`、`@1000`、`ref=1000` 都行）或 CSS/`role=`/`href=` 操作；
+4. 动作后再 `snapshot`（或加 `diff=true`/`--diff` 只看变化）；
+5. 页面跳转后**旧 ref 一定失效**：重新快照，别猜 ref。
+
+```text
+open https://news.ycombinator.com/
+snapshot --format text        # 看到 link "Title" [ref=1000]
+click 1000
+```
+
+### 拿一列数据
+
+优先 `evaluate` 返回 JSON，再用 `snapshot` 交叉确认：
+
+```js
+Array.from(document.querySelectorAll('span.titleline > a')).slice(0,10).map(a => a.textContent.trim())
+```
+
+## 安全闸门（必须遵守）
+
+- **allowlist**：`open` 只允许 `--allow-domain` / `--allowlist` 里的域名（子域自动包含）。
+  被拒时退出码 `5`，错误信息会给出可用域名。没有配置 allowlist 时不限制。
+- **危险动作**：付款/删除类按钮（`pay/purchase/buy/delete/remove/支付/付款/购买/下单/删除/移除`）
+  和「会提交表单且名字含 `submit/send/confirm/save/提交/确认/保存/发送`」的控件，
+  必须显式确认：CLI 加 `--approve`（直接放行）或 `--approve gui`（等 GUI 里人工点），
+  MCP 传 `"approve": true` 或 `"approve": "gui"`。没确认时不会点击，返回退出码 `5`。
+  `gui` 模式下 GUI 不在线会**立即拒绝**，超时（60 s）也按拒绝处理。
+- 不要为了绕过闸门去改 allowlist 或无条件 `approve`；先向用户确认意图。
+
+## GUI 壳（可选）
+
+`reticle-gui --space=<name> --chrome="<chrome.exe>" [--port=18105]`
+
+左 Space 列表、中实时画面（`Page.startScreencast`，JPEG）、右事件日志；底部输入条可以把文字
+直接送进页面（`Input.insertText`），画面上的点击/按键也会转发。危险动作走 `--approve gui`
+时会弹审批框，人点「批准」才真正执行。关掉 GUI 不会杀 Space，重开继续用同一个内核。
+
+## 常见坑
+
+- `input[type=submit]` 在有些站点是 `<input>` 不是 `<button>`；用快照里的 `ref` 最稳。
+- Edge 的 `--remote-debugging-port` 可能被单实例转发换端口；`space list` 显示的是真实端口。
+- 页面在 `readyState=complete` 后仍可能继续变；`open` 会等 DOM 静默，`snapshot` 有短等待，
+  仍不稳就再拍一次。
+- 真实站点的登录态：app-bound 加密的 cookie 不能离线解密；在自有 Space 登录一次后
+  用 `cookies export/import` 复用（见 CLI 帮助）。

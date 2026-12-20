@@ -3,7 +3,7 @@
 
     用法：
         powershell -NoProfile -ExecutionPolicy Bypass -File scripts\accept-s1.ps1
-        可选：-Exe <agent-browser.exe 路径>  -Space <space 名>
+        可选：-Exe <reticle.exe 路径>  -Space <space 名>
 
     退出码：0 = 5 条判据全部通过；1 = 至少一条失败。
 
@@ -11,7 +11,7 @@
       * 用一个独立 Space（默认 accept-s1）跑，不碰 default；
       * 所有 CLI 调用都用 Start-Process 把 stdout/stderr 重定向到临时文件，
         避免 PowerShell 5.1 的原生命令引号/编码坑，也不会因管道继承而挂住；
-      * 进程计数只统计命令行里带 agent-browser\profiles 的 chrome 进程，
+      * 进程计数只统计命令行里带 reticle\profiles 的 chrome 进程，
         不会把用户自己的 Chrome 算进来。
 #>
 
@@ -21,9 +21,9 @@ param(
     [string]$Space = 'accept-s1'
 )
 
-# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# 数据根：与 CLI/内核用同一套规则（RETICLE_HOME 覆盖），否则会去读另一个部署的
 # Space 状态文件，验收结论就是错的。
-$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+$abHome = if ($env:RETICLE_HOME) { $env:RETICLE_HOME } else { Join-Path $env:LOCALAPPDATA 'reticle' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -47,9 +47,9 @@ function Write-Result {
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) {
-    $release = Join-Path $repoRoot 'target\release\agent-browser.exe'
-    $debug = Join-Path $repoRoot 'target\debug\agent-browser.exe'
-    if (Test-Path $release) { $Exe = $release } elseif (Test-Path $debug) { $Exe = $debug } else { throw "找不到 agent-browser.exe，请先 cargo build --release" }
+    $release = Join-Path $repoRoot 'target\release\reticle.exe'
+    $debug = Join-Path $repoRoot 'target\debug\reticle.exe'
+    if (Test-Path $release) { $Exe = $release } elseif (Test-Path $debug) { $Exe = $debug } else { throw "找不到 reticle.exe，请先 cargo build --release" }
 }
 if (-not (Test-Path $Exe)) { throw "可执行文件不存在: $Exe" }
 
@@ -57,13 +57,13 @@ $fixture = Join-Path $repoRoot 'tests\fixtures\form.html'
 if (-not (Test-Path $fixture)) { throw "夹具不存在: $fixture" }
 
 $stateFile = Join-Path $abHome ("spaces\{0}.json" -f $Space)
-# profile 提示必须跟着数据根走（AGENT_BROWSER_HOME）：主树是
-# %LOCALAPPDATA%\agent-browser\profiles，dev 树是 ab-dev-home\profiles。
+# profile 提示必须跟着数据根走（RETICLE_HOME）：主树是
+# %LOCALAPPDATA%\reticle\profiles，dev 树是 ab-dev-home\profiles。
 # 写死的话在隔离环境匹配不到任何内核进程，判据 5 的计数全为 0。
 $profileHint = Join-Path $abHome 'profiles'
 
 Write-Host ""
-Write-Host "agent-browser S1 验收" -ForegroundColor Cyan
+Write-Host "reticle S1 验收" -ForegroundColor Cyan
 Write-Host "  exe    : $Exe"
 Write-Host "  space  : $Space"
 Write-Host "  fixture: $fixture"
@@ -72,7 +72,7 @@ Write-Host ""
 # 单次 CLI 调用：返回 @{ Code; Out; Err }
 #
 # 这里刻意不用 Start-Process -Wait：PowerShell 的 -Wait 会连**子孙进程**一起等，
-# 而 agent-browser 的浏览器内核本来就设计成 CLI 退出后继续存活，用 -Wait 会永远挂住。
+# 而 reticle 的浏览器内核本来就设计成 CLI 退出后继续存活，用 -Wait 会永远挂住。
 # 直接用 System.Diagnostics.Process 只等我们自己这个进程。
 function Invoke-Ab {
     # 注意：这里必须用普通的 [string[]] 位置参数。
@@ -147,7 +147,7 @@ function Get-KernelBrowserCount {
 function Get-CliProcessCount {
     param([string]$SpaceName = $Space)
     $needle = "--space $SpaceName"
-    return @(Get-CimInstance Win32_Process -Filter "Name='agent-browser.exe'" |
+    return @(Get-CimInstance Win32_Process -Filter "Name='reticle.exe'" |
         Where-Object { $_.CommandLine -and $_.CommandLine -like "*$needle*" }).Count
 }
 
@@ -359,7 +359,7 @@ $stateFileCountAfter = @(Get-ChildItem -Path (Split-Path -Parent $stateFile) -Fi
 # 判据（先看确定性信号，再看总量噪声）：
 #   a) 20 次 open 零失败；
 #   b) 内核主进程恒为 1，且**全程是同一个 pid**（每跑一次就多一个内核 / 内核被反复重启都会破坏它）；
-#   c) 没有 CLI 进程赖着不退（挂死或泄漏都会留下 agent-browser.exe）；
+#   c) 没有 CLI 进程赖着不退（挂死或泄漏都会留下 reticle.exe）；
 #   d) 端口与 Space 状态文件数不变；
 #   e) 进程总数峰值不超过「基线峰值 + 噪声带」。
 $sameMain = (($mainPidsBefore -join ',') -eq ($mainPidsAfter -join ','))

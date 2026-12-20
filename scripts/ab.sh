@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# ab —— Alma 自己用的 agent-browser 快通道
+# ab —— Alma 自己用的 reticle 快通道
 #
-# 为什么不用 `ssh user@192.0.2.22 "agent-browser ..."`：
+# 为什么不用 `ssh user@192.0.2.22 "reticle ..."`：
 #   Windows 的 OpenSSH 客户端**不支持 ControlMaster 复用**，每条命令都要重新握手。
 #   实测：ssh 空命令往返 400ms，而浏览器本身经 serve 只要 53ms —— 87% 的时间花在
 #   建连接上，不是花在干活上。

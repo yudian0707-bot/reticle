@@ -15,16 +15,16 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
 $HomeDir = 'C:\Users\worker\ab-dev-home'
-$Exe     = 'C:\Users\worker\projects\agent-browser-dev\target\release\agent-browser.exe'
-$Fixture = 'C:/Users/worker/projects/agent-browser-dev/tests/fixtures/form.html'
+$Exe     = 'C:\Users\worker\projects\reticle-dev\target\release\reticle.exe'
+$Fixture = 'C:/Users/worker/projects/reticle-dev/tests/fixtures/form.html'
 $PageUrl = 'file:///' + $Fixture
 $Space   = 'serve-acc'
 $Port    = 18201
 $Port2   = 18202
 
-$env:AGENT_BROWSER_HOME = $HomeDir
-Remove-Item Env:AGENT_BROWSER_DIRECT -ErrorAction SilentlyContinue
-Remove-Item Env:AB_SERVE_TTL_SECS -ErrorAction SilentlyContinue
+$env:RETICLE_HOME = $HomeDir
+Remove-Item Env:RETICLE_DIRECT -ErrorAction SilentlyContinue
+Remove-Item Env:RETICLE_SERVE_TTL_SECS -ErrorAction SilentlyContinue
 
 $pass = 0
 $fail = 0
@@ -96,7 +96,7 @@ if (-not (Test-Path $Exe)) { Write-Output "[FAIL] 找不到 exe"; exit 1 }
 
 # 清掉上一轮残留（只动本脚本自己的 Space）
 & $Exe --direct space close $Space --purge 2>$null | Out-Null
-Get-Process agent-browser -ErrorAction SilentlyContinue | Where-Object {
+Get-Process reticle -ErrorAction SilentlyContinue | Where-Object {
     $_.Id -ne $PID
 } | ForEach-Object {
     # 只杀监听本脚本端口的 serve（用命令行精确匹配，不做全局 taskkill）
@@ -143,7 +143,7 @@ $sd = Measure-Cmd @('--space', $Space, 'snapshot', '--format', 'text') 5 -Direct
 Write-Output ("[NOTE] 直连参照 title P50={0}ms / snapshot-text P50={1}ms (n=5)" -f $td.P50, $sd.P50)
 
 # ---------------------------------------------------------------- 结构化打点核对
-$logFile = Get-ChildItem (Join-Path $HomeDir 'logs') -Filter 'agent-browser.log.*' -ErrorAction SilentlyContinue |
+$logFile = Get-ChildItem (Join-Path $HomeDir 'logs') -Filter 'reticle.log.*' -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 if ($logFile -and (Test-Path $logFile)) {
     $recent = Get-Content $logFile -Tail 400 | Where-Object { $_ -match 'evt="cmd"' -and $_ -match 'cmd="(title|snapshot)"' }
@@ -221,7 +221,7 @@ Report '4b 退出码与直连一致' ($fallback.Code -eq $direct.Code) ("fallbac
 
 # ---------------------------------------------------------------- 5b. TTL 释放
 Write-Output "== 5b. TTL =="
-$env:AB_SERVE_TTL_SECS = '6'
+$env:RETICLE_SERVE_TTL_SECS = '6'
 $serveLog2 = Join-Path $env:TEMP ("ab-serve-{0}.log" -f $Port2)
 Remove-Item $serveLog2 -ErrorAction SilentlyContinue
 $serve2 = Start-Process -FilePath $Exe -ArgumentList @('serve', '--port', "$Port2") -PassThru -WindowStyle Hidden -RedirectStandardError $serveLog2
@@ -237,11 +237,11 @@ if (-not $health2) {
     Report '5b 空闲 TTL 释放连接' ($before -ge 1 -and $after -eq 0) ("6s TTL：使用前 cached={0}，空闲 12s 后 cached={1}" -f $before, $after)
     Stop-Process -Id $serve2.Id -Force -ErrorAction SilentlyContinue
 }
-Remove-Item Env:AB_SERVE_TTL_SECS -ErrorAction SilentlyContinue
+Remove-Item Env:RETICLE_SERVE_TTL_SECS -ErrorAction SilentlyContinue
 
 # ---------------------------------------------------------------- 收尾
 & $Exe --direct space close $Space --purge 2>$null | Out-Null
-Get-Process agent-browser -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID } | ForEach-Object {
+Get-Process reticle -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID } | ForEach-Object {
     $cl = (Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $_.Id)).CommandLine
     if ($cl -and ($cl -match ("serve --port {0}" -f $Port) -or $cl -match ("serve --port {0}" -f $Port2))) {
         Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue

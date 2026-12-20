@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 一条命令跑完一期验收：部署 → 注册/触发交互会话里的计划任务 → 轮询日志 → 打印结果。
 #
-# 为什么不用 `ssh host "agent-browser ..."` 直接在 ssh 会话里跑：
+# 为什么不用 `ssh host "reticle ..."` 直接在 ssh 会话里跑：
 # ssh 进来的是**非交互会话**（session 0），GUI 内核（Edge/Chrome）在里面起不来窗口，
 # CDP 也不稳定。所以验收交给 schtasks /IT（/IT = 只在 worker 已登录的交互会话里运行）。
 #
@@ -97,11 +97,11 @@ case "$(basename "$ROOT")" in
 esac
 
 HOST=${HOST:-user@192.0.2.22}
-REMOTE=${REMOTE:-C:/Users/worker/projects/agent-browser}
+REMOTE=${REMOTE:-C:/Users/worker/projects/reticle}
 WINROOT=${WINROOT:-${REMOTE//\//\\}}
 
 # 计划任务名带上部署根指纹：主树与 dev 树同时用一台机器时，不会互相覆盖任务/日志。
-if [ "$REMOTE" != "C:/Users/worker/projects/agent-browser" ]; then
+if [ "$REMOTE" != "C:/Users/worker/projects/reticle" ]; then
   SUFFIX=$(printf '%s' "$REMOTE" | cksum | cut -d' ' -f1)
   TASK_NAME="${TASK_NAME}_D${SUFFIX}"
 fi
@@ -111,7 +111,7 @@ fi
 gbk() { iconv -c -f GBK -t UTF-8 2>/dev/null; }
 
 if [ "${SKIP_DEPLOY:-0}" != "1" ]; then
-  # .22 上还在跑的 agent-browser.exe / 内核会锁住文件导致 scp 失败，先清掉。
+  # .22 上还在跑的 reticle.exe / 内核会锁住文件导致 scp 失败，先清掉。
   # 只清**本次验收这两个 Space** 的内核：换内核到 Chrome 之后，`taskkill /IM chrome.exe`
   # 会把机器上任何别人正在用的 Chrome 一起杀掉（.22 上还有人工留着的 warm Space）。
   echo "== 清本部署根自己的残留（不碰别人的 CLI / 内核）"

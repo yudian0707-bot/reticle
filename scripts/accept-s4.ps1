@@ -18,9 +18,9 @@ param(
     [int]$LocalPort = $(if ($env:AB_PORT_S4) { [int]$env:AB_PORT_S4 } elseif ($env:AB_LOCAL_PORT) { [int]$env:AB_LOCAL_PORT } else { 18097 })
 )
 
-# 数据根：与 CLI/内核用同一套规则（AGENT_BROWSER_HOME 覆盖），否则会去读另一个部署的
+# 数据根：与 CLI/内核用同一套规则（RETICLE_HOME 覆盖），否则会去读另一个部署的
 # Space 状态文件，验收结论就是错的。
-$abHome = if ($env:AGENT_BROWSER_HOME) { $env:AGENT_BROWSER_HOME } else { Join-Path $env:LOCALAPPDATA 'agent-browser' }
+$abHome = if ($env:RETICLE_HOME) { $env:RETICLE_HOME } else { Join-Path $env:LOCALAPPDATA 'reticle' }
 
 $ErrorActionPreference = 'Continue'
 $script:Failures = 0
@@ -37,13 +37,13 @@ function Write-Result {
 }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $Exe) { $Exe = Join-Path $repoRoot 'target\release\agent-browser.exe' }
-if (-not (Test-Path $Exe)) { throw "找不到 agent-browser.exe: $Exe" }
+if (-not $Exe) { $Exe = Join-Path $repoRoot 'target\release\reticle.exe' }
+if (-not (Test-Path $Exe)) { throw "找不到 reticle.exe: $Exe" }
 if (-not (Test-Path $Edge)) { throw "找不到 Edge: $Edge" }
 
 $client = Join-Path $repoRoot 'scripts\mcp_client.py'
 if (-not (Test-Path $client)) { throw "找不到 MCP 客户端: $client" }
-$skill = Join-Path $repoRoot 'skills\agent-browser\SKILL.md'
+$skill = Join-Path $repoRoot 'skills\reticle\SKILL.md'
 
 $py = 'C:\Users\worker\AppData\Local\Programs\Python\Python312\python.exe'
 if (-not (Test-Path $py)) {
@@ -52,7 +52,7 @@ if (-not (Test-Path $py)) {
 }
 
 Write-Host ""
-Write-Host "agent-browser S4 验收" -ForegroundColor Cyan
+Write-Host "reticle S4 验收" -ForegroundColor Cyan
 Write-Host "  exe   : $Exe"
 Write-Host "  kernel: $Edge"
 Write-Host "  python: $py"
@@ -132,7 +132,7 @@ $spaces = @('s4hn', 's4skill', 's4tools', 's4allowlist', 's4parity')
 foreach ($n in $spaces) { Invoke-Exe @('--chrome', $Edge, 'space', 'close', $n, '--purge') | Out-Null }
 
 # 本地确定性站点（判据 3 的「允许域名」与工具冒烟用）。
-# 共享机器上别的会话可能执行 `taskkill /IM agent-browser.exe` 把测试站点一起杀掉，
+# 共享机器上别的会话可能执行 `taskkill /IM reticle.exe` 把测试站点一起杀掉，
 # 所以每次用之前都检查一次、必要时重启。
 $script:ts = $null
 function Start-TestServer {

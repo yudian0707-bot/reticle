@@ -1,8 +1,15 @@
-# agent-browser
+<div align="center">
+  <img src="assets/reticle.svg" alt="reticle" width="88" height="88">
+  <h1>reticle · 准星</h1>
+  <p><strong>让 agent 看得准、点得准的浏览器。</strong></p>
+  <p><sub>给 AI agent 的浏览器外壳 · CLI · MCP · GUI · MIT</sub></p>
+</div>
 
-给 AI agent 用的浏览器外壳：不自己实现渲染，直接驱动 Chrome / Edge 内核，把页面压成
-agent 能读的结构（snapshot + ref），动作走 CDP；同一套底座同时提供 **CLI**、**MCP server**
-和 **GUI 壳**（实时画面 / 人工接管 / 危险动作审批）。
+---
+
+`reticle` 不自己实现渲染，直接驱动 Chrome / Edge 内核：把页面压成 agent 能读的结构
+（snapshot + ref），动作走 CDP；同一套底座同时提供 **CLI**、**MCP server** 和
+**GUI 壳**（实时画面 / 人工接管 / 危险动作审批）。
 
 ```text
 L0 kernel   受控内核：进程、端口、独立 user-data-dir、崩溃重启
@@ -14,46 +21,50 @@ L4 api      CLI · MCP（20 个工具）· 安全闸门（allowlist / 审批）
 L5 gui      tauri 2 窗口：画面、输入转发、审批弹窗
 ```
 
+English: [README.md](README.md) · 设计规范：[docs/DESIGN.md](docs/DESIGN.md)
+
 ## 快速开始
 
 ```bash
 cargo build --release
 
 # 打开页面并打印结构化快照
-agent-browser --chrome "C:\Program Files\Google\Chrome\Application\chrome.exe" \
+reticle --chrome "C:\Program Files\Google\Chrome\Application\chrome.exe" \
   --space work open https://example.com
-agent-browser --space work snapshot --format text
+reticle --space work snapshot --format text
 
 # 点 ref（ref 由 snapshot 产出；页面跳转后旧 ref 一律失效，重新快照）
-agent-browser --space work click 1000
+reticle --space work click 1000
 
 # 定位符除了 ref / CSS，还支持 text=（可见文字）与 xpath=
-agent-browser --space work click "text=登录"
-agent-browser --space work click "xpath=//button[@type='submit']"
+reticle --space work click "text=登录"
+reticle --space work click "xpath=//button[@type='submit']"
 
 # 悬停 / 双击 / 拖拽 / 下拉选择 / 上传文件 / 处理对话框 / 用页面身份发请求
-agent-browser --space work hover "text=设置"
-agent-browser --space work dblclick 1000
-agent-browser --space work drag "#slider" "#target"
-agent-browser --space work select 1002 "cn"                 # 按 value 或可见文本
-agent-browser --space work upload 1003 ./logo.png           # <input type=file>
-agent-browser --space work dialog accept                    # 或 dismiss
-agent-browser --space work fetch /api/me --header "X-A: 1"  # --method/--body 可选
+reticle --space work hover "text=设置"
+reticle --space work dblclick 1000
+reticle --space work drag "#slider" "#target"
+reticle --space work select 1002 "cn"                 # 按 value 或可见文本
+reticle --space work upload 1003 ./logo.png           # <input type=file>
+reticle --space work dialog accept                    # 或 dismiss
+reticle --space work fetch /api/me --header "X-A: 1"  # --method/--body 可选
 
 # 等待四选一：选择器 / 文本 / JS 表达式 / URL 包含
-agent-browser --space work wait-for --fn "!!document.querySelector('#list li')"
-agent-browser --space work wait-for --url "/dashboard"
+reticle --space work wait-for --fn "!!document.querySelector('#list li')"
+reticle --space work wait-for --url "/dashboard"
 
 # 多步批量：一次调用把整段跑完（同一个 Space、同一条 CDP 连接）
 echo '[{"op":"open","url":"https://example.com"},
        {"op":"click","target":"text=登录"},
        {"op":"wait-for","selector":"h1","timeout_ms":5000},
-       {"op":"title"}]' | agent-browser --space work --json script
-agent-browser --space work script --file ops.json           # 也可以从文件读
+       {"op":"title"}]' | reticle --space work --json script
+reticle --space work script --file ops.json           # 也可以从文件读
 ```
 
 `--space` 是全局参数：每个 Space = 一个内核进程 + 一个 profile 目录 + 一个调试端口，
-CLI 退出后浏览器继续存活，下一条命令复用同一个 tab。
+CLI 退出后浏览器继续存活，下一条命令复用同一个 tab。**内核默认 headless 无头运行**（不弹窗口，给 agent 用）；
+需要看窗口、人工接管时显式传 `--headful`（别名 `--headed`），例如
+`reticle --space work --headful open https://example.com`。旧的 `--headless` 仍可传，但已是 no-op（兼容旧脚本）。
 
 ### TTL 回收（空闲内核自动关闭）
 
@@ -61,9 +72,9 @@ CLI 退出后浏览器继续存活，下一条命令复用同一个 tab。
 profile 保留、下次 `open` 自动重启内核；不设的话多 Space 的常驻内存会一直涨（3 Space ≈ 2.4 GB）：
 
 ```bash
-agent-browser space reap                  # 常驻（默认 TTL 600s，AB_TTL_SECS 覆盖）
-agent-browser space reap --once           # 扫一轮就退出（排查/验收用）
-agent-browser space list                  # idle 字段 = 距上次使用多久
+reticle space reap                  # 常驻（默认 TTL 600s，RETICLE_TTL_SECS 覆盖）
+reticle space reap --once           # 扫一轮就退出（排查/验收用）
+reticle space list                  # idle 字段 = 距上次使用多久
 ```
 
 reaper 只回收**空闲**的 Space：正在被命令使用的 Space 持有锁，回收器抢不到就跳过。
@@ -71,14 +82,14 @@ reaper 只回收**空闲**的 Space：正在被命令使用的 Space 持有锁�
 ### MCP
 
 ```bash
-agent-browser mcp --chrome "<chrome.exe>" --headless --space work \
+reticle mcp --chrome "<chrome.exe>" --space work \
   --allow-domain example.com
 ```
 
 stdio JSON-RPC，20 个工具：`open snapshot click type press scroll wait_for screenshot
 evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script`。
 工具返回一段 JSON 文本；失败时 `isError=true`，文本里带 `error / kind / exit_code`。
-`agent-browser mcp --list` 可列出自查、`--validate` 用 jsonschema 校验全部 schema。
+`reticle mcp --list` 可列出自查、`--validate` 用 jsonschema 校验全部 schema。
 详见 [`docs/protocol.md`](docs/protocol.md)。
 
 ### CLI 子命令一览
@@ -102,7 +113,7 @@ evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch scri
 ### GUI
 
 ```bash
-agent-browser-gui --space=work --chrome="<chrome.exe>" --port=18100
+reticle-gui --space=work --chrome="<chrome.exe>" --port=18100
 ```
 
 左 Space 列表、中实时画面（CDP screencast）、右事件日志；底部输入条与画面键鼠都会转发进页面。
@@ -130,19 +141,19 @@ agent-browser-gui --space=work --chrome="<chrome.exe>" --port=18100
 
 ## 常驻 serve 快速通道
 
-`agent-browser serve` 除了原来的 HTTP 端点，还是一条 CLI 快速通道：
+`reticle serve` 除了原来的 HTTP 端点，还是一条 CLI 快速通道：
 每个 Space 在 serve 进程里持有一条 CDP 长连接，CLI 探测到 serve 后就把命令
 转发过去（`/cmd/<name>`），省掉「开进程 → 连 CDP → 等稳定」的固定开销。
 
 - 探测：读 `<数据根>\serve.json`（端口 / token / pid），pid 死了或数据根不符就当作没有 serve；
-- 回退：没有 serve、连不上、响应坏 → 自动走直连；`--direct`（或 `AGENT_BROWSER_DIRECT=1`）强制直连；
-- 一致性：两条路共用 `ab_core::agent::cmd` 的同一份实现，stdout 逐字节相同；
-- 生命周期：`space close` 会让 serve 放掉该 Space 的连接；空闲 `AB_SERVE_TTL_SECS`（默认 300 s）到点也会释放；
+- 回退：没有 serve、连不上、响应坏 → 自动走直连；`--direct`（或 `RETICLE_DIRECT=1`）强制直连；
+- 一致性：两条路共用 `reticle_core::agent::cmd` 的同一份实现，stdout 逐字节相同；
+- 生命周期：`space close` 会让 serve 放掉该 Space 的连接；空闲 `RETICLE_SERVE_TTL_SECS`（默认 300 s）到点也会释放；
 - 打点：每条命令一行 `evt="cmd" cmd=... route=server_hit|direct elapsed_ms=...`。
 
 ## 数据目录
 
-`%LOCALAPPDATA%\agent-browser\`
+`%LOCALAPPDATA%\reticle\`
 
 ```
 spaces\<name>.json      Space 状态（pid / 端口 / ws_url / kernel 版本 …）
@@ -152,17 +163,17 @@ reaper.heartbeat        TTL 回收器心跳（5 s 内更新 = 在线，doctor �
 serve.json             常驻 serve 发现文件（端口 / token / pid；CLI 快速通道用）
 profiles\<name>\        内核 user-data-dir（登录态在这里）
 control\                GUI 审批通道（req-*.json / ans-*.json / gui.heartbeat）
-logs\agent-browser.log  结构化日志（--log-json 时为 JSON Lines）
+logs\reticle.log  结构化日志（--log-json 时为 JSON Lines）
 tmp\                    Cookie 库临时副本
 ```
 
 ## 仓库结构（简）
 
 ```
-crates/ab-core    内核层：kernel / cdp / space / snapshot / action / agent / cookie / control / stability / reaper
-crates/ab-api     axum HTTP 服务（/health）
-crates/ab-cli     CLI `agent-browser` + MCP server + 验收用 testserver
-crates/ab-gui     tauri 2 GUI 壳（画面 / 输入 / 审批）
+crates/reticle-core    内核层：kernel / cdp / space / snapshot / action / agent / cookie / control / stability / reaper
+crates/reticle-api     axum HTTP 服务（/health）
+crates/reticle-cli     CLI `reticle` + MCP server + 验收用 testserver
+crates/reticle-gui     tauri 2 GUI 壳（画面 / 输入 / 审批）
 scripts/          accept-22.sh（s1…s6 验收）、deploy-22.sh、各期 ps1/cmd、mcp_client.py
 docs/protocol.md  工具契约（CLI + MCP + 退出码 + 审批语义）
 reports/          S1…S6 验收报告与 S0-S6 收官总结
@@ -178,16 +189,16 @@ scratch/          临时诊断（.gitignore，不入库）
 
 | 现象 | 处理 |
 |------|------|
-| `内核不可用`（退出码 3） | `agent-browser doctor` 看内核探测；确认 `--chrome` 路径 |
+| `内核不可用`（退出码 3） | `reticle doctor` 看内核探测；确认 `--chrome` 路径 |
 | `space new` 卡住 / 端口被占 | 看 `spaces\<name>.json` 与 `doctor`；`space close <name>` 后重试 |
 | 旧 ref 报 `ref-unknown` / `stale` | 页面换过文档：重新 `snapshot`（ref 号跨文档不复用） |
 | 点击没反应 | 元素可能是 `<input>` 而非 `<button>`；用 snapshot 给出的 ref 更稳 |
 | 危险动作被拒（5） | 确认意图后加 `--approve`，或起 GUI 用 `--approve gui` |
 | Cookie 导入 0 条 | Edge/Chrome 127+ 是 app-bound 加密，离线解不开；用 Plan B（在 Space 里登录一次，再 export/import） |
 | `dialog accept` 报「没有打开的 JS 对话框」 | 框得由页面自己弹；而且浏览器只把弹框交给「之前就 enable 过 Page」的会话 —— 常驻 `serve` 的缓存会话能接住，直连模式每条命令都是新会话接不住（内核在会话断开时也会自动撤销弹框） |
-| `dialog accept` 报「渲染进程正被 JS 阻塞」 | 弹框正开着：起 `agent-browser serve` 常驻（它的缓存会话一直连着）再执行就能处理 |
+| `dialog accept` 报「渲染进程正被 JS 阻塞」 | 弹框正开着：起 `reticle serve` 常驻（它的缓存会话一直连着）再执行就能处理 |
 | GUI 打不开 | 确认 WebView2 Runtime 已安装；GUI 必须在交互会话里运行（ssh 的 Session 0 起不了窗口） |
-| 日志里找不到原因 | 加 `--log-json` 后看 `logs\agent-browser.log`（每行一个 JSON） |
+| 日志里找不到原因 | 加 `--log-json` 后看 `logs\reticle.log`（每行一个 JSON） |
 
 ## 验收
 

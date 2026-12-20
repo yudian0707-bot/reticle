@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "agent-browser": {
-      "command": "agent-browser",
+    "reticle": {
+      "command": "reticle",
       "args": ["mcp", "--space", "work", "--headless"]
     }
   }

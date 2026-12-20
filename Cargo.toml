@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
-members = ["crates/ab-core", "crates/ab-api", "crates/ab-cli", "crates/ab-gui"]
+members = ["crates/reticle-core", "crates/reticle-api", "crates/reticle-cli", "crates/reticle-gui"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"
 
 [workspace.dependencies]
-ab-core = { path = "crates/ab-core" }
-ab-api = { path = "crates/ab-api" }
+reticle-core = { path = "crates/reticle-core" }
+reticle-api = { path = "crates/reticle-api" }
 
 aes-gcm = "0.10"
 axum = { version = "0.8", features = ["ws"] }

@@ -1,8 +1,8 @@
-# Sign the agent-browser installers with a code-signing certificate.
+# Sign the reticle installers with a code-signing certificate.
 #
 #   powershell -File installer\sign.ps1
-#       -> uses (or creates) a self-signed code-signing cert "CN=agent-browser (self-signed)"
-#          in Cert:\CurrentUser\My and signs dist\agent-browser-setup-*.exe
+#       -> uses (or creates) a self-signed code-signing cert "CN=reticle (self-signed)"
+#          in Cert:\CurrentUser\My and signs dist\reticle-setup-*.exe
 #
 #   powershell -File installer\sign.ps1 -Pfx cert.pfx -PfxPass secret
 #       -> uses an existing PFX (a bought / OSS-granted certificate)
@@ -13,7 +13,7 @@
 #   openssl pkcs12 -export -in cert.crt -inkey cert.key -out cert.pfx -passout pass:secret
 #   then pass it with -Pfx / -PfxPass.
 param(
-  [string]$Subject = 'CN=agent-browser (self-signed)',
+  [string]$Subject = 'CN=reticle (self-signed)',
   [string]$Pfx = '',
   [string]$PfxPass = '',
   [string[]]$Files = @()
@@ -35,15 +35,15 @@ $signTool = Find-SignTool
 
 if (-not $Files) {
   $Files = @(
-    (Get-ChildItem (Join-Path $root 'dist') -Filter 'agent-browser-setup-*.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    (Join-Path $root 'dist\agent-browser.exe')
+    (Get-ChildItem (Join-Path $root 'dist') -Filter 'reticle-setup-*.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    (Join-Path $root 'dist\reticle.exe')
   ) | Where-Object { $_ -and (Test-Path $_) }
 }
 if (-not $Files) { throw 'nothing to sign (build the installer first: installer\build.ps1)' }
 
 if ($Pfx) {
   foreach ($f in $Files) {
-    & $signTool sign /fd SHA256 /f $Pfx /p $PfxPass /d 'agent-browser' /du 'https://github.com/yudian0707-bot/agent-browser' $f
+    & $signTool sign /fd SHA256 /f $Pfx /p $PfxPass /d 'reticle' /du 'https://github.com/yudian0707-bot/reticle' $f
     if ($LASTEXITCODE) { throw "signing failed: $f" }
   }
 } else {
@@ -52,7 +52,7 @@ if ($Pfx) {
   if (-not $cert) {
     Write-Host "creating self-signed code-signing cert: $Subject"
     $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $Subject `
-      -FriendlyName 'agent-browser self-signed code signing' `
+      -FriendlyName 'reticle self-signed code signing' `
       -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 `
       -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My `
       -NotAfter (Get-Date).AddYears(3)
@@ -60,11 +60,11 @@ if ($Pfx) {
   $thumb = $cert.Thumbprint
   Write-Host "cert: $($cert.Subject)  thumbprint=$thumb  notAfter=$($cert.NotAfter.ToString('yyyy-MM-dd'))"
   foreach ($f in $Files) {
-    & $signTool sign /fd SHA256 /sha1 $thumb /d 'agent-browser' /du 'https://github.com/yudian0707-bot/agent-browser' $f
+    & $signTool sign /fd SHA256 /sha1 $thumb /d 'reticle' /du 'https://github.com/yudian0707-bot/reticle' $f
     if ($LASTEXITCODE) { throw "signing failed: $f" }
   }
   # keep the public half in the repo so users can choose to trust it
-  $cer = Join-Path $PSScriptRoot 'agent-browser-codesign.cer'
+  $cer = Join-Path $PSScriptRoot 'reticle-codesign.cer'
   Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
   Write-Host "public cert exported: $cer"
 }

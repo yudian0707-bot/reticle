@@ -11,8 +11,8 @@ set -uo pipefail
 PS1_NAME=${1:?用法: run-remote.sh <xxx.ps1> [超时秒数]}
 TIMEOUT=${2:-600}
 HOST=${HOST:-user@192.0.2.22}
-REMOTE=${REMOTE:-C:/Users/worker/projects/agent-browser}
-WINROOT=${WINROOT:-C:\\Users\\worker\\projects\\agent-browser}
+REMOTE=${REMOTE:-C:/Users/worker/projects/reticle}
+WINROOT=${WINROOT:-C:\\Users\\worker\\projects\\reticle}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LOG_LOCAL=${LOG_LOCAL:-$(mktemp)}
 
