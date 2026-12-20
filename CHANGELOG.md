@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+## 0.1.0 — 2026-12-20
+
+First public release.
+
+### Added
+
+- **Kernel layer** — Chrome/Edge kernel detection, per-Space kernel process with its own
+  profile directory and debug port, crash restart, launch lock, watchdog.
+- **Spaces** — parallel isolated Spaces (`--space`), Space lifecycle (`space new|list|close`),
+  TTL reaper for idle kernels (`space reap`, default 600 s).
+- **Snapshot** — injected script + ref table + compact text + diff, page/viewport scope,
+  cross-origin iframe / OOPIF support, stealth injection (`stealth.js`).
+- **Actions** — `click`, `hover`, `dblclick`, `drag`, `select`, `upload`, `type`, `press`,
+  `scroll`, `dialog accept|dismiss`, `fetch`, `wait-for` (`--selector` / `--text` / `--fn` /
+  `--url`), `screenshot`, `evaluate`, `tabs`, `cdp-raw`.
+- **Locators** — `ref`, `@ref`, `ref=N`, CSS, `role=`, `href=`, `text=`, `xpath=`.
+- **`script` batch** — run an array of ops in one call (CLI `script [--file]` + MCP `script`).
+- **MCP server** — stdio JSON-RPC with 20 tools; `mcp --list`, `mcp --validate`.
+- **GUI shell** (Tauri 2) — Space list, live view (CDP screencast), event log, input
+  forwarding, dangerous-action approval dialog (`--approve gui`).
+- **Safety gates** — domain allowlist with post-action landing check; dangerous-action
+  approval (deny by default / `--approve` / `--approve gui`).
+- **Persistent serve fast path** — `/cmd/<op>` with cached CDP sessions, `serve.json`
+  discovery, automatic fallback to direct mode, `--direct` override.
+- **Observability** — exit codes 0–5 with `kind`, `--json` single-line output, `--log-json`
+  structured logs, `doctor` self-check, per-command timing events.
+- **Cookie import/export** — read Chrome/Edge cookie DB (Windows DPAPI) and export/import
+  across Spaces.
+- **Docs & examples** — `docs/protocol.md` (tool contract), `examples/`, English README,
+  Chinese README (`README.zh-CN.md`), GitHub Actions CI.

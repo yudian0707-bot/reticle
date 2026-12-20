@@ -1,0 +1,8 @@
+[
+  {"op": "open", "url": "tests/fixtures/form.html"},
+  {"op": "type", "target": "#name", "text": "Ada Lovelace"},
+  {"op": "type", "target": "#email", "text": "ada@example.com"},
+  {"op": "click", "target": "#go"},
+  {"op": "wait-for", "selector": "#out", "timeout_ms": 3000},
+  {"op": "evaluate", "expression": "document.querySelector('#out').innerText"}
+]

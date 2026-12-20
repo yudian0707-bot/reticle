@@ -8,8 +8,9 @@ agent 能读的结构（snapshot + ref），动作走 CDP；同一套底座同�
 L0 kernel   受控内核：进程、端口、独立 user-data-dir、崩溃重启
 L1 space    多 Space：各自 profile / 端口 / pid，互不干扰
 L2 snapshot 注入脚本 + ref 表 + 紧凑文本 + 差分
-L3 action   click / type / press / scroll / wait_for / screenshot
-L4 api      CLI · MCP（12 个工具）· 安全闸门（allowlist / 审批）
+L3 action   click / hover / dblclick / drag / select / upload / type / press / scroll /
+            dialog / fetch / wait_for / screenshot
+L4 api      CLI · MCP（20 个工具）· 安全闸门（allowlist / 审批）
 L5 gui      tauri 2 窗口：画面、输入转发、审批弹窗
 ```
 
@@ -25,6 +26,30 @@ agent-browser --space work snapshot --format text
 
 # 点 ref（ref 由 snapshot 产出；页面跳转后旧 ref 一律失效，重新快照）
 agent-browser --space work click 1000
+
+# 定位符除了 ref / CSS，还支持 text=（可见文字）与 xpath=
+agent-browser --space work click "text=登录"
+agent-browser --space work click "xpath=//button[@type='submit']"
+
+# 悬停 / 双击 / 拖拽 / 下拉选择 / 上传文件 / 处理对话框 / 用页面身份发请求
+agent-browser --space work hover "text=设置"
+agent-browser --space work dblclick 1000
+agent-browser --space work drag "#slider" "#target"
+agent-browser --space work select 1002 "cn"                 # 按 value 或可见文本
+agent-browser --space work upload 1003 ./logo.png           # <input type=file>
+agent-browser --space work dialog accept                    # 或 dismiss
+agent-browser --space work fetch /api/me --header "X-A: 1"  # --method/--body 可选
+
+# 等待四选一：选择器 / 文本 / JS 表达式 / URL 包含
+agent-browser --space work wait-for --fn "!!document.querySelector('#list li')"
+agent-browser --space work wait-for --url "/dashboard"
+
+# 多步批量：一次调用把整段跑完（同一个 Space、同一条 CDP 连接）
+echo '[{"op":"open","url":"https://example.com"},
+       {"op":"click","target":"text=登录"},
+       {"op":"wait-for","selector":"h1","timeout_ms":5000},
+       {"op":"title"}]' | agent-browser --space work --json script
+agent-browser --space work script --file ops.json           # 也可以从文件读
 ```
 
 `--space` 是全局参数：每个 Space = 一个内核进程 + 一个 profile 目录 + 一个调试端口，
@@ -50,9 +75,29 @@ agent-browser mcp --chrome "<chrome.exe>" --headless --space work \
   --allow-domain example.com
 ```
 
-stdio JSON-RPC，12 个工具：`open snapshot click type press scroll wait_for screenshot
-evaluate tabs spaces cdp_raw`。工具返回一段 JSON 文本；失败时 `isError=true`，
-文本里带 `error / kind / exit_code`。详见 [`docs/protocol.md`](docs/protocol.md)。
+stdio JSON-RPC，20 个工具：`open snapshot click type press scroll wait_for screenshot
+evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script`。
+工具返回一段 JSON 文本；失败时 `isError=true`，文本里带 `error / kind / exit_code`。
+`agent-browser mcp --list` 可列出自查、`--validate` 用 jsonschema 校验全部 schema。
+详见 [`docs/protocol.md`](docs/protocol.md)。
+
+### CLI 子命令一览
+
+| 子命令 | 说明 |
+|--------|------|
+| `serve [--port] [--token]` | 常驻 HTTP 服务（`/cmd/<op>` 快速通道） |
+| `doctor` | 环境自检（内核 / 数据目录 / GUI / reaper / Space） |
+| `open <url>` `title` `url` | 导航与页面信息 |
+| `snapshot [--format] [--scope] [--diff]` | 结构化快照（含 ref 表） |
+| `click` `hover` `dblclick` `type` `press` `scroll` | 指针 / 键盘动作 |
+| `drag <from> <to>` `select <target> <value>` `upload <target> <file>...` | 拖拽 / 下拉 / 上传 |
+| `dialog accept\|dismiss` | 处理 alert / confirm / prompt |
+| `fetch <url> [--method] [--body] [--header]` | 页面上下文里 `fetch()`（带 cookie） |
+| `wait-for [--selector\|--text\|--fn\|--url] [--timeout-ms]` | 等待条件成立 |
+| `screenshot [-o path]` `evaluate <expr>` `tabs` `cdp-raw <method>` | 截图 / 求值 / 标签页 / 裸 CDP |
+| `script [--file ops.json]` | 批量执行 op 数组（stdin 亦可） |
+| `space new\|list\|close\|reap` `cookies probe\|import\|export\|list` | Space 与登录态 |
+| `mcp [--list] [--validate]` | MCP server（stdio） |
 
 ### GUI
 
@@ -139,6 +184,8 @@ scratch/          临时诊断（.gitignore，不入库）
 | 点击没反应 | 元素可能是 `<input>` 而非 `<button>`；用 snapshot 给出的 ref 更稳 |
 | 危险动作被拒（5） | 确认意图后加 `--approve`，或起 GUI 用 `--approve gui` |
 | Cookie 导入 0 条 | Edge/Chrome 127+ 是 app-bound 加密，离线解不开；用 Plan B（在 Space 里登录一次，再 export/import） |
+| `dialog accept` 报「没有打开的 JS 对话框」 | 框得由页面自己弹；而且浏览器只把弹框交给「之前就 enable 过 Page」的会话 —— 常驻 `serve` 的缓存会话能接住，直连模式每条命令都是新会话接不住（内核在会话断开时也会自动撤销弹框） |
+| `dialog accept` 报「渲染进程正被 JS 阻塞」 | 弹框正开着：起 `agent-browser serve` 常驻（它的缓存会话一直连着）再执行就能处理 |
 | GUI 打不开 | 确认 WebView2 Runtime 已安装；GUI 必须在交互会话里运行（ssh 的 Session 0 起不了窗口） |
 | 日志里找不到原因 | 加 `--log-json` 后看 `logs\agent-browser.log`（每行一个 JSON） |
 
