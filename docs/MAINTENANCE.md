@@ -15,7 +15,7 @@
 ## 2. 每周执行清单（cron 每次照这个跑）
 
 ### A. 日常维护（只读检查）
-1. `git -C D:\本地项目\reticle status --short` 有未提交改动 → 记 ⚠️（可能是上次改到一半）。
+1. `git -C D:\本地项目\agent-browser status --short` 有未提交改动 → 记 ⚠️（可能是上次改到一半）。
 2. `git log --oneline -5` + `git tag -l`：最新 commit 是否都有 tag；`Cargo.toml` 的 version 与最新 tag 是否一致（不一致记 ⚠️）。
 3. `gh run list --limit 3`：最新 CI 是否 `success`；失败 → 看 `gh run view <id> --log-failed` 抓首条 error，写进报告并建 issue。
 4. `gh release view vX --json assets`：资产 6 个齐不齐（zip / setup / setup-lite / exe / install.ps1 / SHA256SUMS.txt），
