@@ -25,22 +25,30 @@ agent-browser mcp --chrome "<msedge.exe>" --headless --space work \
   --allow-domain example.com --allow-domain 127.0.0.1
 ```
 
-stdio JSON-RPC。工具（12 个）：
+stdio JSON-RPC。工具（20 个）：
 
 | 工具 | 参数 | 说明 |
 |------|------|------|
 | `open` | `url`, `space?` | 打开 URL（裸域名会补 https） |
 | `snapshot` | `format?=text\|json`, `scope?=page\|viewport`, `diff?`, `space?` | 结构化快照；元素带 `ref` |
-| `click` | `target`, `diff?`, `approve?`, `space?` | 点 ref / CSS / `role=` / `href=` |
+| `click` | `target`, `diff?`, `approve?`, `space?` | 点 ref / CSS / `role=` / `href=` / `text=` / `xpath=` |
+| `hover` | `target`, `diff?`, `space?` | 鼠标移到元素中心（不点击） |
+| `dblclick` | `target`, `diff?`, `space?` | 双击元素 |
+| `drag` | `from`, `to`, `diff?`, `space?` | 从 from 元素拖到 to 元素 |
+| `select` | `target`, `value`, `diff?`, `space?` | 对 `<select>` 选中 option（按 value 或可见文本） |
+| `upload` | `target`, `files[]`, `diff?`, `space?` | 给 `<input type=file>` 设文件 |
 | `type` | `target`, `text`, `diff?`, `space?` | 输入文本 |
 | `press` | `key`, `diff?`, `space?` | Enter/Tab/Escape/Arrow*/F1-F12/单字符 |
 | `scroll` | `direction`, `diff?`, `space?` | up/down/top/bottom/像素数 |
-| `wait_for` | `selector?` 或 `text?`, `timeout_ms?`, `space?` | 等元素/文本出现 |
+| `dialog` | `action: accept\|dismiss`, `space?` | 处理 JS 对话框（alert/confirm/prompt） |
+| `fetch` | `url`, `method?`, `body?`, `headers?[]`, `space?` | 页面上下文 `fetch()`（带 cookie） |
+| `wait_for` | `selector?` / `text?` / `fn?` / `url?` 四选一, `timeout_ms?`, `space?` | 等选择器 / 文本 / JS 表达式 / URL 包含 |
 | `screenshot` | `out?`, `space?` | PNG（文本含 path/bytes，另带 image 内容） |
 | `evaluate` | `expression`, `space?` | 页面里执行 JS |
 | `tabs` | `space?` | 标签页列表 |
 | `spaces` | – | 全机 Space 列表（pid/端口/标签数/存活） |
 | `cdp_raw` | `method`, `params?`, `session?=page\|browser`, `space?` | 原始 CDP |
+| `script` | `ops[]`, `space?` | 批量执行 op 数组：一次调用跑多步（省往返） |
 
 工具结果是一段 JSON 文本；失败时 `isError=true`，文本里有 `error/kind/exit_code`
 （`5` = 安全闸门拒绝，`4` = 元素未找到，`3` = 内核不可用）。
@@ -51,13 +59,33 @@ stdio JSON-RPC。工具（12 个）：
 agent-browser --chrome "<msedge.exe>" --space work --json open https://example.com
 agent-browser --space work snapshot --format text
 agent-browser --space work click 1001
+agent-browser --space work click "text=登录"                 # 也支持 text= / xpath= / role= / href=
+agent-browser --space work hover "text=设置"
 agent-browser --space work type input#q "hello"
 agent-browser --space work wait-for --selector "#result" --timeout-ms 5000
+agent-browser --space work wait-for --fn "document.querySelectorAll('#list li').length > 0"
+agent-browser --space work wait-for --url "/dashboard"
+agent-browser --space work select 1002 "cn"
+agent-browser --space work upload 1003 ./logo.png
+agent-browser --space work fetch /api/me --header "X-A: 1"
+agent-browser --space work dialog accept
 agent-browser --space work tabs
 agent-browser --space work spaces
 ```
 
 CLI 的 `--json` 与 MCP 同名工具返回同一形状（`open/evaluate/click/...`），可互换。
+
+### 多步批量 script（省往返）
+
+把多条 op 塞进一个 JSON 数组，一次调用在同一 Space 上顺序跑完（失败即停）：
+
+```bash
+echo '[{"op":"open","url":"https://example.com"},
+       {"op":"click","target":"text=登录"},
+       {"op":"wait-for","selector":"h1","timeout_ms":5000},
+       {"op":"title"}]' | agent-browser --space work --json script
+agent-browser --space work script --file ops.json
+```
 
 ## 标准工作流
 
