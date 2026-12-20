@@ -13,7 +13,7 @@
 
     Usage:
         powershell -NoProfile -ExecutionPolicy Bypass -File scripts\kill-kernels.ps1 -ListOnly
-        powershell ... -File scripts\kill-kernels.ps1 -ProfileRoot C:\Users\yudia\ab-dev-home
+        powershell ... -File scripts\kill-kernels.ps1 -ProfileRoot C:\Users\worker\ab-dev-home
         powershell ... -File scripts\kill-kernels.ps1 -ProfileRoot ... -CliRoot ... -Spaces a,b
 #>
 [CmdletBinding()]

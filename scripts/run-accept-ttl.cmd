@@ -1,6 +1,6 @@
 @echo off
 rem TTL acceptance wrapper (pure ASCII, CRLF). Started by scheduled task AB_ACCEPTTTL
-rem with /IT so browsers run in the interactive session of user yudia.
+rem with /IT so browsers run in the interactive session of user worker.
 rem Result: <ROOT>\accept-ttl.log, last line is EXITCODE=n (0 = all checks passed).
 setlocal
 rem ROOT is derived from this script's location (%~dp0 = <root>\scripts\),

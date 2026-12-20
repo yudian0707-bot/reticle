@@ -14,9 +14,9 @@
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
-$HomeDir = 'C:\Users\yudia\ab-dev-home'
-$Exe     = 'C:\Users\yudia\projects\agent-browser-dev\target\release\agent-browser.exe'
-$Fixture = 'C:/Users/yudia/projects/agent-browser-dev/tests/fixtures/form.html'
+$HomeDir = 'C:\Users\worker\ab-dev-home'
+$Exe     = 'C:\Users\worker\projects\agent-browser-dev\target\release\agent-browser.exe'
+$Fixture = 'C:/Users/worker/projects/agent-browser-dev/tests/fixtures/form.html'
 $PageUrl = 'file:///' + $Fixture
 $Space   = 'serve-acc'
 $Port    = 18201

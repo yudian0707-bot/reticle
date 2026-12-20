@@ -3,7 +3,7 @@
 #
 # 为什么不用 `ssh host "agent-browser ..."` 直接在 ssh 会话里跑：
 # ssh 进来的是**非交互会话**（session 0），GUI 内核（Edge/Chrome）在里面起不来窗口，
-# CDP 也不稳定。所以验收交给 schtasks /IT（/IT = 只在 yudia 已登录的交互会话里运行）。
+# CDP 也不稳定。所以验收交给 schtasks /IT（/IT = 只在 worker 已登录的交互会话里运行）。
 #
 # 用法：
 #   bash scripts/accept-22.sh            # S1 验收（五条判据）
@@ -96,12 +96,12 @@ case "$(basename "$ROOT")" in
     ;;
 esac
 
-HOST=${HOST:-yudia@192.168.3.22}
-REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser}
+HOST=${HOST:-user@192.0.2.22}
+REMOTE=${REMOTE:-C:/Users/worker/projects/agent-browser}
 WINROOT=${WINROOT:-${REMOTE//\//\\}}
 
 # 计划任务名带上部署根指纹：主树与 dev 树同时用一台机器时，不会互相覆盖任务/日志。
-if [ "$REMOTE" != "C:/Users/yudia/projects/agent-browser" ]; then
+if [ "$REMOTE" != "C:/Users/worker/projects/agent-browser" ]; then
   SUFFIX=$(printf '%s' "$REMOTE" | cksum | cut -d' ' -f1)
   TASK_NAME="${TASK_NAME}_D${SUFFIX}"
 fi

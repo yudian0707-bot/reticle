@@ -19,8 +19,8 @@ case "$(basename "$ROOT")" in
     ;;
 esac
 
-HOST=${HOST:-yudia@192.168.3.22}
-REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser}
+HOST=${HOST:-user@192.0.2.22}
+REMOTE=${REMOTE:-C:/Users/worker/projects/agent-browser}
 # WINROOT 默认由 REMOTE 推出（同一条路径的 Windows 写法），这样只覆盖 REMOTE 就够了。
 WINROOT=${WINROOT:-${REMOTE//\//\\}}
 

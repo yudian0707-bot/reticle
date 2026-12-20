@@ -45,7 +45,7 @@ $client = Join-Path $repoRoot 'scripts\mcp_client.py'
 if (-not (Test-Path $client)) { throw "找不到 MCP 客户端: $client" }
 $skill = Join-Path $repoRoot 'skills\agent-browser\SKILL.md'
 
-$py = 'C:\Users\yudia\AppData\Local\Programs\Python\Python312\python.exe'
+$py = 'C:\Users\worker\AppData\Local\Programs\Python\Python312\python.exe'
 if (-not (Test-Path $py)) {
     $cmd = Get-Command python -ErrorAction SilentlyContinue
     if ($cmd) { $py = $cmd.Source } else { throw "找不到 python（用来跑 MCP 客户端）" }

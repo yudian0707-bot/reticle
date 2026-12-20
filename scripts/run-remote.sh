@@ -10,9 +10,9 @@ set -uo pipefail
 
 PS1_NAME=${1:?用法: run-remote.sh <xxx.ps1> [超时秒数]}
 TIMEOUT=${2:-600}
-HOST=${HOST:-yudia@192.168.3.22}
-REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser}
-WINROOT=${WINROOT:-C:\\Users\\yudia\\projects\\agent-browser}
+HOST=${HOST:-user@192.0.2.22}
+REMOTE=${REMOTE:-C:/Users/worker/projects/agent-browser}
+WINROOT=${WINROOT:-C:\\Users\\worker\\projects\\agent-browser}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LOG_LOCAL=${LOG_LOCAL:-$(mktemp)}
 

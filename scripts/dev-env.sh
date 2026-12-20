@@ -14,9 +14,9 @@
 # 为什么用目录名判断而不是环境变量：漏设一个变量就悄悄跑错根目录（实测踩过），
 # 目录名是跟着 worktree 走的事实，不依赖调用者记性。
 
-export REMOTE=${REMOTE:-C:/Users/yudia/projects/agent-browser-dev}
-export WINROOT=${WINROOT:-C:\\Users\\yudia\\projects\\agent-browser-dev}
-export AGENT_BROWSER_HOME=${AGENT_BROWSER_HOME:-C:\\Users\\yudia\\ab-dev-home}
+export REMOTE=${REMOTE:-C:/Users/worker/projects/agent-browser-dev}
+export WINROOT=${WINROOT:-C:\\Users\\worker\\projects\\agent-browser-dev}
+export AGENT_BROWSER_HOME=${AGENT_BROWSER_HOME:-C:\\Users\\worker\\ab-dev-home}
 export AB_PORT_S3=${AB_PORT_S3:-18199}
 export AB_PORT_S4=${AB_PORT_S4:-18197}
 export AB_PORT_S5=${AB_PORT_S5:-18196}

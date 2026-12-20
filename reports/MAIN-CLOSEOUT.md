@@ -2,9 +2,9 @@
 
 - 日期：2026-12-16
 - 验收基准树：`D:\本地项目\agent-browser`（main，HEAD `a89860f`，由 dev 分支 fast-forward 并入）
-- 目标机：`yudia@192.168.3.22`（Windows 10 19045）
-  - 部署根：`C:\Users\yudia\projects\agent-browser`（**主部署根**，不是 dev 根）
-  - 数据根：默认 `C:\Users\yudia\AppData\Local\agent-browser`（主树部署**不生成** `ab-env.cmd`）
+- 目标机：`user@192.0.2.22`（Windows 10 19045）
+  - 部署根：`C:\Users\worker\projects\agent-browser`（**主部署根**，不是 dev 根）
+  - 数据根：默认 `C:\Users\worker\AppData\Local\agent-browser`（主树部署**不生成** `ab-env.cmd`）
   - 验收端口：18095–18099 / GUI 18105（dev 树用 18195–18199 / 18205，两棵树互不重叠）
 - 二进制：`agent-browser.exe` SHA-256 前 16 位 `41e680120a3a86af`（本机与 .22 远端哈希一致）
 - 主机侧门禁：`cargo fmt --all --check` 干净、`cargo clippy --all-targets` 零 warning、
@@ -48,7 +48,7 @@ esac
 
 ## 2. 主树全量回归（S1→S6）
 
-命令：`SKIP_DEPLOY=1 bash scripts/accept-22.sh <档>`（部署根 `C:\Users\yudia\projects\agent-browser`，
+命令：`SKIP_DEPLOY=1 bash scripts/accept-22.sh <档>`（部署根 `C:\Users\worker\projects\agent-browser`，
 数据根默认，schtasks /IT 交互会话）。
 
 第一轮结果：
@@ -102,8 +102,8 @@ param([string]$Url, [int]$MinRefs = 0, [int]$Retries = 0, [int]$RetryDelayMs = 1
 | 项 | dev 树（隔离，上一轮） | 主树（本轮，验收基准） |
 |----|----------------------|----------------------|
 | 工作树 | `D:\本地项目\agent-browser-dev`（branch dev） | `D:\本地项目\agent-browser`（main） |
-| .22 部署根 | `C:\Users\yudia\projects\agent-browser-dev` | `C:\Users\yudia\projects\agent-browser` |
-| 数据根 | `C:\Users\yudia\ab-dev-home`（`ab-env.cmd` 注入） | `C:\Users\yudia\AppData\Local\agent-browser`（默认，无 `ab-env.cmd`） |
+| .22 部署根 | `C:\Users\worker\projects\agent-browser-dev` | `C:\Users\worker\projects\agent-browser` |
+| 数据根 | `C:\Users\worker\ab-dev-home`（`ab-env.cmd` 注入） | `C:\Users\worker\AppData\Local\agent-browser`（默认，无 `ab-env.cmd`） |
 | 验收端口 | 18195–18199 / GUI 18205 | **18095–18099 / GUI 18105** |
 | 计划任务名 | `AB_ACCEPT*_D<cksum>`（带部署根指纹） | `AB_ACCEPT*`（原名） |
 | 二进制 | `e196ca7078744fa7` | `41e680120a3a86af`（同源重建，`dev-env.sh` 守卫后） |
@@ -128,7 +128,7 @@ param([string]$Url, [int]$MinRefs = 0, [int]$Retries = 0, [int]$RetryDelayMs = 1
 S1 48 s / S2 74 s / S3 42 s / S4 53 s / S5 32 s / S6 64 s）。
 
 doctor 报 `checks=16` 而不是干净 home 的 9：主数据根
-`C:\Users\yudia\AppData\Local\agent-browser` 里有历史 Space 状态文件
+`C:\Users\worker\AppData\Local\agent-browser` 里有历史 Space 状态文件
 （`accept-s1/accept-s2/alma/coldtest/default/s1test` 等），doctor 每个 Space 报一条。
 fail 仍为 0，判据不受影响——这是主树作为长期验收基准的正常状态。
 

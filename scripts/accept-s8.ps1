@@ -12,8 +12,8 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$HomeDir = 'C:\Users\yudia\ab-dev-home'
-$Exe     = 'C:\Users\yudia\projects\agent-browser-dev\target\release\agent-browser.exe'
+$HomeDir = 'C:\Users\worker\ab-dev-home'
+$Exe     = 'C:\Users\worker\projects\agent-browser-dev\target\release\agent-browser.exe'
 $Space   = 'accept-s8'
 $Port    = 18214
 

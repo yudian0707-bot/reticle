@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ab —— Alma 自己用的 agent-browser 快通道
 #
-# 为什么不用 `ssh yudia@192.168.3.22 "agent-browser ..."`：
+# 为什么不用 `ssh user@192.0.2.22 "agent-browser ..."`：
 #   Windows 的 OpenSSH 客户端**不支持 ControlMaster 复用**，每条命令都要重新握手。
 #   实测：ssh 空命令往返 400ms，而浏览器本身经 serve 只要 53ms —— 87% 的时间花在
 #   建连接上，不是花在干活上。
@@ -27,10 +27,10 @@
 #   scripts/ab.sh screenshot [保存路径]
 #   scripts/ab.sh raw '<完整 op JSON>'
 #
-# 环境：SPACE=alma  AB22=yudia@192.168.3.22  AB_PORT=8787
+# 环境：SPACE=alma  AB22=user@192.0.2.22  AB_PORT=8787
 set -uo pipefail
 
-HOST=${AB22:-yudia@192.168.3.22}
+HOST=${AB22:-user@192.0.2.22}
 PORT=${AB_PORT:-8787}
 SPACE=${SPACE:-alma}
 BASE="http://127.0.0.1:${PORT}"

@@ -2,7 +2,7 @@
 rem Generic remote task runner for the .22 box (pure ASCII, CRLF).
 rem Reads the powershell file name from scripts\task.target, runs it in the
 rem interactive session (the task is created with schtasks /IT), and writes
-rem C:\Users\yudia\projects\agent-browser\<name>.log ending with TASKEXIT=n.
+rem C:\Users\worker\projects\agent-browser\<name>.log ending with TASKEXIT=n.
 setlocal
 rem ROOT = the tree that owns this file (works for both main and -dev roots)
 for %%I in ("%~dp0..") do set ROOT=%%~fI

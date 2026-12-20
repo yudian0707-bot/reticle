@@ -1,6 +1,6 @@
 @echo off
 rem S6 acceptance wrapper (pure ASCII, CRLF). Started by scheduled task AB_ACCEPT6
-rem with /IT so browsers/GUI run in the interactive session of user yudia.
+rem with /IT so browsers/GUI run in the interactive session of user worker.
 rem Result: <ROOT>\accept-s6.log, last line is EXITCODE=n (0 = all final checks passed).
 setlocal
 rem ROOT is derived from this script's location (%~dp0 = <root>\scripts\),

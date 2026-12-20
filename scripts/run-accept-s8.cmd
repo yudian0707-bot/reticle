@@ -1,6 +1,6 @@
 @echo off
 rem S8 acceptance wrapper (pure ASCII, CRLF). Started by scheduled task AB_ACCEPT8
-rem with /IT so the GUI kernel runs in the interactive session of user yudia.
+rem with /IT so the GUI kernel runs in the interactive session of user worker.
 rem Result: <ROOT>\accept-s8.log, last line is EXITCODE=n.
 setlocal
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"

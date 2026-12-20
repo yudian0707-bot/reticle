@@ -1,7 +1,7 @@
 # TTL 回收验收报告 · 空闲 Space 自动回收
 
 - 日期：2026-12-16
-- 目标机：`yudia@192.168.3.22`（Windows 10 19045），隔离环境（dev worktree → `agent-browser-dev`
+- 目标机：`user@192.0.2.22`（Windows 10 19045），隔离环境（dev worktree → `agent-browser-dev`
   部署根 + `ab-dev-home` 数据根）
 - 内核：`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` **145.0.3800.70**（显式 `--chrome`）
 - 二进制 sha256 前 16 位：`e196ca7078744fa7`（最终构建；ttl/s3/s6/s1/s2/s4/s5 七段同批复验）
@@ -46,17 +46,17 @@
 
 ## 3. 验收判据与实数
 
-命令：`bash scripts/accept-22.sh ttl`（部署根 `C:\Users\yudia\projects\agent-browser-dev`，
-数据根 `C:\Users\yudia\ab-dev-home`，TTL=20 s，schtasks /IT 交互会话）。
+命令：`bash scripts/accept-22.sh ttl`（部署根 `C:\Users\worker\projects\agent-browser-dev`，
+数据根 `C:\Users\worker\ab-dev-home`，TTL=20 s，schtasks /IT 交互会话）。
 `accept-ttl.ps1` 自己拉起常驻 reaper（`space reap`），判据 1 前先清掉上一轮残留。
 
 ```
 === agent-browser TTL acceptance 2026/12/16 周三 20:01:59.28 === 
 
 agent-browser TTL 回收验收
-  exe      : C:\Users\yudia\projects\agent-browser-dev\target\release\agent-browser.exe
+  exe      : C:\Users\worker\projects\agent-browser-dev\target\release\agent-browser.exe
   kernel   : C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
-  home     : C:\Users\yudia\ab-dev-home
+  home     : C:\Users\worker\ab-dev-home
   TTL      : 20s（AB_TTL_SECS）
 
 [PASS] 判据 1: 3 个 Space 并发创建成功
@@ -104,7 +104,7 @@ TTL 改动只碰 `space` 生命周期与验收脚本，不碰 snapshot/action/co
 === agent-browser S3 acceptance 2026/12/16 周三 20:03:02.64 === 
 
 agent-browser S3 验收
-  exe      : C:\Users\yudia\projects\agent-browser-dev\target\release\agent-browser.exe
+  exe      : C:\Users\worker\projects\agent-browser-dev\target\release\agent-browser.exe
   kernel   : C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
   local    : http://127.0.0.1:18199
   real site: https://quotes.toscrape.com

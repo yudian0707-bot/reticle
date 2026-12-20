@@ -1,6 +1,6 @@
 @echo off
 rem S3 acceptance wrapper (pure ASCII, CRLF). Started by scheduled task AB_ACCEPT3
-rem with /IT so the GUI kernel runs in the interactive session of user yudia.
+rem with /IT so the GUI kernel runs in the interactive session of user worker.
 rem Result: <ROOT>\accept-s3.log, last line is EXITCODE=n (0 = all four checks passed).
 setlocal
 rem ROOT is derived from this script's location (%~dp0 = <root>\scripts\),
