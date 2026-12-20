@@ -33,8 +33,20 @@ Grab one of these from [Releases](https://github.com/yudian0707-bot/agent-browse
 > `kernel-permissions.cmd` once (grants the sandbox SID read access to `kernel\`).
 
 The installers are built with Inno Setup 6 from [`installer/agent-browser.iss`](installer/agent-browser.iss)
-(`powershell -File installer\build.ps1 [-Lite|-All]`). They are **unsigned** for now
-(SmartScreen will say "unknown publisher" — click "More info → Run anyway").
+(`powershell -File installer\build.ps1 [-Lite|-All]`).
+
+**Code signing.** The release binaries are signed with a **self-signed** certificate
+(`CN=agent-browser (self-signed)`, public half: `installer/agent-browser-codesign.cer`).
+Because the root is not trusted by default, Windows still shows "unknown publisher"
+click *More info → Run anyway*. To trust the signer once:
+
+```powershell
+certutil -user -addstore Root installer\agent-browser-codesign.cer
+```
+
+or right-click the `.cer` → Install Certificate → Current User → Trusted Root Certification Authorities.
+Re-sign after rebuilding: `powershell -File installer\sign.ps1` (uses the cert from the store, or
+`-Pfx your.pfx -PfxPass ...` for a CA-issued certificate).
 
 ### One command (PowerShell)
 
