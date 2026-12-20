@@ -1,4 +1,4 @@
-//! MCP server（stdio，JSON-RPC 2.0）：把 12 个 agent 操作暴露给 MCP 客户端。
+//! MCP server（stdio，JSON-RPC 2.0）：把 agent 操作暴露给 MCP 客户端。
 //!
 //! 协议要点（MCP 2024-11-05 / 2025-03 的 stdio 传输）：
 //! * stdin/stdout 一行一条 JSON；**stdout 只能有协议消息**，日志全部走 stderr；
@@ -7,19 +7,22 @@
 //!   这样客户端能把「被安全闸门拒绝」当成模型可读的观察；
 //! * 每个工具都接受可选 `space` 覆盖 server 的默认 Space。
 //!
-//! 工具实现全部调用 [`ab_core::agent`]，与 CLI 走同一底座。
+//! 工具实现全部调用 [`ab_core::agent`]，与 CLI 走同一底座；S9 起的新动作
+//! （hover/dblclick/drag/select/upload/dialog/fetch/script）走
+//! [`ab_core::agent::exec_op`]，与 CLI 的 `--json` 逐字段相同。
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use ab_core::action::Approval;
+use ab_core::agent::cmd::Op as CmdOp;
 use ab_core::agent::{self, Policy};
 use ab_core::error::{AbError, Result};
 use ab_core::kernel::LaunchOptions;
 use ab_core::snapshot::Scope;
 
-/// 12 个工具的名字（验收按这个集合比对）。
-pub const TOOL_NAMES: [&str; 12] = [
+/// 全部工具的名字（验收按这个集合比对）。
+pub const TOOL_NAMES: [&str; 20] = [
     "open",
     "snapshot",
     "click",
@@ -32,6 +35,14 @@ pub const TOOL_NAMES: [&str; 12] = [
     "tabs",
     "spaces",
     "cdp_raw",
+    "hover",
+    "dblclick",
+    "drag",
+    "select",
+    "upload",
+    "dialog",
+    "fetch",
+    "script",
 ];
 
 const SPACE_PROP: &str =
@@ -61,7 +72,7 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "click",
-            "description": "点击元素（ref / CSS / role= / href=）。付款、删除、会提交表单的动作需要 approve=true",
+            "description": "点击元素（ref / CSS / role= / href= / text= / xpath=）。付款、删除、会提交表单的动作需要 approve=true",
             "inputSchema": schema(&format!(
                 r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "approve": {{"type": "boolean", "description": "确认执行危险动作", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
             )),
@@ -89,9 +100,9 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "wait_for",
-            "description": "等待选择器出现或页面文本出现；超时报元素未找到",
+            "description": "等条件成立（selector / text / fn / url 四选一）；超时报元素未找到",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"selector": {{"type": "string"}}, "text": {{"type": "string"}}, "timeout_ms": {{"type": "integer", "minimum": 1, "default": 10000}}, {SPACE_PROP}}}, "oneOf": [{{"required": ["selector"]}}, {{"required": ["text"]}}], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"selector": {{"type": "string"}}, "text": {{"type": "string"}}, "fn": {{"type": "string", "description": "JS 表达式：轮询它，为真即返回（waitForFunction）"}}, "url": {{"type": "string", "description": "等 location.href 包含这个串（waitForURL）"}}, "timeout_ms": {{"type": "integer", "minimum": 1, "default": 10000}}, {SPACE_PROP}}}, "oneOf": [{{"required": ["selector"]}}, {{"required": ["text"]}}, {{"required": ["fn"]}}, {{"required": ["url"]}}], "additionalProperties": false"#
             )),
         }),
         json!({
@@ -125,6 +136,62 @@ pub fn tools() -> Vec<Value> {
             "description": "直接转发一条 CDP 命令（session=page 走页面会话，browser 走浏览器级）",
             "inputSchema": schema(&format!(
                 r#""type": "object", "properties": {{"method": {{"type": "string"}}, "params": {{"type": "object", "default": {{}}}}, "session": {{"type": "string", "enum": ["page", "browser"], "default": "page"}}, {SPACE_PROP}}}, "required": ["method"], "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "hover",
+            "description": "把鼠标移到元素中心（不点击）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"target": {{"type": "string", "description": "ref / CSS / role= / href= / text= / xpath="}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "dblclick",
+            "description": "双击元素；危险动作需要 approve=true",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "approve": {{"type": "boolean", "description": "确认执行危险动作", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "drag",
+            "description": "拖拽：把鼠标从 from 元素按下、拖到 to 元素后松开（dragAndDrop）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"from": {{"type": "string"}}, "to": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["from", "to"], "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "select",
+            "description": "对 <select> 选中一个 option（按 value 或可见文本匹配，触发 input/change）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "value": {{"type": ["string", "number"], "description": "option 的 value 或可见文本"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["target", "value"], "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "upload",
+            "description": "给 <input type=file> 设文件（setInputFiles，CDP DOM.setFileInputFiles）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "files": {{"type": "array", "items": {{"type": "string"}}, "minItems": 1, "description": "文件路径；目标没 multiple 时只能给一个"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["target", "files"], "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "dialog",
+            "description": "处理 JS 对话框（alert/confirm/prompt）：accept 或 dismiss；没有对话框开着时报错",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"action": {{"type": "string", "enum": ["accept", "dismiss"]}}, {SPACE_PROP}}}, "required": ["action"], "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "fetch",
+            "description": "在页面上下文里用 fetch() 发请求（带 cookie），返回 status + 文本/JSON",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"url": {{"type": "string"}}, "method": {{"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], "default": "GET"}}, "body": {{"type": "string"}}, "headers": {{"description": "\"Key: Value\" 字符串数组，或 {{Key: Value}} 对象"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "script",
+            "description": "批量执行：按顺序在同一个 Space 上跑一串 op（与 CLI `script` 同形），返回每条的结果数组；遇到失败即停",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"ops": {{"type": "array", "items": {{"type": "object"}}, "description": "op 对象数组，如 {{\"op\":\"open\",\"url\":\"https://…\"}}"}}, "approve": {{"type": "boolean", "description": "对里面所有 op 放行危险动作", "default": false}}, {SPACE_PROP}}}, "required": ["ops"], "additionalProperties": false"#
             )),
         }),
     ]
@@ -163,12 +230,12 @@ pub fn print_tools(json_out: bool) {
     }
 }
 
-/// `mcp --validate`：用 jsonschema 校验每个工具的 inputSchema，并核对 12 个名字。
+/// `mcp --validate`：用 jsonschema 校验每个工具的 inputSchema，并核对名字清单。
 pub fn validate_tools() -> Result<u8> {
     let tools = tools();
     let mut failures = 0usize;
     if tools.len() != TOOL_NAMES.len() {
-        eprintln!("工具数量 {} != 12", tools.len());
+        eprintln!("工具数量 {} != {}", tools.len(), TOOL_NAMES.len());
         failures += 1;
     }
     for expected in TOOL_NAMES {
@@ -189,7 +256,11 @@ pub fn validate_tools() -> Result<u8> {
         }
     }
     if failures == 0 {
-        println!("结果: 12/12 工具 schema 通过 jsonschema 校验");
+        println!(
+            "结果: {}/{} 工具 schema 通过 jsonschema 校验",
+            tools.len(),
+            TOOL_NAMES.len()
+        );
         Ok(0)
     } else {
         println!("结果: {failures} 处失败");
@@ -281,6 +352,52 @@ fn arg_bool(args: &Value, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// 字符串/数字/布尔都当字符串收：option 的 value 常见 `"1"` 写成数字 `1`。
+fn arg_str_loose(args: &Value, key: &str) -> Option<String> {
+    match args.get(key) {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        Some(Value::Bool(b)) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// 字符串数组参数：接受单个字符串、字符串数组，或 `{键: 值}` 对象（转成 `"键: 值"`）。
+///
+/// 对象这一支是给 `fetch` 的 `headers` 用的 —— 模型更愿意写 `{"X-A": "1"}`。
+fn arg_str_list(args: &Value, key: &str) -> Vec<String> {
+    match args.get(key) {
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        Some(Value::Object(map)) => map
+            .iter()
+            .map(|(k, v)| {
+                format!(
+                    "{k}: {}",
+                    match v {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    }
+                )
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `approve` 参数：`true` → 直接放行，`"gui"` → 交 GUI 审批，其余 → 拒绝。
+fn approval_of(args: &Value) -> Approval {
+    match args.get("approve") {
+        Some(Value::Bool(true)) => Approval::Auto,
+        Some(Value::String(s)) if s.eq_ignore_ascii_case("gui") => Approval::Gui,
+        _ => Approval::Deny,
+    }
+}
+
 async fn call_tool(
     default_space: &str,
     launch: &LaunchOptions,
@@ -329,12 +446,7 @@ async fn call_tool(
         }
         "click" => match arg_str(&args, "target") {
             Some(target) => {
-                let approval = match args.get("approve") {
-                    Some(Value::Bool(true)) => Approval::Auto,
-                    Some(Value::String(s)) if s.eq_ignore_ascii_case("gui") => Approval::Gui,
-                    _ => Approval::Deny,
-                };
-                agent::click(&ctx, target, arg_bool(&args, "diff"), approval).await
+                agent::click(&ctx, target, arg_bool(&args, "diff"), approval_of(&args)).await
             }
             None => Err(AbError::BadArg("click 缺少 target".to_string())),
         },
@@ -353,14 +465,22 @@ async fn call_tool(
             None => Err(AbError::BadArg("scroll 缺少 direction".to_string())),
         },
         "wait_for" => {
-            let target = match (arg_str(&args, "selector"), arg_str(&args, "text")) {
-                (Some(sel), None) => agent::WaitTarget::Selector(sel.to_string()),
-                (None, Some(text)) => agent::WaitTarget::Text(text.to_string()),
+            let fn_expr = arg_str(&args, "fn").or_else(|| arg_str(&args, "fn_expr"));
+            let target = match (
+                arg_str(&args, "selector"),
+                arg_str(&args, "text"),
+                fn_expr,
+                arg_str(&args, "url"),
+            ) {
+                (Some(sel), None, None, None) => agent::WaitTarget::Selector(sel.to_string()),
+                (None, Some(text), None, None) => agent::WaitTarget::Text(text.to_string()),
+                (None, None, Some(expr), None) => agent::WaitTarget::Function(expr.to_string()),
+                (None, None, None, Some(substr)) => agent::WaitTarget::Url(substr.to_string()),
                 _ => {
                     return rpc_ok(
                         id,
                         tool_error(&AbError::BadArg(
-                            "wait_for 需要 selector 或 text（二选一）".to_string(),
+                            "wait_for 需要 selector / text / fn / url 四选一".to_string(),
                         )),
                     )
                 }
@@ -397,6 +517,150 @@ async fn call_tool(
                 agent::cdp_raw(&ctx, method, params, page).await
             }
             None => Err(AbError::BadArg("cdp_raw 缺少 method".to_string())),
+        },
+        // S9：新动作与 script 都走 exec_op —— 与 CLI `--json` 逐字段同形。
+        "hover" => match arg_str(&args, "target") {
+            Some(target) => {
+                agent::exec_op(
+                    &ctx,
+                    CmdOp::Hover {
+                        target: target.to_string(),
+                        diff: arg_bool(&args, "diff"),
+                    },
+                    Approval::Deny,
+                )
+                .await
+            }
+            None => Err(AbError::BadArg("hover 缺少 target".to_string())),
+        },
+        "dblclick" => match arg_str(&args, "target") {
+            Some(target) => {
+                agent::exec_op(
+                    &ctx,
+                    CmdOp::DblClick {
+                        target: target.to_string(),
+                        diff: arg_bool(&args, "diff"),
+                    },
+                    approval_of(&args),
+                )
+                .await
+            }
+            None => Err(AbError::BadArg("dblclick 缺少 target".to_string())),
+        },
+        "drag" => match (arg_str(&args, "from"), arg_str(&args, "to")) {
+            (Some(from), Some(to)) => {
+                agent::exec_op(
+                    &ctx,
+                    CmdOp::Drag {
+                        from: from.to_string(),
+                        to: to.to_string(),
+                        diff: arg_bool(&args, "diff"),
+                    },
+                    Approval::Deny,
+                )
+                .await
+            }
+            _ => Err(AbError::BadArg("drag 需要 from 与 to".to_string())),
+        },
+        "select" => match (arg_str(&args, "target"), arg_str_loose(&args, "value")) {
+            (Some(target), Some(value)) => {
+                agent::exec_op(
+                    &ctx,
+                    CmdOp::Select {
+                        target: target.to_string(),
+                        value,
+                        diff: arg_bool(&args, "diff"),
+                    },
+                    Approval::Deny,
+                )
+                .await
+            }
+            _ => Err(AbError::BadArg("select 需要 target 与 value".to_string())),
+        },
+        "upload" => match arg_str(&args, "target") {
+            Some(target) => {
+                let files = arg_str_list(&args, "files");
+                if files.is_empty() {
+                    Err(AbError::BadArg(
+                        "upload 需要 files（文件路径数组，至少一个）".to_string(),
+                    ))
+                } else {
+                    agent::exec_op(
+                        &ctx,
+                        CmdOp::Upload {
+                            target: target.to_string(),
+                            files,
+                            diff: arg_bool(&args, "diff"),
+                        },
+                        Approval::Deny,
+                    )
+                    .await
+                }
+            }
+            None => Err(AbError::BadArg("upload 缺少 target".to_string())),
+        },
+        "dialog" => match arg_str(&args, "action") {
+            Some(action) => {
+                agent::exec_op(
+                    &ctx,
+                    CmdOp::Dialog {
+                        action: action.to_string(),
+                    },
+                    Approval::Deny,
+                )
+                .await
+            }
+            None => Err(AbError::BadArg(
+                "dialog 缺少 action（accept / dismiss）".to_string(),
+            )),
+        },
+        "fetch" => match arg_str(&args, "url") {
+            Some(url) => {
+                agent::exec_op(
+                    &ctx,
+                    CmdOp::Fetch {
+                        url: url.to_string(),
+                        method: arg_str(&args, "method").unwrap_or("GET").to_string(),
+                        body: arg_str_loose(&args, "body"),
+                        headers: arg_str_list(&args, "headers"),
+                    },
+                    Approval::Deny,
+                )
+                .await
+            }
+            None => Err(AbError::BadArg("fetch 缺少 url".to_string())),
+        },
+        "script" => match args.get("ops") {
+            Some(Value::Array(_)) | Some(Value::Object(_)) => {
+                // 单个 op 对象也收（省一层方括号），与 CLI 的解析口径一致。
+                let items: Vec<Value> = match args.get("ops") {
+                    Some(Value::Array(items)) => items.clone(),
+                    Some(other) => vec![other.clone()],
+                    None => Vec::new(),
+                };
+                let mut ops: Vec<CmdOp> = Vec::with_capacity(items.len());
+                let mut failure: Option<AbError> = None;
+                for (index, item) in items.into_iter().enumerate() {
+                    match serde_json::from_value::<CmdOp>(item) {
+                        Ok(op) => ops.push(op),
+                        Err(e) => {
+                            failure = Some(AbError::BadArg(format!(
+                                "script 第 {} 条 op 解析失败: {e}",
+                                index + 1
+                            )));
+                            break;
+                        }
+                    }
+                }
+                match failure {
+                    Some(e) => Err(e),
+                    // script 的 approve 对里面每条 op 都生效（MCP 里没有别的地方能逐条批准）。
+                    None => agent::exec_op(&ctx, CmdOp::Script { ops }, approval_of(&args)).await,
+                }
+            }
+            _ => Err(AbError::BadArg(
+                "script 需要 ops：op 对象数组（形如 [{\"op\":\"title\"}]）".to_string(),
+            )),
         },
         other => Err(AbError::BadArg(format!("未知工具: {other}"))),
     };

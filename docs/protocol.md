@@ -21,7 +21,25 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 | 4 | `element_not_found` | ref/选择器找不到，或 wait_for 超时 |
 | 5 | `blocked` | 安全闸门拒绝（allowlist / 危险动作未批准） |
 
-## 2. 工具（12 个）
+## 2. 工具（20 个）
+
+`open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw`
+＋ S9 补齐的 `hover dblclick drag select upload dialog fetch script`。
+
+### 定位符（`target` 参数，所有动作通用）
+
+| 写法 | 含义 |
+|------|------|
+| `21` / `@21` / `ref=21` | snapshot 给出的 ref 序号（跨文档失效，重新 snapshot） |
+| `#login` / `button.primary` | CSS 选择器 |
+| `role=button[name="Sign in"]`、`role=button[name*="Sign"]` | 无障碍角色（精确名 / 名字片段） |
+| `href=https://…` | 链接的 href（属性值或绝对地址相等） |
+| `text=登录`、`text="Sign in"` | **按可见文字**（会规范化空白；带引号也收；允许只写一部分） |
+| `xpath=//button[1]` | **XPath 表达式**（命中文本节点时取它的宿主元素） |
+
+`text=` 的候选里取「文字最短的那个」（= 最内层匹配元素）；先在可交互元素里找
+（`a/button/input/…/[role]/[onclick]/[contenteditable]`），找不到才放宽到任意元素。
+`xpath=` 写错会报 `bad-selector`（退出码 2）。
 
 ### `open`
 - CLI：`open <url>`；MCP：`{"url": "…", "space?": "…"}`
@@ -35,7 +53,7 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 - ref 只在同一文档内有效；页面跳转/整页换血后旧 ref 返回 `ref-unknown`/`stale`（退出码 4）。
 
 ### `click`
-- CLI：`click <ref|@ref|ref=N|selector|role=…|href=…>`；MCP：`{"target","diff?","approve?","space?"}`
+- CLI：`click <ref|@ref|ref=N|selector|role=…|href=…|text=…|xpath=…>`；MCP：`{"target","diff?","approve?","space?"}`
 - 返回：`{"ok":true,"space","target","mode":"mouse|dom","tag","name","danger","danger_reason"}`
 - 危险判定（点击前）：
   - 名字含 `pay|purchase|checkout|buy|delete|remove|支付|付款|购买|下单|删除|移除` → 无条件危险；
@@ -52,8 +70,12 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 - `scroll` `{"direction":"up|down|top|bottom|N","diff?","space?"}` → `{"ok":true,"space","before","after","max","via_wheel"}`
 
 ### `wait_for`
-- CLI：`wait-for [--selector S | --text T] [--timeout-ms N]`；MCP：`{"selector?","text?","timeout_ms?","space?"}`
-- 每 100 ms 轮询；成功 `{"ok":true,"space","selector|text","waited_ms"}`；超时退出码 4。
+- CLI：`wait-for [--selector S | --text T | --fn EXPR | --url SUBSTR] [--timeout-ms N]`
+- MCP：`{"selector?","text?","fn?","url?","timeout_ms?","space?"}`（四种目标**四选一**，给两个或 0 个 → 2）
+- 每 100 ms 轮询；成功 `{"ok":true,"space","selector|text|fn|url","waited_ms"}`；超时退出码 4。
+- `--fn`：轮询这个 JS 表达式，为真即返回（表达式自己抛错当「还没到」，继续轮询）。
+- `--url`：等 `location.href` 包含该串。
+- 空串（`--selector ""`）按参数错拒（2），不会变成「页面坏了」。
 
 ### `screenshot`
 - CLI：`screenshot [-o path]`；MCP：`{"out?","space?"}`
@@ -71,6 +93,92 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
 ### `cdp_raw`
 - `{"method":"Page.getLayoutMetrics","params?":{},"session?":"page|browser","space?"}`
 - 返回：`{"ok":true,"space","method","page":bool,"result":<CDP result>}`
+
+### `hover`
+- CLI：`hover <target>`；MCP：`{"target","diff?","space?"}`
+- 只派发 `Input.dispatchMouseEvent mouseMoved`（移到元素中心），**不按下、不点击**。
+- 用与 `click` 同一份可点性探针：元素不可见 / 在视口外 / 被遮挡照样报错（4），
+  不会「移到一个其实不在那儿的位置」。`disabled` 不拦。
+- 返回：`{"ok":true,"space","target","x","y","tag","name"}`
+
+### `dblclick`
+- CLI：`dblclick <target>`；MCP：`{"target","diff?","approve?","space?"}`
+- 事件序列：move → press(1)/release(1) → press(2)/release(2)（第二次 `clickCount=2`
+  浏览器才认成 `dblclick`）。危险动作闸门与 `click` 相同（双击「付款」也是付款）。
+- 返回：`{"ok":true,"space","target","mode","tag","name","danger","danger_reason"}`
+
+### `drag`
+- CLI：`drag <from> <to>`；MCP：`{"from","to","diff?","space?"}`
+- 事件序列：move(起点) → press → 6 次「按住移动」（线性插值，`buttons=1`）→ release(终点)。
+- 两个目标的坐标在**同一次注入**里算（各自 `scrollIntoView` 会把对方的坐标算错）。
+- 返回：`{"ok":true,"space","from","to","from_point":{"x","y"},"to_point":{"x","y"},
+  "from_tag","from_name","to_tag","to_name","steps"}`
+- 哪个目标没解析到，错误里写明 `drag(from)` / `drag(to)`。
+
+### `select`
+- CLI：`select <target> <value>`；MCP：`{"target","value","diff?","space?"}`（`value` 收字符串或数字）
+- 匹配优先级：`option.value` 精确 → `label`/文本精确 → 文本片段（**唯一**命中才算）。
+- 选中后派发 `input` + `change`（走 `HTMLSelectElement.prototype` 的原生 setter，
+  React 等受控组件才认）。
+- 返回：`{"ok":true,"space","target","value","label","index"}`
+- 目标不是 `<select>` → 2；option 找不到 → 4；文本片段命中多个 → 2（提示写全或直接用 value）。
+
+### `upload`
+- CLI：`upload <target> <file>...`；MCP：`{"target","files":[…],"diff?","space?"}`
+- 走 CDP `DOM.setFileInputFiles`（先取元素 objectId，再设文件）。CLI 侧把路径转成
+  **绝对路径**（相对路径在 serve 侧会按 serve 的 cwd 解析）。
+- 设完回读 `input.files`：仍是 0 个就报错（不谎报上传成功）。
+- 返回：`{"ok":true,"space","target","count","names","multiple"}`
+- 文件不存在 → 2；目标不是 `<input type=file>` → 2；非 `multiple` 却给多个文件 → 2。
+
+### `dialog`
+- CLI：`dialog accept|dismiss`；MCP：`{"action":"accept|dismiss","space?"}`
+- 发 `Page.handleJavaScriptDialog {accept}`；参数不是 accept/dismiss → 2。
+- 返回：`{"ok":true,"space","action","accepted":bool}`
+
+**实机摸出来的两条硬约束（别照直觉改实现）：**
+
+1. 浏览器只把弹框交给**在弹框出现之前就 `Page.enable` 过**的那条 CDP 会话。弹框开着时
+   渲染进程被 JS 阻塞，此时再 `Page.enable` / `Runtime.enable` / `Runtime.evaluate` 都会
+   一直等不到回应（实测：`Page.enable` 卡到超时，`Session::open` 卡满 20 s）。
+2. 因此：
+   - **常驻 `serve` 的缓存会话能接住**（它一直连着、早就 enable 过 Page）：`dialog` 命中
+     serve 时就在那条会话上发 handle，端到端实测 `confirm()` 返回 `true`、页面拿到结果。
+   - **直连（`--direct` / 没有 serve）接不住**别人弹的框：每条命令都是新会话。这条命令
+     走轻量通道（只连 ws + attach + 短超时 enable + handle），所以**不会卡**，但会给出
+     明确错误（没有弹框 → 「当前没有打开的 JS 对话框」；有弹框 → 「渲染进程正被 JS
+     阻塞…起 serve 常驻」），几百毫秒就返回。
+   - 内核在**最后一个调试会话断开**时也会自动撤销弹框 —— 所以「一次 CLI 触发弹框，下一次
+     CLI 再 accept」在直连模式下通常看到的是「没有对话框」（进程退出时就把框带走了）。
+- 已知副作用：用 `click` / `evaluate` 触发弹框的那条命令本身会卡在事后求值上（渲染进程
+  被阻塞），只能等看门狗超时。要接弹框，请让 serve 常驻并用 `evaluate` 里的
+  `setTimeout(...)` 等方式异步触发。
+
+### `fetch`
+- CLI：`fetch <url> [--method GET|POST|PUT|PATCH|DELETE|HEAD] [--body <str>] [--header "K: V"]...`
+- MCP：`{"url","method?","body?","headers?","space?"}`（`headers` 收字符串数组或对象）
+- 在**页面上下文**里 `fetch()`：`credentials:'include'`（带 cookie），跨域仍受页面的
+  CORS 约束 —— 这是「用页面身份发请求」，不是绕过浏览器。
+- 返回：`{"ok":true,"space","url","request_url","method","status","status_ok",
+  "content_type","json","text","truncated"}`
+- `json`：正文能 `JSON.parse` 就是解析结果，否则 `null`。正文超过 100 000 字符截断
+  并置 `truncated=true`。
+- 参数校验：空 url / 未知 method / `GET`·`HEAD` 带 body / `--header` 没有冒号 → 2。
+
+### `script`
+- CLI：`script [--file ops.json]`（缺省从 **stdin** 读）；MCP：`{"ops":[…],"approve?","space?"}`
+- 输入是一个 **op 对象数组**（也接受单个 op 对象），每条与 `/cmd/<op>` 的请求体同形：
+  `[{"op":"open","url":"https://example.com"},{"op":"click","target":"1000"},
+    {"op":"wait-for","selector":"h1","timeout_ms":5000},{"op":"title"}]`
+- 在**同一个 Space**（同一条 CDP 连接）上按顺序执行；整段转发给 serve 时只走一次 HTTP。
+- 输出：
+  - `--json`：**JSON 数组**，每条就是那条 op 自己的 JSON（另加 `"op"` 标明命令名）；
+  - 人类可读：逐条打印（`#1 open` + 那条 op 自己的输出）。
+- **遇到失败立刻停**，错误带上「第几步（哪条命令）」前缀，退出码用**失败那条 op** 的
+  退出码（2/4/5/…）；已经跑过的步骤不会回滚。
+- 每条 op 执行前都会 precheck（参数错在拉内核之前就报）。
+- MCP 的 `approve:true` 对数组里所有 op 生效（MCP 没有别处能逐条批准危险动作）。
+- 嵌套 `script` 允许，但没有必要。
 
 ## 3. 差分（`--diff` / `diff:true`）
 
@@ -92,8 +200,17 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
   越界会先导航到 `about:blank` 再返回 5。
 
 ### 危险动作
-见 `click` 一节。已知边界：词表判定，改名成「继续」的付款按钮不会拦；
-`press Enter` 触发表单提交、`evaluate` 里直接 `form.submit()` 不在闸门内。
+见 `click` 一节；`dblclick` 用同一套判定与审批。已知边界：词表判定，改名成「继续」的
+付款按钮不会拦；`press Enter` 触发表单提交、`evaluate` 里直接 `form.submit()` 不在闸门内。
+S9 补充的边界（如实记录）：
+
+- `fetch` 不做 allowlist 检查（它本来就是「用页面身份发请求」，页面自己能发同样的请求；
+  `evaluate` 里也能 `fetch`）。`--allow-domain` 管的是**导航**。
+- `dialog accept` 会放行 `confirm` 的「确定」，是**显式动作**（你得自己敲这条命令），
+  但不会替你判断弹的框该不该确认。
+- `drag` / `select` / `upload` 不走向 `--approve` 的危险词表：拖拽的落点、被选的 option、
+  目标输入框都不是「按钮」，词表判不准，宁可不给假保证。
+- `script` 里每条 op 都按各自的规则过闸门；被拒的那条会让整段以退出码 5 停下。
 
 ## 5. TTL 回收（space reap）
 
@@ -103,7 +220,7 @@ CLI 与 MCP 共用 `ab-core` 的同一套 Space/snapshot/action 实现；返回�
   reap 是纯同步进程、不建 tokio runtime，与 CDP 的异步环境隔离（见 reports/TTL.md §2）。
 - `space reap --once`：扫一轮就退出，stdout 打每行一个 Space 的处置
   （`{"reap":"reaped|reaped_failed|cleanup_stale_state|skip_fresh|skip_locked","space","pid","idle_ms"}`）。
-- 不属于 12 工具契约，MCP 不暴露；它是部署侧的常驻进程（与 `serve`/GUI 同级）。
+- 不属于 20 工具契约，MCP 不暴露；它是部署侧的常驻进程（与 `serve`/GUI 同级）。
 - doctor 增加「TTL 回收器」检查：心跳 `reaper.heartbeat` 5 s 内更新 = ok，否则 warn（不 fail）。
 - 正在使用的 Space 持有 `spaces\<name>.lock`，回收器抢不到锁会跳过，不会杀到命令脚下的内核。
 

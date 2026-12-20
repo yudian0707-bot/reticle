@@ -8,12 +8,20 @@
 //! agent-browser title [--space default]
 //! agent-browser url   [--space default]
 //! agent-browser snapshot [--space default] [--format text|json] [--scope page|viewport] [--diff]
-//! agent-browser click <ref|@ref|ref=N|selector> [--space default] [--diff]
+//! agent-browser click <ref|@ref|ref=N|selector|text=…|xpath=…> [--space default] [--diff]
 //! agent-browser type <ref|selector> <text> [--space default] [--diff]
 //! agent-browser press <Key> [--space default] [--diff]
 //! agent-browser scroll <up|down|top|bottom|N> [--space default] [--diff]
 //! agent-browser screenshot [--space default] [-o path.png]
 //! agent-browser evaluate <expression>     # S1 附加：供验收脚本断言页面状态
+//! agent-browser hover <target> | dblclick <target>
+//! agent-browser drag <from> <to>
+//! agent-browser select <target> <value>
+//! agent-browser upload <target> <file>...
+//! agent-browser dialog accept|dismiss
+//! agent-browser fetch <url> [--method GET|POST] [--body <str>] [--header "K: V"]...
+//! agent-browser wait-for [--selector S | --text T | --fn EXPR | --url SUBSTR] [--timeout-ms N]
+//! agent-browser script [--file ops.json]  # 从 stdin / 文件读 op 数组，按顺序执行
 //! ```
 
 use std::collections::{BTreeMap, HashSet};
@@ -167,7 +175,7 @@ pub enum Command {
         #[command(subcommand)]
         action: SpaceAction,
     },
-    /// 等待元素或文本出现（S4）
+    /// 等待条件成立（S4）：选择器 / 文本 / JS 表达式 / URL 包含，四选一
     WaitFor {
         /// CSS 选择器
         #[arg(long)]
@@ -175,6 +183,12 @@ pub enum Command {
         /// 页面文本片段
         #[arg(long)]
         text: Option<String>,
+        /// JS 表达式：轮询它，为真即返回（waitForFunction）
+        #[arg(long = "fn", value_name = "EXPR", allow_hyphen_values = true)]
+        fn_expr: Option<String>,
+        /// 等 location.href 包含这个串（waitForURL）
+        #[arg(long, value_name = "SUBSTR")]
+        url: Option<String>,
         /// 超时（毫秒）
         #[arg(long, default_value_t = 10_000)]
         timeout_ms: u64,
@@ -192,6 +206,79 @@ pub enum Command {
         #[arg(long)]
         browser: bool,
     },
+    /// 把鼠标移到元素中心（不点击）
+    Hover {
+        /// ref（21 / @21 / ref=21）或 CSS / role= / href= / text= / xpath= 定位符
+        target: String,
+        /// 动作后输出差分（无变化输出 unchanged）
+        #[arg(long)]
+        diff: bool,
+    },
+    /// 双击元素
+    Dblclick {
+        /// ref（21 / @21 / ref=21）或 CSS / role= / href= / text= / xpath= 定位符
+        target: String,
+        /// 动作后输出差分（无变化输出 unchanged）
+        #[arg(long)]
+        diff: bool,
+    },
+    /// 拖拽：从 from 元素拖到 to 元素
+    Drag {
+        /// 起点元素（ref 或定位符）
+        from: String,
+        /// 终点元素（ref 或定位符）
+        to: String,
+        /// 动作后输出差分（无变化输出 unchanged）
+        #[arg(long)]
+        diff: bool,
+    },
+    /// 对 <select> 选中一个 option（按 value 或可见文本）
+    Select {
+        /// <select> 元素（ref 或定位符）
+        target: String,
+        /// option 的 value 或可见文本
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+        /// 动作后输出差分（无变化输出 unchanged）
+        #[arg(long)]
+        diff: bool,
+    },
+    /// 给 <input type=file> 设文件（setInputFiles）
+    Upload {
+        /// <input type=file> 元素（ref 或定位符）
+        target: String,
+        /// 文件路径（可多个；目标没 multiple 时只能传一个）
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<String>,
+        /// 动作后输出差分（无变化输出 unchanged）
+        #[arg(long)]
+        diff: bool,
+    },
+    /// 处理 JS 对话框：accept / dismiss
+    Dialog {
+        /// accept（接受）或 dismiss（取消）
+        action: String,
+    },
+    /// 在页面上下文里用 fetch() 发请求（带 cookie）
+    Fetch {
+        /// 目标 URL（可写相对路径，按页面地址解析）
+        url: String,
+        /// HTTP 方法：GET/POST/PUT/PATCH/DELETE/HEAD
+        #[arg(long, default_value = "GET")]
+        method: String,
+        /// 请求体（GET/HEAD 不能带）
+        #[arg(long, allow_hyphen_values = true)]
+        body: Option<String>,
+        /// 请求头，形如 "Content-Type: application/json"（可重复）
+        #[arg(long = "header", value_name = "Key: Value")]
+        headers: Vec<String>,
+    },
+    /// 多步批量执行：读 JSON 数组里的多条 op，按顺序在同一个 Space 上跑
+    Script {
+        /// op 数组的 JSON 文件（缺省从 stdin 读）
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+    },
     /// 性能打点：动作往返 / snapshot 的 P50/P95（S6）
     #[command(hide = true)]
     Bench {
@@ -207,7 +294,7 @@ pub enum Command {
     },
     /// MCP server（stdio JSON-RPC，S4）
     Mcp {
-        /// 只列出 12 个工具定义
+        /// 只列出全部 20 个工具定义
         #[arg(long)]
         list: bool,
         /// 用 jsonschema 校验全部工具 schema
@@ -418,14 +505,37 @@ pub async fn run(cli: Cli) -> Result<u8> {
         Command::WaitFor {
             selector,
             text,
+            fn_expr,
+            url,
             timeout_ms,
-        } => wait_for_cmd(&ctx, selector, text, timeout_ms).await,
+        } => wait_for_cmd(&ctx, selector, text, fn_expr, url, timeout_ms).await,
         Command::Tabs => tabs_cmd(&ctx).await,
         Command::CdpRaw {
             method,
             params,
             browser,
         } => cdp_raw_cmd(&ctx, &method, &params, browser).await,
+        Command::Hover { target, diff } => hover_cmd(&ctx, &target, diff).await,
+        Command::Dblclick { target, diff } => dblclick_cmd(&ctx, &target, diff).await,
+        Command::Drag { from, to, diff } => drag_cmd(&ctx, &from, &to, diff).await,
+        Command::Select {
+            target,
+            value,
+            diff,
+        } => select_cmd(&ctx, &target, &value, diff).await,
+        Command::Upload {
+            target,
+            files,
+            diff,
+        } => upload_cmd(&ctx, &target, &files, diff).await,
+        Command::Dialog { action } => dialog_cmd(&ctx, &action).await,
+        Command::Fetch {
+            url,
+            method,
+            body,
+            headers,
+        } => fetch_cmd(&ctx, &url, &method, body.as_deref(), &headers).await,
+        Command::Script { file } => script_cmd(&ctx, file.as_deref()).await,
         Command::Bench {
             iterations,
             url,
@@ -760,6 +870,8 @@ async fn wait_for_cmd(
     ctx: &Ctx,
     selector: Option<String>,
     text: Option<String>,
+    fn_expr: Option<String>,
+    url: Option<String>,
     timeout_ms: u64,
 ) -> Result<u8> {
     run_op(
@@ -767,6 +879,8 @@ async fn wait_for_cmd(
         agent::cmd::Op::WaitFor {
             selector,
             text,
+            fn_expr,
+            url,
             timeout_ms,
         },
     )
@@ -789,6 +903,162 @@ async fn cdp_raw_cmd(ctx: &Ctx, method: &str, raw_params: &str, browser: bool) -
         },
     )
     .await
+}
+
+// ---------------------------------------------------------------------------
+// S9：动作面补齐（hover / dblclick / drag / select / upload / dialog / fetch）+ script
+// ---------------------------------------------------------------------------
+
+async fn hover_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Hover {
+            target: target.to_string(),
+            diff,
+        },
+    )
+    .await
+}
+
+async fn dblclick_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::DblClick {
+            target: target.to_string(),
+            diff,
+        },
+    )
+    .await
+}
+
+async fn drag_cmd(ctx: &Ctx, from: &str, to: &str, diff: bool) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Drag {
+            from: from.to_string(),
+            to: to.to_string(),
+            diff,
+        },
+    )
+    .await
+}
+
+async fn select_cmd(ctx: &Ctx, target: &str, value: &str, diff: bool) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Select {
+            target: target.to_string(),
+            value: value.to_string(),
+            diff,
+        },
+    )
+    .await
+}
+
+async fn upload_cmd(ctx: &Ctx, target: &str, files: &[String], diff: bool) -> Result<u8> {
+    // 路径在 CLI 侧就转绝对路径：转发给常驻 serve 时，相对路径会按 serve 的 cwd 解析
+    // （不是命令所在的目录），传绝对值两条路才一致。
+    let files: Vec<String> = files
+        .iter()
+        .map(|f| {
+            std::path::absolute(f)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| f.clone())
+        })
+        .collect();
+    run_op(
+        ctx,
+        agent::cmd::Op::Upload {
+            target: target.to_string(),
+            files,
+            diff,
+        },
+    )
+    .await
+}
+
+async fn dialog_cmd(ctx: &Ctx, action: &str) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Dialog {
+            action: action.to_string(),
+        },
+    )
+    .await
+}
+
+async fn fetch_cmd(
+    ctx: &Ctx,
+    url: &str,
+    method: &str,
+    body: Option<&str>,
+    headers: &[String],
+) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Fetch {
+            url: url.to_string(),
+            method: method.to_string(),
+            body: body.map(str::to_string),
+            headers: headers.to_vec(),
+        },
+    )
+    .await
+}
+
+/// `script`：读 JSON（`--file` 或 stdin）→ 解析成 op 列表 → 交给同一套执行入口。
+///
+/// 转发给 serve 时整段只走一次 HTTP（一条 CDP 长连接内按序执行），比 shell 里连着
+/// 调 N 次 CLI 省掉 N 次「起进程 + 连 CDP + 等稳定」。
+async fn script_cmd(ctx: &Ctx, file: Option<&Path>) -> Result<u8> {
+    let text = match file {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|e| AbError::BadArg(format!("读不到 script 文件 {}: {e}", path.display())))?,
+        None => {
+            use tokio::io::AsyncReadExt as _;
+            let mut buf = String::new();
+            let mut stdin = tokio::io::stdin();
+            stdin
+                .read_to_string(&mut buf)
+                .await
+                .map_err(|e| AbError::BadArg(format!("读 stdin 失败: {e}")))?;
+            buf
+        }
+    };
+    let ops = parse_script_ops(&text)?;
+    run_op(ctx, agent::cmd::Op::Script { ops }).await
+}
+
+/// 把 script 的 JSON 文本解析成 op 列表。
+///
+/// 接受两种写法：op 对象**数组**（标准），或**单个 op 对象**（省一层方括号，方便
+/// `echo '{"op":"title"}' | agent-browser script`）。每条 op 都要求是对象且带 `op` 字段。
+fn parse_script_ops(text: &str) -> Result<Vec<agent::cmd::Op>> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(AbError::BadArg(
+            "script 需要从 stdin 或 --file 读一段 JSON：op 对象数组，形如 [{\"op\":\"open\",\"url\":\"https://…\"}]"
+                .to_string(),
+        ));
+    }
+    let value: Value = serde_json::from_str(trimmed)
+        .map_err(|e| AbError::BadArg(format!("script 输入不是合法 JSON: {e}")))?;
+    match value {
+        Value::Array(items) => items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                serde_json::from_value::<agent::cmd::Op>(item).map_err(|e| {
+                    AbError::BadArg(format!("script 第 {} 条 op 解析失败: {e}", index + 1))
+                })
+            })
+            .collect(),
+        Value::Object(_) => Ok(vec![serde_json::from_value::<agent::cmd::Op>(value)
+            .map_err(|e| AbError::BadArg(format!("script 的单条 op 解析失败: {e}")))?]),
+        other => Err(AbError::BadArg(format!(
+            "script 需要 op 对象数组（形如 [{{\"op\":\"open\",\"url\":\"…\"}}]），收到: {other}"
+        ))),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -841,6 +1111,16 @@ async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
                 return Err(e);
             }
         }
+    }
+    // 直连：dialog 不能先建完整会话。弹框开着时渲染进程被 JS 阻塞，`Session::open` 里的
+    // `Page.enable` / `Runtime.enable` 等不到回应（实测卡满 20 s 超时）；而这条命令只需要
+    // 「连 ws + attach + enable + handle」四步，走 `space::DialogChannel` 轻量通道。
+    // （serve 命中时不走这里：serve 的缓存会话早就 enable 过 Page，它才接得住弹框。）
+    if matches!(op, agent::cmd::Op::Dialog { .. }) {
+        let reply = agent::cmd::exec_dialog_light(&ctx.space, &op).await?;
+        log_route(&op, "direct_dialog", started);
+        print!("{}", reply.render(want_json));
+        return Ok(0);
     }
     let mut session = ctx.session().await?;
     let reply = agent::cmd::exec(

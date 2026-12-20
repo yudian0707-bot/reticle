@@ -147,6 +147,138 @@ pub struct Session {
     pub kernel: RunningKernel,
 }
 
+/// 处理 JS 对话框专用的**轻量**连接：只做「连 browser ws + attach page target」。
+///
+/// 为什么不能复用 [`Session::open`]：对话框（`alert` / `confirm` / `prompt`）开着时
+/// 渲染进程被 JS 阻塞，`Page.enable` / `Runtime.enable` / `DOM.enable` 与任何
+/// `Runtime.evaluate` 都会一直等不到回应（实测：`Page.enable` 直接超时，
+/// `Session::open` 卡满 20 s 超时），而 `Target.attachToTarget` 与
+/// `Page.handleJavaScriptDialog` 由浏览器进程处理，照样可用。所以这条路**只走这两步**，
+/// 别往里加需要渲染器的命令（否则又变成「有对话框就卡死」）。
+///
+/// 另一个实测结论写在这里，免得以后有人问：内核在**最后一个调试会话断开**时会自动
+/// 取消对话框。直连模式下「一次 CLI 触发弹框 → 下一次 CLI 再 accept」多半看到
+/// 「没有对话框」（进程退出时就把框带走了）；想真正接住，得让某个会话一直连着
+/// （常驻 `serve`，或者页面自己弹框时处理）。
+pub struct DialogChannel {
+    client: CdpClient,
+    session_id: String,
+}
+
+impl DialogChannel {
+    /// 连到某个 Space 的内核并 attach 到它的受控 tab（不做任何 `*.enable`）。
+    pub async fn connect(space: &str) -> Result<Self> {
+        let state = SpaceState::load(space).ok_or_else(|| {
+            AbError::kernel(format!(
+                "Space `{space}` 不存在（没有状态文件）：先执行一次 open 把内核拉起来"
+            ))
+        })?;
+        if state.ws_url.is_empty() {
+            return Err(AbError::kernel(format!(
+                "Space `{space}` 没有记录调试地址（ws_url）：先执行一次 open"
+            )));
+        }
+        let client = CdpClient::connect(&state.ws_url).await?;
+        // 先试记录的受控 tab；它可能已经被关掉了，那就退回第一个 page target。
+        let mut candidates: Vec<String> = Vec::new();
+        if let Some(id) = state.target_id.clone() {
+            if !id.is_empty() {
+                candidates.push(id);
+            }
+        }
+        for target in client.list_targets().await? {
+            if target.kind == "page" && !candidates.contains(&target.target_id) {
+                candidates.push(target.target_id);
+            }
+        }
+        let mut last_err: Option<AbError> = None;
+        for target_id in candidates {
+            match client
+                .browser_call(
+                    "Target.attachToTarget",
+                    serde_json::json!({ "targetId": target_id, "flatten": true }),
+                )
+                .await
+            {
+                Ok(attached) => match attached
+                    .get("sessionId")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+                {
+                    Some(session_id) => return Ok(Self { client, session_id }),
+                    None => {
+                        last_err = Some(AbError::cdp(format!(
+                            "attach target {target_id} 后没有拿到 sessionId"
+                        )))
+                    }
+                },
+                Err(e) => last_err = Some(e),
+            }
+        }
+        Err(last_err
+            .unwrap_or_else(|| AbError::kernel(format!("Space `{space}` 没有可 attach 的标签页"))))
+    }
+
+    /// 发 `Page.handleJavaScriptDialog`。
+    ///
+    /// 三步都必须按顺序做，缺一不可（实测出来的约束，别简化）：
+    /// 1. `Page.enable` —— 浏览器只把弹框交给「已经 enable 过 Page 的会话」，
+    ///    没 enable 过的会话一律回 `No dialog is showing`（矩阵实验 other 模式）；
+    /// 2. 所以 enable 这一步**只能在弹框出现之前**完成：弹框开着时它自己会卡住
+    ///    （渲染进程被 JS 阻塞）→ 这里给 1.2 s 上限，超时就直接报「渲染进程被阻塞」；
+    /// 3. 之后才开始 handle。
+    ///
+    /// 换句话说：直连模式下一条命令 = 一个新会话，接不住「上一条命令弹出、现在还开着」
+    /// 的框；能接住的是常驻 `serve` 的缓存会话（它一直连着，早就 enable 过 Page）。
+    pub async fn handle_dialog(&self, accept: bool) -> Result<()> {
+        let verb = if accept { "接受" } else { "取消" };
+        // 第 1 步：enable（有弹框时会卡住，给它一个短上限）
+        let enabled = tokio::time::timeout(
+            DIALOG_ENABLE_TIMEOUT,
+            self.client
+                .session_call(&self.session_id, "Page.enable", serde_json::Value::Null),
+        )
+        .await;
+        match enabled {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {
+                return Err(AbError::Other(format!(
+                    "无法{verb}：渲染进程正被 JS 阻塞（多半有对话框开着），而处理弹框的会话必须在弹框\
+                     出现之前就 enable 过 Page —— 直连模式下每条命令都是新会话，接不住。\
+                     起 `agent-browser serve` 常驻（它的缓存会话一直连着），再用 dialog accept/dismiss 就能处理"
+                )))
+            }
+        }
+        // 第 3 步：handle
+        match self
+            .client
+            .session_call(
+                &self.session_id,
+                "Page.handleJavaScriptDialog",
+                serde_json::json!({ "accept": accept }),
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let text = e.to_string().to_lowercase();
+                if text.contains("no dialog") || text.contains("not showing") {
+                    Err(AbError::Other(format!(
+                        "当前没有打开的 JS 对话框，无法{verb}（对话框得由页面自己触发：alert / confirm / \
+                         prompt；内核在调试会话全部断开时也会自动撤销它）"
+                    )))
+                } else {
+                    Err(e)
+                }
+            }
+        }
+    }
+}
+
+/// 轻量通道里 `Page.enable` 的上限：正常几十毫秒就回，卡住只可能是渲染进程被阻塞。
+const DIALOG_ENABLE_TIMEOUT: Duration = Duration::from_millis(1200);
+
 impl Session {
     /// 打开（或自动拉起）一个 Space，并 attach 到它的受控 tab。
     ///

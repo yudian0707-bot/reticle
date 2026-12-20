@@ -236,6 +236,23 @@ async fn action_diff(ctx: &Ctx, session: &mut Session) -> Result<Value> {
     }))
 }
 
+/// 跑一条 [`cmd::Op`] 并直接返回它的 `--json` 形状。
+///
+/// MCP 的新工具（hover / dblclick / drag / select / upload / dialog / fetch / script）
+/// 都走这条路：与 CLI / serve 共用 [`cmd::exec`] 的同一份实现，返回形状与 `--json`
+/// 逐字段相同 —— 一致性由结构保证，不靠两边各写一遍再对齐。
+pub async fn exec_op(ctx: &Ctx, op: cmd::Op, approve: Approval) -> Result<Value> {
+    // dialog 不能先建完整会话：对话框开着时 `Page.enable` / `Runtime.enable` 会等不到
+    // 回应（渲染进程被 JS 阻塞），见 `cmd::exec_dialog_light`。
+    if matches!(op, cmd::Op::Dialog { .. }) {
+        return Ok(cmd::exec_dialog_light(&ctx.space, &op).await?.json);
+    }
+    let mut session = ctx.session().await?;
+    let reply = cmd::exec(&mut session, &ctx.space, &ctx.policy, approve, op).await?;
+    guard_after(ctx, &mut session).await?;
+    Ok(reply.json)
+}
+
 /// `evaluate`。
 pub async fn evaluate(ctx: &Ctx, expression: &str) -> Result<Value> {
     let mut session = ctx.session().await?;
@@ -245,11 +262,15 @@ pub async fn evaluate(ctx: &Ctx, expression: &str) -> Result<Value> {
     Ok(json!({"ok": true, "space": ctx.space, "value": value}))
 }
 
-/// `wait_for` 的目标：选择器出现，或页面文本包含某段文字。
+/// `wait_for` 的目标：选择器出现、页面文本出现、JS 表达式为真、或 URL 包含某段。
 #[derive(Debug, Clone)]
 pub enum WaitTarget {
     Selector(String),
     Text(String),
+    /// `--fn`：每轮求值一次这个 JS 表达式，为真即返回
+    Function(String),
+    /// `--url`：等 `location.href` 包含这个串
+    Url(String),
 }
 
 /// `wait_for`：每 100 ms 轮询一次，超时按「元素未找到」（退出码 4）报错。
@@ -266,6 +287,14 @@ pub async fn wait_for(ctx: &Ctx, target: &WaitTarget, timeout: Duration) -> Resu
             WaitTarget::Text(text) => format!(
                 "!!document.body && document.body.innerText.includes({})",
                 serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
+            ),
+            // 表达式自己可能抛错（元素还没出现）：抛错当「还没到」，继续轮询到超时。
+            WaitTarget::Function(expr) => format!(
+                "(() => {{ try {{ return !!({expr}); }} catch (e) {{ return false; }} }})()"
+            ),
+            WaitTarget::Url(substr) => format!(
+                "String(location.href || '').includes({})",
+                serde_json::to_string(substr).unwrap_or_else(|_| "\"\"".to_string())
             ),
         };
         let found = session
@@ -284,12 +313,20 @@ pub async fn wait_for(ctx: &Ctx, target: &WaitTarget, timeout: Duration) -> Resu
                 WaitTarget::Text(text) => {
                     json!({"ok": true, "space": ctx.space, "text": text, "waited_ms": waited_ms})
                 }
+                WaitTarget::Function(expr) => {
+                    json!({"ok": true, "space": ctx.space, "fn": expr, "waited_ms": waited_ms})
+                }
+                WaitTarget::Url(substr) => {
+                    json!({"ok": true, "space": ctx.space, "url": substr, "waited_ms": waited_ms})
+                }
             });
         }
         if Instant::now() >= deadline {
             let what = match target {
                 WaitTarget::Selector(sel) => format!("选择器 {sel}"),
                 WaitTarget::Text(text) => format!("文本 {text:?}"),
+                WaitTarget::Function(expr) => format!("表达式 {expr}"),
+                WaitTarget::Url(substr) => format!("URL 包含 {substr:?}"),
             };
             return Err(AbError::ElementNotFound(format!(
                 "wait_for 超时（{} ms）：{} 没出现",

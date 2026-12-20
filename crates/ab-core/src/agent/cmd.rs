@@ -22,6 +22,9 @@ use crate::stability;
 use super::Policy;
 
 /// serve 能否直接接管的命令（`/cmd/<op>` 的 op 名与 CLI 子命令一一对应）。
+///
+/// 反序列化：`{"op": "<名字>", …}`（serde tag）。**新加的字段一律 `#[serde(default)]`**，
+/// 免得旧客户端少传一个字段就整个 op 解析不出来。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum Op {
@@ -33,23 +36,29 @@ pub enum Op {
     Snapshot {
         format: String,
         scope: String,
+        #[serde(default)]
         diff: bool,
     },
     Click {
         target: String,
+        /// 缺省 false：手写 `{"op":"click","target":"1000"}` 时不用非写 diff 不可
+        #[serde(default)]
         diff: bool,
     },
     Type {
         target: String,
         text: String,
+        #[serde(default)]
         diff: bool,
     },
     Press {
         key: String,
+        #[serde(default)]
         diff: bool,
     },
     Scroll {
         direction: String,
+        #[serde(default)]
         diff: bool,
     },
     Screenshot {
@@ -60,8 +69,18 @@ pub enum Op {
     },
     Tabs,
     WaitFor {
+        #[serde(default)]
         selector: Option<String>,
+        #[serde(default)]
         text: Option<String>,
+        /// 轮询这个 JS 表达式，为真即返回（CLI `--fn`；JSON 里键名就是 `fn`）
+        #[serde(default, rename = "fn", alias = "fn_expr")]
+        fn_expr: Option<String>,
+        /// 等 `location.href` 包含这个串（CLI `--url`）
+        #[serde(default)]
+        url: Option<String>,
+        /// 缺省 10 s（与 CLI 默认一致），免得 script 里的 wait-for 忘了写就 0 ms 超时
+        #[serde(default = "default_wait_timeout_ms")]
         timeout_ms: u64,
     },
     CdpRaw {
@@ -69,6 +88,68 @@ pub enum Op {
         params: Value,
         browser: bool,
     },
+    /// 把鼠标移到元素中心（不点击）
+    Hover {
+        target: String,
+        #[serde(default)]
+        diff: bool,
+    },
+    /// 双击
+    #[serde(rename = "dblclick")]
+    DblClick {
+        target: String,
+        #[serde(default)]
+        diff: bool,
+    },
+    /// 从 `from` 元素拖到 `to` 元素
+    Drag {
+        from: String,
+        to: String,
+        #[serde(default)]
+        diff: bool,
+    },
+    /// 对 `<select>` 选中一个 option（按 value 或可见文本）
+    Select {
+        target: String,
+        value: String,
+        #[serde(default)]
+        diff: bool,
+    },
+    /// 给 `<input type=file>` 设文件
+    Upload {
+        target: String,
+        files: Vec<String>,
+        #[serde(default)]
+        diff: bool,
+    },
+    /// 处理 JS 对话框：`accept` / `dismiss`
+    Dialog {
+        action: String,
+    },
+    /// 在页面上下文里 `fetch()`
+    Fetch {
+        url: String,
+        #[serde(default = "default_fetch_method")]
+        method: String,
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        headers: Vec<String>,
+    },
+    /// 按顺序执行一串 op（多步批量入口，在同一个 Space 上跑）
+    Script {
+        ops: Vec<Op>,
+    },
+}
+
+/// `wait-for` 缺省超时（与 CLI `--timeout-ms` 的默认值一致）。
+fn default_wait_timeout_ms() -> u64 {
+    10_000
+}
+
+/// `fetch` 的缺省方法。
+fn default_fetch_method() -> String {
+    "GET".to_string()
 }
 
 impl Op {
@@ -88,19 +169,46 @@ impl Op {
             Op::Tabs => "tabs",
             Op::WaitFor { .. } => "wait-for",
             Op::CdpRaw { .. } => "cdp-raw",
+            Op::Hover { .. } => "hover",
+            Op::DblClick { .. } => "dblclick",
+            Op::Drag { .. } => "drag",
+            Op::Select { .. } => "select",
+            Op::Upload { .. } => "upload",
+            Op::Dialog { .. } => "dialog",
+            Op::Fetch { .. } => "fetch",
+            Op::Script { .. } => "script",
         }
     }
 
     /// 有副作用（重放会改页面状态）。serve 转发只在「请求没发出去」时才回退。
+    ///
+    /// `hover` 也算：它不点击，但 mouseover 处理器照样能改页面（下拉菜单、懒加载）；
+    /// `fetch` 更不用说（POST 重放就是重复下单）。宁可少重放一次，也别干两遍。
     pub fn has_side_effect(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Op::Open { .. }
-                | Op::Click { .. }
-                | Op::Type { .. }
-                | Op::Press { .. }
-                | Op::Scroll { .. }
-        )
+            | Op::Click { .. }
+            | Op::Type { .. }
+            | Op::Press { .. }
+            | Op::Scroll { .. }
+            | Op::Hover { .. }
+            | Op::DblClick { .. }
+            | Op::Drag { .. }
+            | Op::Select { .. }
+            | Op::Upload { .. }
+            | Op::Dialog { .. }
+            | Op::Fetch { .. } => true,
+            // script 里只要有一条带副作用就算：重放整段可能把动作再做一遍。
+            Op::Script { ops } => ops.iter().any(Op::has_side_effect),
+            Op::Title
+            | Op::Url
+            | Op::Snapshot { .. }
+            | Op::Screenshot { .. }
+            | Op::Evaluate { .. }
+            | Op::Tabs
+            | Op::WaitFor { .. }
+            | Op::CdpRaw { .. } => false,
+        }
     }
 }
 
@@ -167,16 +275,191 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
                 ));
             }
         }
+        Op::WaitFor {
+            selector,
+            text,
+            fn_expr,
+            url,
+            ..
+        } => {
+            wait_target(
+                selector.as_deref(),
+                text.as_deref(),
+                fn_expr.as_deref(),
+                url.as_deref(),
+            )?;
+        }
+        Op::Hover { target, .. } | Op::DblClick { target, .. } | Op::Select { target, .. } => {
+            Target::parse(target)?;
+        }
+        Op::Drag { from, to, .. } => {
+            Target::parse(from)?;
+            Target::parse(to)?;
+        }
+        Op::Upload { target, files, .. } => {
+            Target::parse(target)?;
+            if files.is_empty() {
+                return Err(AbError::BadArg(
+                    "upload 至少需要一个文件（例：upload 21 ./logo.png）".to_string(),
+                ));
+            }
+        }
+        Op::Dialog { action } => {
+            parse_dialog_action(action)?;
+        }
+        Op::Fetch {
+            url,
+            method,
+            body,
+            headers,
+        } => {
+            if url.trim().is_empty() {
+                return Err(AbError::BadArg("fetch 需要 url".to_string()));
+            }
+            check_fetch_method(method)?;
+            if body.is_some()
+                && matches!(method.trim().to_ascii_uppercase().as_str(), "GET" | "HEAD")
+            {
+                return Err(AbError::BadArg(format!(
+                    "fetch: {} 请求不能带 body（浏览器会拒绝）",
+                    method.trim().to_ascii_uppercase()
+                )));
+            }
+            action::parse_headers(headers)?;
+        }
+        // 批量入口：逐条先校验参数，别跑到第 5 条才发现第 2 条写错了。
+        Op::Script { ops } => {
+            for inner in ops {
+                precheck(policy, inner)?;
+            }
+        }
         _ => {}
     }
     Ok(())
+}
+
+/// `wait-for` 的四种目标：**恰好**给一个（给两个就报参数错，别猜哪个是用户要的）。
+///
+/// 抽出来给 precheck 与 exec 共用 —— 两处判定必须一致，否则「提前报错」与
+/// 「真的执行时报错」会给出不同的口径。
+fn wait_target(
+    selector: Option<&str>,
+    text: Option<&str>,
+    fn_expr: Option<&str>,
+    url: Option<&str>,
+) -> Result<super::WaitTarget> {
+    let given = [
+        selector.map(|_| "selector"),
+        text.map(|_| "text"),
+        fn_expr.map(|_| "fn"),
+        url.map(|_| "url"),
+    ];
+    let chosen: Vec<&str> = given.iter().copied().flatten().collect();
+    if chosen.len() != 1 {
+        return Err(AbError::BadArg(format!(
+            "wait-for 需要 --selector / --text / --fn / --url 四选一（收到 {} 个）",
+            chosen.len()
+        )));
+    }
+    // 空串一律拒：`--selector ""` 会让页面里的 querySelector 抛语法错，报成「页面坏了」。
+    let non_empty = |value: &str, flag: &str| -> Result<String> {
+        if value.trim().is_empty() {
+            return Err(AbError::BadArg(format!("{flag} 不能为空")));
+        }
+        Ok(value.to_string())
+    };
+    match chosen[0] {
+        "selector" => Ok(super::WaitTarget::Selector(non_empty(
+            selector.unwrap_or_default(),
+            "--selector",
+        )?)),
+        "text" => Ok(super::WaitTarget::Text(non_empty(
+            text.unwrap_or_default(),
+            "--text",
+        )?)),
+        "fn" => Ok(super::WaitTarget::Function(non_empty(
+            fn_expr.unwrap_or_default(),
+            "--fn",
+        )?)),
+        _ => Ok(super::WaitTarget::Url(non_empty(
+            url.unwrap_or_default(),
+            "--url",
+        )?)),
+    }
+}
+
+/// 处理 JS 对话框（`accept` / `dismiss`）：走**轻量通道**，不碰完整会话。
+///
+/// 对话框开着时渲染进程被 JS 阻塞，`Session::open` 里的 `Page.enable` /
+/// `Runtime.enable` 等不到回应（实测卡满 20 s 超时），所以这里只连 browser ws +
+/// attach page target 就发 `Page.handleJavaScriptDialog`（见
+/// [`crate::space::DialogChannel`]）。CLI 直连与 MCP 入口都先调本函数，
+/// 免得为了「处理一个弹框」先把内核会话卡住。
+pub async fn exec_dialog_light(space: &str, op: &Op) -> Result<Reply> {
+    match op {
+        Op::Dialog { action } => run_dialog(space, action).await,
+        other => Err(AbError::BadArg(format!(
+            "exec_dialog_light 只处理 dialog，收到: {}",
+            other.name()
+        ))),
+    }
+}
+
+/// `dialog` 的实际动作 + 返回形状（`exec` 与 [`exec_dialog_light`] 共用）。
+async fn run_dialog(space: &str, raw_action: &str) -> Result<Reply> {
+    let accept = parse_dialog_action(raw_action)?;
+    crate::space::DialogChannel::connect(space)
+        .await?
+        .handle_dialog(accept)
+        .await?;
+    Ok(dialog_reply(space, accept))
+}
+
+/// `dialog` 的返回形状（两条路共用：api 成功后的 Reply）。
+fn dialog_reply(space: &str, accept: bool) -> Reply {
+    let action = if accept { "accept" } else { "dismiss" };
+    Reply {
+        json: json!({
+            "ok": true,
+            "space": space,
+            "action": action,
+            "accepted": accept,
+        }),
+        human: format!(
+            "已{} JS 对话框（Page.handleJavaScriptDialog accept={accept}）",
+            if accept { "接受" } else { "取消" }
+        ),
+        raw: None,
+    }
+}
+
+/// `dialog accept|dismiss` → `true`（接受）/ `false`（取消）。
+pub(crate) fn parse_dialog_action(raw: &str) -> Result<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "accept" | "ok" | "true" => Ok(true),
+        "dismiss" | "cancel" | "false" => Ok(false),
+        other => Err(AbError::BadArg(format!(
+            "dialog 只接受 accept 或 dismiss，收到: {other}"
+        ))),
+    }
+}
+
+/// `fetch --method` 只放行这几个（其余方法浏览器会拒，或者拼不出预检请求）。
+fn check_fetch_method(method: &str) -> Result<()> {
+    match method.trim().to_ascii_uppercase().as_str() {
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" => Ok(()),
+        other => Err(AbError::BadArg(format!(
+            "fetch --method 只支持 GET/POST/PUT/PATCH/DELETE/HEAD，收到: {other}"
+        ))),
+    }
 }
 
 /// ref → 所属子 frame 的 frameId（主 frame 的 ref 返回 None）。
 fn frame_of(session: &Session, target: &Target) -> Option<String> {
     match target {
         Target::Ref(r) => session.state.frame_refs.get(r).cloned(),
-        Target::Selector(_) => None,
+        // text= / xpath= / CSS 都只在主文档里解析（子 frame 的文本定位没有 ref 表可依）
+        _ => None,
     }
 }
 
@@ -351,8 +634,259 @@ pub async fn exec(
         Op::WaitFor {
             selector,
             text,
+            fn_expr,
+            url,
             timeout_ms,
-        } => exec_wait_for(session, space, selector, text, timeout_ms).await,
+        } => {
+            let target = wait_target(
+                selector.as_deref(),
+                text.as_deref(),
+                fn_expr.as_deref(),
+                url.as_deref(),
+            )?;
+            exec_wait_for(session, space, target, timeout_ms).await
+        }
+        Op::Hover { target, diff } => {
+            let raw_target = target.clone();
+            let target = Target::parse(&target)?;
+            let point = action::hover(
+                &session.client,
+                &target,
+                session.state.snapshot_doc_id.as_deref(),
+            )
+            .await?;
+            session.touch()?;
+            if diff {
+                return exec_diff(session, space).await;
+            }
+            Ok(Reply {
+                json: json!({
+                    "ok": true,
+                    "space": space,
+                    "target": raw_target,
+                    "x": point.x,
+                    "y": point.y,
+                    "tag": point.tag,
+                    "name": point.name,
+                }),
+                human: format!(
+                    "已悬停 {} · <{}> {}（{}, {}）",
+                    target.describe(),
+                    point.tag,
+                    point.name,
+                    point.x.round(),
+                    point.y.round()
+                ),
+                raw: None,
+            })
+        }
+        Op::DblClick { target, diff } => {
+            let raw_target = target.clone();
+            let target = Target::parse(&target)?;
+            let outcome = action::dblclick(
+                &session.client,
+                &target,
+                session.state.snapshot_doc_id.as_deref(),
+                approve,
+                space,
+            )
+            .await?;
+            session.touch()?;
+            if diff {
+                return exec_diff(session, space).await;
+            }
+            Ok(Reply {
+                json: json!({
+                    "ok": true,
+                    "space": space,
+                    "target": raw_target,
+                    "mode": outcome.mode,
+                    "tag": outcome.tag,
+                    "name": outcome.name,
+                    "danger": outcome.danger,
+                    "danger_reason": outcome.danger_reason,
+                }),
+                human: format!(
+                    "已双击 {} · {}<{}> {}",
+                    target.describe(),
+                    outcome.mode,
+                    outcome.tag,
+                    outcome.name
+                ),
+                raw: None,
+            })
+        }
+        Op::Drag { from, to, diff } => {
+            let from_target = Target::parse(&from)?;
+            let to_target = Target::parse(&to)?;
+            let outcome = action::drag(&session.client, &from_target, &to_target).await?;
+            session.touch()?;
+            if diff {
+                return exec_diff(session, space).await;
+            }
+            Ok(Reply {
+                json: json!({
+                    "ok": true,
+                    "space": space,
+                    "from": from,
+                    "to": to,
+                    "from_point": {"x": outcome.from_x, "y": outcome.from_y},
+                    "to_point": {"x": outcome.to_x, "y": outcome.to_y},
+                    "from_tag": outcome.from_tag,
+                    "from_name": outcome.from_name,
+                    "to_tag": outcome.to_tag,
+                    "to_name": outcome.to_name,
+                    "steps": outcome.steps,
+                }),
+                human: format!(
+                    "已拖拽 {} <{}> → {} <{}>（{},{} → {},{}，{} 步按住移动）",
+                    from_target.describe(),
+                    outcome.from_tag,
+                    to_target.describe(),
+                    outcome.to_tag,
+                    outcome.from_x.round(),
+                    outcome.from_y.round(),
+                    outcome.to_x.round(),
+                    outcome.to_y.round(),
+                    outcome.steps
+                ),
+                raw: None,
+            })
+        }
+        Op::Select {
+            target,
+            value,
+            diff,
+        } => {
+            let raw_target = target.clone();
+            let target = Target::parse(&target)?;
+            let outcome = action::select_option(
+                &session.client,
+                &target,
+                &value,
+                session.state.snapshot_doc_id.as_deref(),
+            )
+            .await?;
+            session.touch()?;
+            if diff {
+                return exec_diff(session, space).await;
+            }
+            Ok(Reply {
+                json: json!({
+                    "ok": true,
+                    "space": space,
+                    "target": raw_target,
+                    "value": outcome.value,
+                    "label": outcome.label,
+                    "index": outcome.index,
+                }),
+                human: format!(
+                    "已选中 {} 的 option: {}（value={:?}，第 {} 项）",
+                    target.describe(),
+                    outcome.label,
+                    outcome.value,
+                    outcome.index
+                ),
+                raw: None,
+            })
+        }
+        Op::Upload {
+            target,
+            files,
+            diff,
+        } => {
+            let raw_target = target.clone();
+            let target = Target::parse(&target)?;
+            let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+            let outcome = action::upload(
+                &session.client,
+                &target,
+                &paths,
+                session.state.snapshot_doc_id.as_deref(),
+            )
+            .await?;
+            session.touch()?;
+            if diff {
+                return exec_diff(session, space).await;
+            }
+            Ok(Reply {
+                json: json!({
+                    "ok": true,
+                    "space": space,
+                    "target": raw_target,
+                    "count": outcome.count,
+                    "names": outcome.names,
+                    "multiple": outcome.multiple,
+                }),
+                human: format!(
+                    "已设置 {} 的文件（{} 个，回读 input.files = {}）：{}",
+                    target.describe(),
+                    paths.len(),
+                    outcome.count,
+                    outcome.names.join(", ")
+                ),
+                raw: None,
+            })
+        }
+        Op::Dialog { action: raw_action } => {
+            // 会话已经建好的这条路上直接发 CDP：常驻 serve 的缓存会话「早就 enable 过
+            // Page」，浏览器才把弹框交给它（新建会话在弹框开着时会卡在 Page.enable）。
+            let accept = parse_dialog_action(&raw_action)?;
+            action::dialog(&session.client, accept).await?;
+            session.touch()?;
+            Ok(dialog_reply(space, accept))
+        }
+        Op::Fetch {
+            url,
+            method,
+            body,
+            headers,
+        } => {
+            check_fetch_method(&method)?;
+            let method = method.trim().to_ascii_uppercase();
+            if body.is_some() && matches!(method.as_str(), "GET" | "HEAD") {
+                return Err(AbError::BadArg(format!(
+                    "fetch: {method} 请求不能带 body（浏览器会拒绝）"
+                )));
+            }
+            let outcome =
+                action::fetch(&session.client, &url, &method, body.as_deref(), &headers).await?;
+            session.touch()?;
+            let human = format!(
+                "fetch {method} {url} → {}（{}）{}，正文 {} 字符{}",
+                outcome.status,
+                if outcome.content_type.is_empty() {
+                    "content-type 未给出"
+                } else {
+                    &outcome.content_type
+                },
+                if outcome.status_ok { " ok" } else { "" },
+                outcome.text.chars().count(),
+                if outcome.truncated {
+                    "（已截断）"
+                } else {
+                    ""
+                }
+            );
+            Ok(Reply {
+                json: json!({
+                    "ok": true,
+                    "space": space,
+                    "url": outcome.url,
+                    "request_url": url,
+                    "method": method,
+                    "status": outcome.status,
+                    "status_ok": outcome.status_ok,
+                    "content_type": outcome.content_type,
+                    "json": outcome.json,
+                    "text": outcome.text,
+                    "truncated": outcome.truncated,
+                }),
+                human,
+                raw: None,
+            })
+        }
+        Op::Script { ops } => exec_script(session, space, policy, approve, ops).await,
         Op::CdpRaw {
             method,
             params,
@@ -555,19 +1089,9 @@ async fn exec_tabs(session: &mut Session, space: &str) -> Result<Reply> {
 async fn exec_wait_for(
     session: &mut Session,
     space: &str,
-    selector: Option<String>,
-    text: Option<String>,
+    target: super::WaitTarget,
     timeout_ms: u64,
 ) -> Result<Reply> {
-    let target = match (selector, text) {
-        (Some(sel), None) => super::WaitTarget::Selector(sel),
-        (None, Some(text)) => super::WaitTarget::Text(text),
-        _ => {
-            return Err(AbError::BadArg(
-                "--selector 与 --text 必须二选一".to_string(),
-            ))
-        }
-    };
     let started = Instant::now();
     let timeout = Duration::from_millis(timeout_ms);
     let deadline = started + timeout;
@@ -580,6 +1104,15 @@ async fn exec_wait_for(
             super::WaitTarget::Text(text) => format!(
                 "!!document.body && document.body.innerText.includes({})",
                 serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
+            ),
+            // 用户给的表达式自己可能抛错（元素还没出现）：抛错一律当「还没到」，
+            // 继续轮询到超时，而不是把一次未命中的求值变成命令失败。
+            super::WaitTarget::Function(expr) => format!(
+                "(() => {{ try {{ return !!({expr}); }} catch (e) {{ return false; }} }})()"
+            ),
+            super::WaitTarget::Url(substr) => format!(
+                "String(location.href || '').includes({})",
+                serde_json::to_string(substr).unwrap_or_else(|_| "\"\"".to_string())
             ),
         };
         let found = session
@@ -598,13 +1131,21 @@ async fn exec_wait_for(
                 super::WaitTarget::Text(text) => {
                     json!({"ok": true, "space": space, "text": text, "waited_ms": waited_ms})
                 }
+                super::WaitTarget::Function(expr) => {
+                    json!({"ok": true, "space": space, "fn": expr, "waited_ms": waited_ms})
+                }
+                super::WaitTarget::Url(substr) => {
+                    json!({"ok": true, "space": space, "url": substr, "waited_ms": waited_ms})
+                }
             };
             let human = format!(
-                "已出现（{waited_ms} ms）：{}",
+                "已就绪（{waited_ms} ms）：{}",
                 value["selector"]
                     .as_str()
                     .map(|s| format!("selector={s}"))
                     .or_else(|| value["text"].as_str().map(|t| format!("text={t:?}")))
+                    .or_else(|| value["fn"].as_str().map(|f| format!("fn={f}")))
+                    .or_else(|| value["url"].as_str().map(|u| format!("url~{}", u)))
                     .unwrap_or_default()
             );
             return Ok(Reply {
@@ -617,6 +1158,8 @@ async fn exec_wait_for(
             let what = match &target {
                 super::WaitTarget::Selector(sel) => format!("选择器 {sel}"),
                 super::WaitTarget::Text(text) => format!("文本 {text:?}"),
+                super::WaitTarget::Function(expr) => format!("表达式 {expr}"),
+                super::WaitTarget::Url(substr) => format!("URL 包含 {substr:?}"),
             };
             return Err(AbError::ElementNotFound(format!(
                 "wait_for 超时（{} ms）：{} 没出现",
@@ -625,6 +1168,61 @@ async fn exec_wait_for(
             )));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// 多步批量入口：按顺序在同一个会话上执行一串 op。
+///
+/// * 每条的结果收集进 `--json` 的数组（每个元素就是那条 op 自己的 JSON，另加
+///   `"op"` 字段标明是哪条命令）；
+/// * 人类可读输出逐条打印（`#1 <op>` + 那条 op 自己的渲染）；
+/// * **遇到失败立刻停**并把错误原样抛出 —— 退出码就是失败那条 op 的退出码
+///   （2 参数错 / 4 元素未找到 / 5 被闸门拒），调用方据此知道自己停在第几步。
+async fn exec_script(
+    session: &mut Session,
+    space: &str,
+    policy: &Policy,
+    approve: Approval,
+    ops: Vec<Op>,
+) -> Result<Reply> {
+    let mut results: Vec<Value> = Vec::with_capacity(ops.len());
+    let mut human_lines: Vec<String> = Vec::new();
+    for (index, op) in ops.into_iter().enumerate() {
+        let name = op.name();
+        // 每条都先过 precheck：参数错在拉起别的东西之前就报，错误位置也精确到第几条。
+        precheck(policy, &op).map_err(|e| step_error(e, index, name))?;
+        // Box::pin：exec 与 exec_script 互相调用（script 里可以再套 script），
+        // 递归的 async fn 必须用 Box 打断，否则 future 大小无限。
+        let reply = Box::pin(exec(session, space, policy, approve, op))
+            .await
+            .map_err(|e| step_error(e, index, name))?;
+        let mut entry = reply.json.clone();
+        if let Some(obj) = entry.as_object_mut() {
+            obj.insert("op".to_string(), json!(name));
+        }
+        results.push(entry);
+        let rendered = reply.render(false);
+        human_lines.push(format!("#{} {name}", index + 1));
+        human_lines.push(rendered.trim_end().to_string());
+    }
+    Ok(Reply {
+        json: Value::Array(results),
+        human: String::new(),
+        raw: Some(format!("{}\n", human_lines.join("\n"))),
+    })
+}
+
+/// 给批量执行的错误加上「第几步、哪条命令」的前缀（错误类型保持不变，退出码语义不变）。
+fn step_error(err: AbError, index: usize, name: &str) -> AbError {
+    let prefix = format!("script 第 {} 步（{name}）: ", index + 1);
+    match err {
+        AbError::BadArg(msg) => AbError::BadArg(format!("{prefix}{msg}")),
+        AbError::ElementNotFound(msg) => AbError::ElementNotFound(format!("{prefix}{msg}")),
+        AbError::Policy(msg) => AbError::Policy(format!("{prefix}{msg}")),
+        AbError::Kernel(msg) => AbError::Kernel(format!("{prefix}{msg}")),
+        AbError::Cdp(msg) => AbError::Cdp(format!("{prefix}{msg}")),
+        AbError::Other(msg) => AbError::Other(format!("{prefix}{msg}")),
+        other => other,
     }
 }
 
@@ -655,5 +1253,135 @@ fn render_diff(snap: &snapshot::Snapshot) -> String {
 fn attach_settle(stats: &mut Value, settle: &stability::SettleReport) {
     if let Some(obj) = stats.as_object_mut() {
         obj.insert("settle".to_string(), settle.to_json());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json_text: &str) -> Op {
+        serde_json::from_str(json_text).unwrap_or_else(|e| panic!("解析失败 {json_text}: {e}"))
+    }
+
+    #[test]
+    fn new_ops_deserialize_from_json() {
+        // serve `/cmd/<op>` 与 `script` 的请求体都是这种形状（serde tag = op）。
+        let op = parse(r#"{"op":"hover","target":"1000"}"#);
+        assert_eq!(op.name(), "hover");
+        assert!(op.has_side_effect());
+        let op = parse(r#"{"op":"dblclick","target":"text=登录","diff":true}"#);
+        assert_eq!(op.name(), "dblclick");
+        let op = parse(r#"{"op":"drag","from":"21","to":"xpath=//div[@id='drop']"}"#);
+        assert_eq!(op.name(), "drag");
+        let op = parse(r#"{"op":"select","target":"21","value":"cn"}"#);
+        assert_eq!(op.name(), "select");
+        let op = parse(r#"{"op":"upload","target":"21","files":["a.png","b.png"]}"#);
+        assert_eq!(op.name(), "upload");
+        assert!(matches!(op, Op::Upload { ref files, .. } if files.len() == 2));
+        let op = parse(r#"{"op":"dialog","action":"accept"}"#);
+        assert_eq!(op.name(), "dialog");
+        let op = parse(r#"{"op":"fetch","url":"/api/me","method":"POST","body":"{}"}"#);
+        assert_eq!(op.name(), "fetch");
+        assert!(op.has_side_effect());
+    }
+
+    #[test]
+    fn wait_for_new_fields_default_safely() {
+        // 老客户端只传 selector + timeout_ms
+        let op = parse(r#"{"op":"wait-for","selector":"h1","timeout_ms":5000}"#);
+        assert!(matches!(
+            op,
+            Op::WaitFor {
+                ref fn_expr,
+                ref url,
+                ..
+            } if fn_expr.is_none() && url.is_none()
+        ));
+        // --fn 的键名是 `fn`；timeout_ms 缺省 10 s
+        let op = parse(r#"{"op":"wait-for","fn":"!!document.querySelector('h1')"}"#);
+        assert!(matches!(
+            op,
+            Op::WaitFor {
+                ref fn_expr,
+                timeout_ms: 10_000,
+                ..
+            } if fn_expr.as_deref() == Some("!!document.querySelector('h1')")
+        ));
+        let op = parse(r#"{"op":"wait-for","url":"/done","timeout_ms":2000}"#);
+        assert!(matches!(op, Op::WaitFor { ref url, .. } if url.as_deref() == Some("/done")));
+    }
+
+    #[test]
+    fn script_op_is_recursive_and_reports_side_effects() {
+        let op = parse(
+            r#"{"op":"script","ops":[
+                 {"op":"title"},
+                 {"op":"click","target":"1000"},
+                 {"op":"wait-for","selector":"h1","timeout_ms":5000}
+               ]}"#,
+        );
+        assert_eq!(op.name(), "script");
+        // 里面点了一下 → 整段都算有副作用（重放会点第二次）
+        assert!(op.has_side_effect());
+        let pure = parse(r#"{"op":"script","ops":[{"op":"title"},{"op":"tabs"}]}"#);
+        assert!(!pure.has_side_effect());
+    }
+
+    #[test]
+    fn precheck_rejects_bad_arguments_with_code_2() {
+        let policy = Policy::new(Vec::<String>::new());
+        let cases = [
+            r#"{"op":"dialog","action":"maybe"}"#,
+            r#"{"op":"upload","target":"21","files":[]}"#,
+            r#"{"op":"select","target":"text=","value":"x"}"#,
+            r#"{"op":"wait-for","selector":"h1","text":"x"}"#,
+            r#"{"op":"wait-for","fn":"1","url":"/a"}"#,
+            r#"{"op":"wait-for","selector":""}"#,
+            r#"{"op":"fetch","url":""}"#,
+            r#"{"op":"fetch","url":"/x","method":"GET","body":"nope"}"#,
+            r#"{"op":"fetch","url":"/x","method":"TRACE"}"#,
+            r#"{"op":"fetch","url":"/x","headers":["没有冒号"]}"#,
+            r#"{"op":"drag","from":"21","to":""}"#,
+        ];
+        for case in cases {
+            let op = parse(case);
+            let err = precheck(&policy, &op).expect_err(case);
+            assert_eq!(err.exit_code(), 2, "{case}: {err}");
+        }
+    }
+
+    #[test]
+    fn precheck_accepts_the_good_shapes() {
+        let policy = Policy::new(Vec::<String>::new());
+        let cases = [
+            r#"{"op":"hover","target":"text=登录"}"#,
+            r#"{"op":"dblclick","target":"xpath=//button"}"#,
+            r##"{"op":"drag","from":"#a","to":"#b"}"##,
+            r#"{"op":"select","target":"21","value":"cn"}"#,
+            r#"{"op":"upload","target":"21","files":["a.png"]}"#,
+            r#"{"op":"dialog","action":"dismiss"}"#,
+            r#"{"op":"fetch","url":"https://example.com/api","method":"POST","body":"{}","headers":["X-A: 1"]}"#,
+            r#"{"op":"wait-for","url":"/done"}"#,
+            r#"{"op":"script","ops":[{"op":"title"}]}"#,
+        ];
+        for case in cases {
+            let op = parse(case);
+            precheck(&policy, &op).unwrap_or_else(|e| panic!("不该报错 {case}: {e}"));
+        }
+    }
+
+    #[test]
+    fn dialog_action_and_wait_target_are_normalised() {
+        assert!(parse_dialog_action("ACCEPT").unwrap());
+        assert!(!parse_dialog_action(" dismiss ").unwrap());
+        assert!(parse_dialog_action("nope").is_err());
+
+        let target = wait_target(None, None, Some("1 + 1"), None).unwrap();
+        assert!(matches!(target, super::super::WaitTarget::Function(ref e) if e == "1 + 1"));
+        let target = wait_target(None, None, None, Some("/done")).unwrap();
+        assert!(matches!(target, super::super::WaitTarget::Url(ref u) if u == "/done"));
+        // 一个都没给 → 参数错
+        assert!(wait_target(None, None, None, None).is_err());
     }
 }

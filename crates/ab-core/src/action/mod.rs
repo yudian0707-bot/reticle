@@ -15,20 +15,25 @@ use crate::cdp::CdpClient;
 use crate::error::{AbError, Result};
 use crate::paths;
 
-/// 动作目标：ref 序号或 CSS 选择器。
+/// 动作目标：ref 序号或定位符（CSS / `role=` / `href=` / `text=` / `xpath=`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// snapshot 给出的 ref 序号
     Ref(u32),
-    /// CSS 选择器
+    /// CSS 选择器（也兼容 `role=` / `href=` 前缀写法）
     Selector(String),
+    /// `text=可见文字`：按页面上的可见文字定位（`text="Sign in"` 带引号也收）
+    Text(String),
+    /// `xpath=//button[1]`：XPath 表达式定位
+    XPath(String),
 }
 
 impl Target {
     /// 解析 `click <ref|selector>` 的参数。
     ///
     /// ref 的三种等价写法都收（与 `docs/ref-egolite.md` 的 `parseRef` 一致）：
-    /// `@21` / `ref=21` / `21`。其余一律当 CSS / `role=` / `href=` 定位符。
+    /// `@21` / `ref=21` / `21`。其余当定位符：
+    /// CSS / `role=` / `href=` / `text=`（可见文字）/ `xpath=`（XPath）。
     pub fn parse(raw: &str) -> Result<Self> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -43,6 +48,27 @@ impl Target {
         if let Ok(n) = ref_text.parse::<u32>() {
             return Ok(Target::Ref(n));
         }
+        // ego 风格的两个定位前缀放在 ref 之后、CSS 之前：`text=` / `xpath=` 都不是合法
+        // CSS 选择器，不会和既有写法撞车。
+        if let Some(rest) = trimmed.strip_prefix("text=") {
+            let payload = rest.trim();
+            if payload.is_empty() {
+                return Err(AbError::BadArg(
+                    "text= 后面不能为空：请传页面上的可见文字，如 text=登录 或 text=\"Sign in\""
+                        .to_string(),
+                ));
+            }
+            return Ok(Target::Text(payload.to_string()));
+        }
+        if let Some(rest) = trimmed.strip_prefix("xpath=") {
+            let payload = rest.trim();
+            if payload.is_empty() {
+                return Err(AbError::BadArg(
+                    "xpath= 后面不能为空：请传 XPath 表达式，如 xpath=//button[1]".to_string(),
+                ));
+            }
+            return Ok(Target::XPath(payload.to_string()));
+        }
         Ok(Target::Selector(trimmed.to_string()))
     }
 
@@ -51,6 +77,8 @@ impl Target {
         match self {
             Target::Ref(n) => format!("ref={n}"),
             Target::Selector(s) => format!("selector={s}"),
+            Target::Text(s) => format!("text={s}"),
+            Target::XPath(s) => format!("xpath={s}"),
         }
     }
 }
@@ -90,37 +118,98 @@ fn resolve_snippet(target: &Target, expect_doc: Option<&str>) -> String {
             let literal = serde_json::to_string(sel).unwrap_or_else(|_| "\"\"".to_string());
             format!(
                 "  let el = null;\n  \
-                 if ({literal}.slice(0, 5) === 'role=' || {literal}.slice(0, 5) === 'href=') {{\n    \
-                 try {{ el = __abQuery({literal}); }} catch (e) {{ return {{ ok: false, reason: 'bad-selector', hint: String((e && e.message) || e) }}; }}\n  \
+                 const __spec = {literal};\n  \
+                 if (__spec.slice(0, 5) === 'role=' || __spec.slice(0, 5) === 'href=' || __spec.slice(0, 5) === 'text=' || __spec.slice(0, 6) === 'xpath=') {{\n    \
+                 try {{ el = __abQuery(__spec); }} catch (e) {{ return {{ ok: false, reason: 'bad-selector', hint: String((e && e.message) || e) }}; }}\n  \
                  }} else {{\n    \
-                 try {{ el = document.querySelector({literal}); }} catch (e) {{ \
+                 try {{ el = document.querySelector(__spec); }} catch (e) {{ \
                  return {{ ok: false, reason: 'bad-selector', hint: String((e && e.message) || e) }}; }}\n  \
                  }}\n  \
-                 if (!el) return {{ ok: false, reason: 'not-found', hint: '选择器未匹配到元素: ' + {literal} }};"
+                 if (!el) return {{ ok: false, reason: 'not-found', hint: '选择器未匹配到元素: ' + __spec }};"
             )
         }
+        // `text=登录`：把整个 `text=…` 交给 __abQuery（引号/空白处理都在里面）。
+        Target::Text(text) => locate_by_query(&format!("text={text}"), "text="),
+        // `xpath=//button[1]`
+        Target::XPath(expr) => locate_by_query(&format!("xpath={expr}"), "xpath="),
     }
 }
 
-/// `role=` / `href=` 这两种 snapshot 输出里的定位形式（`loc=` 的简化版）。
+/// `text=` / `xpath=` 这类「整串交给 `__abQuery`」的定位片段。
 ///
-/// 注入到每个动作脚本前面：只支持 snapshot 自己产出的那两种写法，
-/// `role=button[name="Sign in"]`（精确名）与 `role=button[name*="Sign"]`（片段）。
+/// `label` 只用于没命中时的提示（`text=` / `xpath=`），XPath 语法错由 `try` 兜成
+/// `bad-selector`（退出码 2），不做静默吞掉。
+fn locate_by_query(spec: &str, label: &str) -> String {
+    let literal = serde_json::to_string(spec).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        "  let el = null;\n  \
+         const __spec = {literal};\n  \
+         try {{ el = __abQuery(__spec); }} catch (e) {{ return {{ ok: false, reason: 'bad-selector', hint: String((e && e.message) || e) }}; }}\n  \
+         if (!el) return {{ ok: false, reason: 'not-found', hint: '{label} 未匹配到元素: ' + __spec }};"
+    )
+}
+
+/// `role=` / `href=` / `text=` / `xpath=` 这几种定位形式（snapshot 里 `loc=` 的简化版）。
+///
+/// 注入到每个动作脚本前面：
+/// - `role=button[name="Sign in"]`（精确名）与 `role=button[name*="Sign"]`（片段）；
+/// - `href=https://…`（属性值或绝对地址相等）；
+/// - `text=登录`（按可见文字，`text="Sign in"` 带引号也收，允许只写文字的一部分）；
+/// - `xpath=//button[1]`（XPath 表达式，命中元素或文本节点——文本节点取宿主元素）。
 const QUERY_HELPER_JS: &str = r#"
   const __abQuery = (spec) => {
     if (!spec) return null;
+    const norm = (s) => String(s == null ? '' : s).replace(/[\s\u00a0\u200b-\u200f]+/g, ' ').trim();
+    const visible = (el) => {
+      if (!el || !el.isConnected) return false;
+      let cs = null;
+      try { cs = window.getComputedStyle(el); } catch (e) { return false; }
+      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
+      const r = el.getBoundingClientRect();
+      return r.width >= 1 && r.height >= 1;
+    };
     if (spec.slice(0, 5) === 'href=') {
       const want = spec.slice(5);
       const all = document.querySelectorAll('a[href]');
       for (const a of all) if (String(a.href) === want || String(a.getAttribute('href')) === want) return a;
       return null;
     }
+    if (spec.slice(0, 5) === 'text=') {
+      let want = spec.slice(5).trim();
+      if (want.length > 1) {
+        const q = want[0];
+        if ((q === '"' || q === "'") && want[want.length - 1] === q) want = want.slice(1, -1);
+      }
+      const needle = norm(want);
+      if (!needle) return null;
+      // 命中的候选里取「文字最短」的那个 = 最内层的匹配元素（按钮里的 span 胜过外层 div）。
+      const pick = (selector) => {
+        let best = null;
+        let bestLen = Infinity;
+        for (const el of document.querySelectorAll(selector)) {
+          if (!visible(el)) continue;
+          const text = norm(el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '');
+          if (!text || text.indexOf(needle) < 0) continue;
+          if (text.length < bestLen) { best = el; bestLen = text.length; }
+        }
+        return best;
+      };
+      // 先在可交互元素里找（别点到装饰性 div），找不到再放宽到任意元素。
+      return pick('a,button,input,select,textarea,label,summary,option,[role],[onclick],[contenteditable]')
+        || pick('h1,h2,h3,h4,h5,h6,div,span,p,li,td,th,img,svg');
+    }
+    if (spec.slice(0, 6) === 'xpath=') {
+      const node = document.evaluate(spec.slice(6), document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      if (!node) return null;
+      if (node.nodeType === 3) return node.parentElement;
+      if (node.nodeType !== 1) return null;
+      return node;
+    }
     const m = /^role=([a-z]+)(?:\[name(\*?)=("(?:\\.|[^"\\])*")\])?$/i.exec(spec);
     if (!m) return null;
     const role = m[1].toLowerCase();
     const fuzzy = m[2] === '*';
     const want = m[3] ? JSON.parse(m[3]) : '';
-    const norm = (s) => String(s == null ? '' : s).replace(/[\s\u00a0\u200b-\u200f]+/g, ' ').trim();
     const implicit = (el) => {
       const t = el.tagName;
       if (t === 'A') return 'link';
@@ -343,6 +432,17 @@ fn with_target(template: &str, target: &Target, expect_doc: Option<&str>) -> Str
     template.replace("/*TARGET*/", &snippet)
 }
 
+/// 一次注入里解析**两个**目标（拖拽的 from / to）。
+///
+/// 查询助手只注入一份（`const __abQuery` 重复声明会 SyntaxError），两个 resolve 片段
+/// 各自裹在箭头函数里 —— 片段里的 `return {ok:false,…}` 只会退出那层箭头函数。
+fn with_two_targets(template: &str, from: &Target, to: &Target) -> String {
+    template
+        .replace("/*HELPER*/", QUERY_HELPER_JS)
+        .replace("/*TARGET_FROM*/", &resolve_snippet(from, None))
+        .replace("/*TARGET_TO*/", &resolve_snippet(to, None))
+}
+
 /// 把 JS 返回的 `{ok:false,reason,hint}` 转成对应退出码的错误。
 fn to_error(value: &Value, action: &str, target: &Target) -> AbError {
     let reason = value
@@ -361,9 +461,12 @@ fn to_error(value: &Value, action: &str, target: &Target) -> AbError {
     );
     match reason {
         "ref-missing" | "ref-stale" | "ref-unknown" | "detached" | "not-found" | "obscured"
-        | "not-visible" => AbError::ElementNotFound(detail),
+        | "not-visible" | "option-not-found" => AbError::ElementNotFound(detail),
         "bad-selector" => AbError::BadArg(detail),
         "not-editable" => AbError::BadArg(detail),
+        "not-select" => AbError::BadArg(detail),
+        "not-file-input" => AbError::BadArg(detail),
+        "option-ambiguous" => AbError::BadArg(detail),
         _ => AbError::Other(detail),
     }
 }
@@ -437,41 +540,7 @@ pub async fn click_in_frame(
             target.describe()
         )));
     }
-    let danger = probe
-        .get("danger")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let danger_reason = probe
-        .get("danger_reason")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let reason = if danger_reason.is_empty() {
-        "危险动作".to_string()
-    } else {
-        danger_reason.clone()
-    };
-    if danger {
-        match approval {
-            Approval::Auto => {}
-            Approval::Deny => {
-                return Err(AbError::Policy(format!(
-                    "{}（{}）；确认要执行请加 --approve（MCP: \"approve\": true），或用 --approve gui 交给 GUI 审批",
-                    target.describe(),
-                    reason
-                )))
-            }
-            Approval::Gui => {
-                crate::control::request_approval(
-                    space,
-                    &target.describe(),
-                    &reason,
-                    std::time::Duration::from_secs(60),
-                )
-                .await?;
-            }
-        }
-    }
+    let (danger, danger_reason) = danger_gate(&probe, target, approval, space, "CLICK").await?;
     let clicked =
         frames::eval_in_frame(client, frame_id, &with_target(FRAME_CLICK_JS, target, None)).await?;
     if clicked.get("ok").and_then(Value::as_bool) != Some(true) {
@@ -528,6 +597,54 @@ pub async fn click(
     }
     // 安全闸门：危险动作（付款/删除、会提交表单的 submit/confirm/save）默认拒绝。
     // 必须在真正派发鼠标事件之前拦，否则「拒绝」已经点了。
+    let (danger, danger_reason) = danger_gate(&probe, target, approval, space, "CLICK").await?;
+
+    let x = probe.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+    let y = probe.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+    let w = probe.get("w").and_then(Value::as_f64).unwrap_or(0.0);
+    let h = probe.get("h").and_then(Value::as_f64).unwrap_or(0.0);
+    let tag = probe
+        .get("tag")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let name = probe
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+
+    let before_url = client.current_url().await.unwrap_or_default();
+    let _ = (w, h);
+
+    // probe 已经给出一个真实命中点（`elementFromPoint` 命中的是元素本身或其后代），
+    // 不再有「坐标退化 → DOM click 回退」：那条路会在遮挡时点到别的元素。
+    // 真实鼠标事件序列：move → press → release
+    dispatch_mouse(client, "mouseMoved", x, y, 0).await?;
+    dispatch_mouse(client, "mousePressed", x, y, 1).await?;
+    dispatch_mouse(client, "mouseReleased", x, y, 1).await?;
+    settle(client, &before_url).await;
+    Ok(ClickOutcome {
+        mode: "mouse",
+        tag,
+        name,
+        danger,
+        danger_reason,
+    })
+}
+
+/// 危险动作闸门：probe 已经带了 `danger` / `danger_reason`，这里按 `approval` 决定
+/// 放行 / 拒绝（退出码 5）/ 交 GUI 审批（60 s 超时按拒绝）。返回 `(danger, 原因)`。
+///
+/// 抽出来给 click / frame 内 click / dblclick 共用：三处的判定与文案必须一致，
+/// 各写一遍迟早漂移。
+async fn danger_gate(
+    probe: &Value,
+    target: &Target,
+    approval: Approval,
+    space: &str,
+    label: &str,
+) -> Result<(bool, String)> {
     let danger = probe
         .get("danger")
         .and_then(Value::as_bool)
@@ -553,7 +670,7 @@ pub async fn click(
                 )))
             }
             Approval::Gui => {
-                tracing::info!(target = %target.describe(), "[CLICK] gui-approval-wait");
+                tracing::info!(target = %target.describe(), label, "gui-approval-wait");
                 crate::control::request_approval(
                     space,
                     &target.describe(),
@@ -561,43 +678,11 @@ pub async fn click(
                     std::time::Duration::from_secs(60),
                 )
                 .await?;
-                tracing::info!(target = %target.describe(), "[CLICK] gui-approval-granted");
+                tracing::info!(target = %target.describe(), label, "gui-approval-granted");
             }
         }
     }
-
-    let x = probe.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-    let y = probe.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-    let w = probe.get("w").and_then(Value::as_f64).unwrap_or(0.0);
-    let h = probe.get("h").and_then(Value::as_f64).unwrap_or(0.0);
-    let tag = probe
-        .get("tag")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let name = probe
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-
-    let before_url = client.current_url().await.unwrap_or_default();
-    let _ = (w, h);
-
-    // probe 已经给出一个真实命中点（`elementFromPoint` 命中的是元素本身或其后代），
-    // 不再有「坐标退化 → DOM click 回退」：那条路会在遮挡时点到别的元素。
-    // 真实鼠标事件序列：move → press → release
-    dispatch_mouse(client, "mouseMoved", x, y).await?;
-    dispatch_mouse(client, "mousePressed", x, y).await?;
-    dispatch_mouse(client, "mouseReleased", x, y).await?;
-    settle(client, &before_url).await;
-    Ok(ClickOutcome {
-        mode: "mouse",
-        tag,
-        name,
-        danger,
-        danger_reason,
-    })
+    Ok((danger, danger_reason))
 }
 
 /// 派发一次鼠标事件。
@@ -605,11 +690,20 @@ pub async fn click(
 /// 注意：`button` 是「哪个键」，`buttons` 是「按下状态位掩码」——
 /// `mouseReleased` 必须是 `button:"left" + buttons:0`。写成 `button:"none"` 时
 /// Chrome 会当成「没有键被释放」，页面收不到 `mouseup`/`click`（踩过的坑）。
-async fn dispatch_mouse(client: &CdpClient, kind: &str, x: f64, y: f64) -> Result<()> {
-    let (button, buttons, click_count) = match kind {
-        "mousePressed" => ("left", 1, 1),
-        "mouseReleased" => ("left", 0, 1),
-        _ => ("none", 0, 0),
+///
+/// `click_count`：`mouseMoved` 传 0；单击的 press/release 传 1；双击的第二次
+/// press/release 传 2（浏览器据此才认成 `dblclick`）。
+async fn dispatch_mouse(
+    client: &CdpClient,
+    kind: &str,
+    x: f64,
+    y: f64,
+    click_count: i64,
+) -> Result<()> {
+    let (button, buttons) = match kind {
+        "mousePressed" => ("left", 1),
+        "mouseReleased" => ("left", 0),
+        _ => ("none", 0),
     };
     let params = json!({
         "type": kind,
@@ -625,6 +719,27 @@ async fn dispatch_mouse(client: &CdpClient, kind: &str, x: f64, y: f64) -> Resul
     Ok(())
 }
 
+/// 拖拽过程中的一次「按住移动」：`buttons=1` 表示左键还按着，浏览器才会把它
+/// 当成拖拽而不是普通移动（HTML5 的 dragstart/dragover 就靠这条）。
+async fn dispatch_drag_move(client: &CdpClient, x: f64, y: f64) -> Result<()> {
+    client
+        .page_call(
+            "Input.dispatchMouseEvent",
+            json!({
+                "type": "mouseMoved",
+                "x": x,
+                "y": y,
+                "button": "none",
+                "buttons": 1,
+                "clickCount": 0,
+                "modifiers": 0,
+                "pointerType": "mouse",
+            }),
+        )
+        .await?;
+    Ok(())
+}
+
 /// 动作后给页面一点时间跑处理器；若发生了跳转则等页面就绪。
 async fn settle(client: &CdpClient, before_url: &str) {
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -633,6 +748,646 @@ async fn settle(client: &CdpClient, before_url: &str) {
             let _ = client.wait_ready().await;
         }
     }
+}
+
+/// 元素中心的视口坐标（hover / dblclick 用）。
+#[derive(Debug, Clone)]
+pub struct PointOutcome {
+    /// 视口坐标 x
+    pub x: f64,
+    /// 视口坐标 y
+    pub y: f64,
+    /// 元素标签名
+    pub tag: String,
+    /// 元素可见名字
+    pub name: String,
+}
+
+fn probe_point(probe: &Value) -> PointOutcome {
+    PointOutcome {
+        x: probe.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+        y: probe.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+        tag: probe
+            .get("tag")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        name: probe
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    }
+}
+
+/// 把鼠标移到元素中心（只派发 `mouseMoved`，不按下、不点击）。
+///
+/// 用与 [`click`] 同一份 probe：元素不可见 / 在视口外 / 被遮挡时如实报错，而不是
+/// 「移到一个其实不在那儿的位置」。`disabled` 不拦 —— 禁用元素也能 hover。
+pub async fn hover(
+    client: &CdpClient,
+    target: &Target,
+    expect_doc: Option<&str>,
+) -> Result<PointOutcome> {
+    let probe = client
+        .evaluate(&with_target(CLICK_PROBE_JS, target, expect_doc))
+        .await?;
+    if probe.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&probe, "hover", target));
+    }
+    let point = probe_point(&probe);
+    dispatch_mouse(client, "mouseMoved", point.x, point.y, 0).await?;
+    // 给 mouseover / hover 菜单的处理器一点时间跑（不改变「不点击」的语义）。
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    Ok(point)
+}
+
+/// 双击一个元素。
+///
+/// 事件序列：move → press(1)/release(1) → press(2)/release(2)。第二次的
+/// `clickCount=2` 是浏览器认成 `dblclick` 的依据；漏了它页面只会收到两次单击。
+/// 危险动作闸门与 [`click`] 完全相同（双击「付款」也是付款）。
+pub async fn dblclick(
+    client: &CdpClient,
+    target: &Target,
+    expect_doc: Option<&str>,
+    approval: Approval,
+    space: &str,
+) -> Result<ClickOutcome> {
+    let probe = client
+        .evaluate(&with_target(CLICK_PROBE_JS, target, expect_doc))
+        .await?;
+    if probe.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&probe, "dblclick", target));
+    }
+    if probe.get("disabled").and_then(Value::as_bool) == Some(true) {
+        return Err(AbError::Other(format!(
+            "dblclick {}: 元素处于 disabled 状态",
+            target.describe()
+        )));
+    }
+    let (danger, danger_reason) = danger_gate(&probe, target, approval, space, "DBLCLICK").await?;
+    let point = probe_point(&probe);
+    let before_url = client.current_url().await.unwrap_or_default();
+    dispatch_mouse(client, "mouseMoved", point.x, point.y, 0).await?;
+    dispatch_mouse(client, "mousePressed", point.x, point.y, 1).await?;
+    dispatch_mouse(client, "mouseReleased", point.x, point.y, 1).await?;
+    dispatch_mouse(client, "mousePressed", point.x, point.y, 2).await?;
+    dispatch_mouse(client, "mouseReleased", point.x, point.y, 2).await?;
+    settle(client, &before_url).await;
+    Ok(ClickOutcome {
+        mode: "mouse",
+        tag: point.tag,
+        name: point.name,
+        danger,
+        danger_reason,
+    })
+}
+
+/// 拖拽结果（起点 → 终点，视口坐标）。
+#[derive(Debug, Clone)]
+pub struct DragOutcome {
+    /// 起点 x
+    pub from_x: f64,
+    /// 起点 y
+    pub from_y: f64,
+    /// 终点 x
+    pub to_x: f64,
+    /// 终点 y
+    pub to_y: f64,
+    /// 起点元素标签
+    pub from_tag: String,
+    /// 起点元素名字
+    pub from_name: String,
+    /// 终点元素标签
+    pub to_tag: String,
+    /// 终点元素名字
+    pub to_name: String,
+    /// 中间派发了多少次「按住移动」
+    pub steps: usize,
+}
+
+/// 按住期间派发几次移动：至少 2 次，浏览器才会把 pressed 之后的移动认成拖拽
+/// （HTML5 的 dragstart / dragover 靠的就是连续的 buttons=1 移动）。
+const DRAG_STEPS: usize = 6;
+
+/// 从 `from` 元素拖到 `to` 元素（dragAndDrop）。
+///
+/// 事件序列：move(起点) → press → N 次「按住移动」（线性插值，buttons=1）→ release(终点)。
+/// 两个元素的坐标在**同一次注入**里算：两次独立注入各自 `scrollIntoView` 会把对方的
+/// 坐标算错（第二次滚动让第一个元素挪了位置）。
+pub async fn drag(client: &CdpClient, from: &Target, to: &Target) -> Result<DragOutcome> {
+    let probe = client
+        .evaluate(&with_two_targets(DRAG_PROBE_JS, from, to))
+        .await?;
+    if probe.get("ok").and_then(Value::as_bool) != Some(true) {
+        let which = probe
+            .get("target")
+            .and_then(Value::as_str)
+            .unwrap_or("from");
+        let t = if which == "to" { to } else { from };
+        return Err(to_error(&probe, &format!("drag({which})"), t));
+    }
+    let point_of = |key: &str, field: &str| {
+        probe
+            .get(key)
+            .and_then(|v| v.get(field))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
+    let text_of = |key: &str, field: &str| {
+        probe
+            .get(key)
+            .and_then(|v| v.get(field))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let (from_x, from_y) = (point_of("from", "x"), point_of("from", "y"));
+    let (to_x, to_y) = (point_of("to", "x"), point_of("to", "y"));
+    let before_url = client.current_url().await.unwrap_or_default();
+
+    dispatch_mouse(client, "mouseMoved", from_x, from_y, 0).await?;
+    dispatch_mouse(client, "mousePressed", from_x, from_y, 1).await?;
+    for step in 1..=DRAG_STEPS {
+        let t = step as f64 / DRAG_STEPS as f64;
+        let x = from_x + (to_x - from_x) * t;
+        let y = from_y + (to_y - from_y) * t;
+        dispatch_drag_move(client, x, y).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    dispatch_mouse(client, "mouseReleased", to_x, to_y, 1).await?;
+    settle(client, &before_url).await;
+
+    Ok(DragOutcome {
+        from_x,
+        from_y,
+        to_x,
+        to_y,
+        from_tag: text_of("from", "tag"),
+        from_name: text_of("from", "name"),
+        to_tag: text_of("to", "tag"),
+        to_name: text_of("to", "name"),
+        steps: DRAG_STEPS,
+    })
+}
+
+/// 拖拽探针：一次注入里解析 from / to 两个目标并给出视口坐标。
+const DRAG_PROBE_JS: &str = r#"(() => {
+  'use strict';
+/*HELPER*/
+  const __resFrom = () => {
+/*TARGET_FROM*/
+    return el;
+  };
+  const __resTo = () => {
+/*TARGET_TO*/
+    return el;
+  };
+  // 解析失败 / 不在文档里 / 不可见 → 返回错误对象，调用方原样返回给 Rust。
+  const bad = (which, el) => {
+    if (!el || !el.tagName) {
+      return { ok: false, target: which, reason: 'not-found', hint: '拖拽目标没解析到元素' };
+    }
+    if (!el.isConnected) {
+      return { ok: false, target: which, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
+    }
+    let cs = null;
+    try { cs = window.getComputedStyle(el); } catch (e) {}
+    const r = el.getBoundingClientRect();
+    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || r.width < 1 || r.height < 1) {
+      return { ok: false, target: which, reason: 'not-visible', hint: '元素不可见或无尺寸: ' + String(el.tagName || '') };
+    }
+    return null;
+  };
+  const a = __resFrom();
+  // 解析片段自己的错误对象不带 target，这里补上，Rust 才能说清是哪个目标没找到。
+  if (a && a.ok === false) { a.target = 'from'; return a; }
+  const errA = bad('from', a);
+  if (errA) return errA;
+  const b = __resTo();
+  if (b && b.ok === false) { b.target = 'to'; return b; }
+  const errB = bad('to', b);
+  if (errB) return errB;
+  // 先把起点滚到视口中央；终点不在视口里时再滚它 —— 两个都看得见才拖得动。
+  try { a.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
+  const vw = window.innerWidth || 0;
+  const vh = window.innerHeight || 0;
+  let rb = b.getBoundingClientRect();
+  const bInView = rb.left >= 0 && rb.top >= 0 && rb.right <= vw && rb.bottom <= vh;
+  if (!bInView) {
+    try { b.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
+    rb = b.getBoundingClientRect();
+  }
+  const ra = a.getBoundingClientRect();
+  const clamp = (v, max) => Math.max(0, Math.min(max - 1, v));
+  const info = (el, r) => ({
+    x: clamp(r.left + r.width / 2, vw),
+    y: clamp(r.top + r.height / 2, vh),
+    tag: String(el.tagName || ''),
+    name: String(el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 60)
+  });
+  return { ok: true, from: info(a, ra), to: info(b, rb) };
+})()"#;
+
+/// 下拉选择的 JS：按 value 或可见文本选中 option，并派发 input / change 事件。
+///
+/// React 等受控组件认「原生 setter + change」，直接写 `el.value` 不一定触发渲染，
+/// 所以这里走 `HTMLSelectElement.prototype` 的 setter（与 `TYPE_FORCE_JS` 同一套路）。
+const SELECT_JS: &str = r#"(() => {
+  'use strict';
+/*TARGET*/
+  if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
+  const tag = String(el.tagName || '');
+  if (tag !== 'SELECT') {
+    return { ok: false, reason: 'not-select', hint: '目标不是 <select>: ' + tag };
+  }
+  const norm = (s) => String(s == null ? '' : s).replace(/[\s\u00a0]+/g, ' ').trim();
+  const want = /*VALUE*/;
+  const needle = norm(want);
+  const options = Array.prototype.slice.call(el.options || []);
+  // 匹配优先级：value 精确 → 可见文本/标签精确 → 文本片段（唯一命中才算，多个命中要人说清）
+  let hit = null;
+  for (const o of options) if (o.value === want) { hit = o; break; }
+  if (!hit) for (const o of options) if (norm(o.label) === needle || norm(o.text) === needle) { hit = o; break; }
+  if (!hit) {
+    const fuzzy = options.filter((o) => norm(o.label).indexOf(needle) >= 0 || norm(o.text).indexOf(needle) >= 0);
+    if (fuzzy.length === 1) hit = fuzzy[0];
+    else if (fuzzy.length > 1) {
+      return { ok: false, reason: 'option-ambiguous', hint: '有 ' + fuzzy.length + ' 个 option 都包含 "' + want + '"，请写完整文本或直接用 value' };
+    }
+  }
+  if (!hit) return { ok: false, reason: 'option-not-found', hint: '<select> 里没有匹配的 option: ' + want };
+  try {
+    const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+    if (desc && desc.set) { desc.set.call(el, hit.value); } else { el.value = hit.value; }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  } catch (e) {
+    return { ok: false, reason: 'select-failed', hint: String((e && e.message) || e) };
+  }
+  return { ok: true, value: String(el.value), label: String(hit.label || hit.text || ''), index: hit.index };
+})()"#;
+
+/// 下拉选择的结果。
+#[derive(Debug, Clone)]
+pub struct SelectOutcome {
+    /// 选中项的 `option.value`
+    pub value: String,
+    /// 选中项的可见文本
+    pub label: String,
+    /// 选中项在 `select.options` 里的下标
+    pub index: i64,
+}
+
+/// 对 `<select>` 选中一个 option（selectOption）：按 value 或可见文本匹配。
+pub async fn select_option(
+    client: &CdpClient,
+    target: &Target,
+    value: &str,
+    expect_doc: Option<&str>,
+) -> Result<SelectOutcome> {
+    let literal = serde_json::to_string(value)?;
+    let js = with_target(SELECT_JS, target, expect_doc).replace("/*VALUE*/", &literal);
+    let out = client.evaluate(&js).await?;
+    if out.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&out, "select", target));
+    }
+    Ok(SelectOutcome {
+        value: out
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        label: out
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        index: out.get("index").and_then(Value::as_i64).unwrap_or(-1),
+    })
+}
+
+/// `<input type=file>` 的探针：确认目标真的是文件输入框，并回报 multiple / disabled。
+const UPLOAD_PROBE_JS: &str = r#"(() => {
+  'use strict';
+/*TARGET*/
+  if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
+  const tag = String(el.tagName || '');
+  const type = String(el.type || '').toLowerCase();
+  if (tag !== 'INPUT' || type !== 'file') {
+    return { ok: false, reason: 'not-file-input', hint: '目标不是 <input type="file">: ' + tag + (type ? '[type=' + type + ']' : '') };
+  }
+  return { ok: true, tag: tag, multiple: !!el.multiple, disabled: !!el.disabled };
+})()"#;
+
+/// 取元素句柄（objectId）的 JS：`DOM.setFileInputFiles` 要的是**节点**不是值。
+///
+/// 包一层 `__inner` 是为了让解析失败时返回 `null`（原始值，不产生 objectId）——
+/// 直接把 resolve 片段里的 `{ok:false}` 对象返回来会带上 objectId，会被误当成节点。
+const UPLOAD_OBJECT_JS: &str = r#"(() => {
+  'use strict';
+  const __inner = () => {
+/*TARGET*/
+    return el;
+  };
+  let got = null;
+  try { got = __inner(); } catch (e) { return null; }
+  if (!got || !got.tagName) return null;
+  return got;
+})()"#;
+
+/// 回读 `input.files`：CDP 说成功了也要以页面为准，不谎报上传结果。
+const UPLOAD_READ_JS: &str = r#"(() => {
+  'use strict';
+/*TARGET*/
+  const files = el.files || [];
+  const names = [];
+  for (let i = 0; i < files.length; i++) names.push(String(files[i].name || ''));
+  return { ok: true, count: files.length, names: names };
+})()"#;
+
+/// 文件上传的结果（按 `input.files` 回读）。
+#[derive(Debug, Clone)]
+pub struct UploadOutcome {
+    /// `input.files.length`
+    pub count: usize,
+    /// 实际挂上的文件名
+    pub names: Vec<String>,
+    /// 目标是否带 `multiple`
+    pub multiple: bool,
+}
+
+/// 给 `<input type=file>` 设文件（setInputFiles，走 CDP `DOM.setFileInputFiles`）。
+///
+/// 路径先转绝对路径：CDP 里的相对路径按**内核进程**的 cwd 解析，不是 CLI 的 cwd。
+pub async fn upload(
+    client: &CdpClient,
+    target: &Target,
+    files: &[PathBuf],
+    expect_doc: Option<&str>,
+) -> Result<UploadOutcome> {
+    if files.is_empty() {
+        return Err(AbError::BadArg(
+            "upload 至少需要一个文件（例：upload 21 ./logo.png）".to_string(),
+        ));
+    }
+    let mut wanted: Vec<String> = Vec::with_capacity(files.len());
+    for f in files {
+        let path = std::path::absolute(f).unwrap_or_else(|_| f.clone());
+        if !path.exists() {
+            return Err(AbError::BadArg(format!(
+                "upload: 文件不存在: {}",
+                path.display()
+            )));
+        }
+        wanted.push(path.display().to_string());
+    }
+
+    let probe = client
+        .evaluate(&with_target(UPLOAD_PROBE_JS, target, expect_doc))
+        .await?;
+    if probe.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&probe, "upload", target));
+    }
+    let multiple = probe
+        .get("multiple")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !multiple && wanted.len() > 1 {
+        return Err(AbError::BadArg(format!(
+            "upload {}: 目标 <input type=file> 没有 multiple，只能传 1 个文件（收到 {} 个）",
+            target.describe(),
+            wanted.len()
+        )));
+    }
+
+    let node = client
+        .page_call(
+            "Runtime.evaluate",
+            json!({
+                "expression": with_target(UPLOAD_OBJECT_JS, target, expect_doc),
+                "returnByValue": false,
+                "objectGroup": "ab-upload",
+                "userGesture": true,
+            }),
+        )
+        .await?;
+    let object_id = node
+        .get("result")
+        .and_then(|r| r.get("objectId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let Some(object_id) = object_id else {
+        return Err(AbError::ElementNotFound(format!(
+            "upload {}: 拿不到元素句柄（元素可能已从 DOM 移除，请重新 snapshot）",
+            target.describe()
+        )));
+    };
+
+    let result = client
+        .page_call(
+            "DOM.setFileInputFiles",
+            json!({ "files": wanted, "objectId": object_id }),
+        )
+        .await;
+    // 句柄用完就放，别把页面对象一直钉在 CDP 的 objectGroup 里。
+    let _ = client
+        .page_call(
+            "Runtime.releaseObjectGroup",
+            json!({ "objectGroup": "ab-upload" }),
+        )
+        .await;
+    result?;
+
+    let read = client
+        .evaluate(&with_target(UPLOAD_READ_JS, target, expect_doc))
+        .await?;
+    if read.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&read, "upload", target));
+    }
+    let count = read.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let names: Vec<String> = read
+        .get("names")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if count == 0 {
+        return Err(AbError::Other(format!(
+            "upload {}: DOM.setFileInputFiles 之后 input.files 仍为空（页面可能立刻清空了它）",
+            target.describe()
+        )));
+    }
+    Ok(UploadOutcome {
+        count,
+        names,
+        multiple,
+    })
+}
+
+/// 处理 JS 对话框（`alert` / `confirm` / `prompt`），用**已经连着**的页面会话。
+///
+/// 只发 `Page.handleJavaScriptDialog {accept}`：浏览器只把弹框交给「早就 enable 过
+/// Page 的会话」，所以这条函数只在会话已经建好（常驻 serve 的缓存会话）时可用 ——
+/// 弹框开着时新建会话会卡在 `Page.enable` 上，见 [`crate::space::DialogChannel`]。
+/// 没有对话框开着时内核回 `No dialog is showing`：翻成一条说人话的错误（退出码 1）。
+pub async fn dialog(client: &CdpClient, accept: bool) -> Result<()> {
+    let verb = if accept { "接受" } else { "取消" };
+    match client
+        .page_call("Page.handleJavaScriptDialog", json!({ "accept": accept }))
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let text = e.to_string().to_lowercase();
+            if text.contains("no dialog") || text.contains("not showing") {
+                Err(AbError::Other(format!(
+                    "当前没有打开的 JS 对话框，无法{verb}（对话框得由页面自己触发：alert / confirm / prompt；\
+                     内核在调试会话全部断开时也会自动撤销它）"
+                )))
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// `fetch <url>` 的结果：状态码 + 正文（JSON 能解析就同时给结构，文本超长会截断）。
+#[derive(Debug, Clone)]
+pub struct FetchOutcome {
+    /// HTTP 状态码
+    pub status: i64,
+    /// `response.ok`（2xx）
+    pub status_ok: bool,
+    /// 最终 URL（跟随重定向之后）
+    pub url: String,
+    /// 响应 `Content-Type`
+    pub content_type: String,
+    /// 能解析成 JSON 就是 JSON，否则 null
+    pub json: Value,
+    /// 正文文本（超 `FETCH_MAX_TEXT` 截断）
+    pub text: String,
+    /// 正文是否被截断
+    pub truncated: bool,
+}
+
+/// 回传正文的上限（字符数）：接口/页面可能吐几百 KB，整段塞进 CLI 输出没意义。
+const FETCH_MAX_TEXT: usize = 100_000;
+
+/// 把 `--header "K: V"` 解析成 (名, 值)；格式不对直接报参数错（退出码 2）。
+pub fn parse_headers(raw: &[String]) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        let (name, value) = item.split_once(':').ok_or_else(|| {
+            AbError::BadArg(format!(
+                "--header 需要 \"Key: Value\" 形式（冒号分隔），收到: {item}"
+            ))
+        })?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(AbError::BadArg(format!(
+                "--header 的头名字不能为空: {item}"
+            )));
+        }
+        out.push((name.to_string(), value.trim().to_string()));
+    }
+    Ok(out)
+}
+
+/// 页面上下文里的 fetch：带 `credentials: 'include'`（带 cookie），跨域仍受页面自身的
+/// CORS 约束 —— 这是「用页面身份发请求」，不是绕过浏览器。
+const FETCH_JS: &str = r#"(async () => {
+  let res = null;
+  try { res = await fetch(/*URL*/, /*INIT*/); } catch (e) {
+    return { ok: false, reason: 'fetch-failed', hint: String((e && e.message) || e) };
+  }
+  let text = '';
+  try { text = await res.text(); } catch (e) { text = ''; }
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+  return {
+    ok: true,
+    status: res.status,
+    status_ok: !!res.ok,
+    url: String(res.url || ''),
+    content_type: String((res.headers && res.headers.get && res.headers.get('content-type')) || ''),
+    json: parsed,
+    text: text
+  };
+})()"#;
+
+/// 在页面上下文里用 `fetch()` 发一次请求。
+pub async fn fetch(
+    client: &CdpClient,
+    url: &str,
+    method: &str,
+    body: Option<&str>,
+    headers: &[String],
+) -> Result<FetchOutcome> {
+    let pairs = parse_headers(headers)?;
+    let mut init = json!({
+        "method": method.trim().to_ascii_uppercase(),
+        "credentials": "include",
+        "redirect": "follow",
+    });
+    if !pairs.is_empty() {
+        let mut map = serde_json::Map::new();
+        for (name, value) in pairs {
+            map.insert(name, json!(value));
+        }
+        init["headers"] = Value::Object(map);
+    }
+    if let Some(body) = body {
+        init["body"] = json!(body);
+    }
+    let url_lit = serde_json::to_string(url)?;
+    let init_lit = serde_json::to_string(&init)?;
+    let js = FETCH_JS
+        .replace("/*URL*/", &url_lit)
+        .replace("/*INIT*/", &init_lit);
+    let value = client.evaluate(&js).await?;
+    if value.get("ok").and_then(Value::as_bool) != Some(true) {
+        let hint = value.get("hint").and_then(Value::as_str).unwrap_or("");
+        return Err(AbError::Other(format!(
+            "fetch {url} 失败（页面上下文里的 fetch 抛错）: {hint}"
+        )));
+    }
+    let full = value
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let truncated = full.chars().count() > FETCH_MAX_TEXT;
+    let text = if truncated {
+        full.chars().take(FETCH_MAX_TEXT).collect()
+    } else {
+        full
+    };
+    Ok(FetchOutcome {
+        status: value.get("status").and_then(Value::as_i64).unwrap_or(0),
+        status_ok: value
+            .get("status_ok")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        url: value
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        content_type: value
+            .get("content_type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        json: value.get("json").cloned().unwrap_or(Value::Null),
+        text,
+        truncated,
+    })
 }
 
 /// 往一个可输入元素里打字，返回最终值。
@@ -1023,4 +1778,102 @@ pub async fn screenshot(client: &CdpClient, out: Option<&Path>, label: &str) -> 
     std::fs::write(&path, &bytes)?;
     tracing::info!(path = %path.display(), bytes = bytes.len(), "截图已落盘");
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_keeps_ref_and_css_forms() {
+        assert_eq!(Target::parse("21").unwrap(), Target::Ref(21));
+        assert_eq!(Target::parse(" @7 ").unwrap(), Target::Ref(7));
+        assert_eq!(Target::parse("ref=1000").unwrap(), Target::Ref(1000));
+        assert_eq!(
+            Target::parse("#login").unwrap(),
+            Target::Selector("#login".to_string())
+        );
+        assert_eq!(
+            Target::parse("role=button[name=\"Sign in\"]").unwrap(),
+            Target::Selector("role=button[name=\"Sign in\"]".to_string())
+        );
+        assert_eq!(
+            Target::parse("href=https://a.example/x").unwrap(),
+            Target::Selector("href=https://a.example/x".to_string())
+        );
+    }
+
+    #[test]
+    fn target_supports_text_and_xpath() {
+        assert_eq!(
+            Target::parse("text=登录").unwrap(),
+            Target::Text("登录".to_string())
+        );
+        assert_eq!(
+            Target::parse("text=\"Sign in\"").unwrap(),
+            Target::Text("\"Sign in\"".to_string())
+        );
+        assert_eq!(
+            Target::parse("xpath=//button[1]").unwrap(),
+            Target::XPath("//button[1]".to_string())
+        );
+        // 前缀后面是空的 → 参数错误（退出码 2），不能悄悄变成「找空字符串」
+        assert!(matches!(Target::parse("text="), Err(AbError::BadArg(_))));
+        assert!(matches!(Target::parse("xpath=  "), Err(AbError::BadArg(_))));
+        assert!(matches!(Target::parse("   "), Err(AbError::BadArg(_))));
+    }
+
+    #[test]
+    fn text_and_xpath_go_through_query_helper() {
+        // 生成的探针必须走 __abQuery（整串 spec 带上），而不是 document.querySelector
+        let js = resolve_snippet(&Target::Text("登录".to_string()), None);
+        assert!(js.contains("__abQuery"), "{js}");
+        assert!(js.contains("text=登录"), "{js}");
+        assert!(!js.contains("document.querySelector("), "{js}");
+        let js = resolve_snippet(&Target::XPath("//div/a".to_string()), None);
+        assert!(js.contains("__abQuery"), "{js}");
+        assert!(js.contains("xpath=//div/a"), "{js}");
+        // CSS 那条路不变
+        let js = resolve_snippet(&Target::Selector("#a".to_string()), None);
+        assert!(js.contains("document.querySelector(__spec)"), "{js}");
+    }
+
+    #[test]
+    fn drag_template_gets_both_targets_and_one_helper() {
+        let js = with_two_targets(
+            DRAG_PROBE_JS,
+            &Target::Selector("#a".to_string()),
+            &Target::Text("目标".to_string()),
+        );
+        assert!(js.contains("#a"), "{js}");
+        assert!(js.contains("text=目标"), "{js}");
+        // 助手只能注入一份：两份 `const __abQuery` 会让整段脚本 SyntaxError
+        assert_eq!(js.matches("const __abQuery = (spec)").count(), 1);
+        assert!(!js.contains("/*TARGET_FROM*/"));
+        assert!(!js.contains("/*TARGET_TO*/"));
+    }
+
+    #[test]
+    fn headers_parse_and_reject() {
+        let parsed = parse_headers(&[
+            "X-A: 1".to_string(),
+            "Content-Type: application/json".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                ("X-A".to_string(), "1".to_string()),
+                ("Content-Type".to_string(), "application/json".to_string()),
+            ]
+        );
+        assert!(matches!(
+            parse_headers(&["oops".to_string()]),
+            Err(AbError::BadArg(_))
+        ));
+        assert!(matches!(
+            parse_headers(&[": v".to_string()]),
+            Err(AbError::BadArg(_))
+        ));
+    }
 }

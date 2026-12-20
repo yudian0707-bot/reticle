@@ -393,6 +393,12 @@ async fn run_cached(
     approval: Approval,
     op: Op,
 ) -> ab_core::Result<cmd::Reply> {
+    // dialog 的特殊情况：缓存会话在就用它（它早就 enable 过 Page，浏览器才把弹框交给它）；
+    // 没有缓存会话时**不要为 dialog 新建** —— 弹框开着时 `Session::open` 里的
+    // `Page.enable` 会卡满 20 s，轻量通道反而几十毫秒给出明确错误。
+    if matches!(op, Op::Dialog { .. }) && !has_cached(state, space) {
+        return cmd::exec_dialog_light(space, &op).await;
+    }
     let sideless = !op.has_side_effect();
     let name = op.name();
     let entry = session_for(state, space).await?;
@@ -408,6 +414,14 @@ async fn run_cached(
             cmd::exec(&mut guard, space, policy, approval, op).await
         }
         Err(e) => Err(e),
+    }
+}
+
+/// 这个 Space 现在有没有缓存会话（**只看**，不新建；dialog 用它决定走哪条路）。
+fn has_cached(state: &ApiState, space: &str) -> bool {
+    match state.sessions.lock() {
+        Ok(map) => map.contains_key(space),
+        Err(e) => e.into_inner().contains_key(space),
     }
 }
 
