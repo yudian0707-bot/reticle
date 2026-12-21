@@ -10,7 +10,6 @@ All notable changes to this project are documented here.
 - crates `ab-core` / `ab-api` / `ab-cli` / `ab-gui` → `reticle-core` / `reticle-api` / `reticle-cli` / `reticle-gui`
 - env vars: `AGENT_BROWSER_*` → `RETICLE_*`; `AB_TTL_SECS` → `RETICLE_TTL_SECS`; `AB_SERVE_TTL_SECS` → `RETICLE_SERVE_TTL_SECS`
 - data dir `%LOCALAPPDATA%\agent-browser` -> `%LOCALAPPDATA%\reticle`
-eticle`
 - installer: `reticle-setup-0.2.0.exe` / `reticle-setup-0.2.0-lite.exe` / `reticle-win-x64.zip`, new AppId, new icon
 - **new visual identity**: ink/paper/amber palette, reticle logo (corner brackets + ring + amber dot),
   `assets/` icons (SVG + multi-size ICO), `docs/DESIGN.md`, README hero, GUI welcome state
