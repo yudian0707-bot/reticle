@@ -32,8 +32,8 @@ Grab one of these from [Releases](https://github.com/yudian0707-bot/reticle/rele
 
 | File | What it is |
 |------|------------|
-| `reticle-setup-0.2.0.exe` | **Full installer** (~282 MB) — bundles the Chromium 162 kernel; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
-| `reticle-setup-0.2.0-lite.exe` | **Lite installer** (~5 MB) — `reticle.exe` only; uses the system Chrome/Edge |
+| `reticle-setup-0.3.0.exe` | **Full installer** (~282 MB) — bundles the Chromium 162 kernel; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
+| `reticle-setup-0.3.0-lite.exe` | **Lite installer** (~5 MB) — `reticle.exe` only; uses the system Chrome/Edge |
 | `reticle-win-x64.zip` | **Portable zip** (~399 MB) — no install; unzip and run `reticle.exe` |
 
 > Zip users: if the bundled kernel fails with "Sandbox cannot access executable", run

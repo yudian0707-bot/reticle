@@ -2,6 +2,34 @@
 
 All notable changes to this project are documented here.
 
+## 0.3.0 — 2026-12-22
+
+### Added
+
+- **`--observe`** — action-time page observation folded into the reply under `observe`:
+  `net.failed` (4xx/5xx responses and non-canceled `Network.loadingFailed`), `console`
+  messages, and `page_errors` (uncaught exceptions). Opt-in; zero cost when off;
+  forwarded through serve (`"observe": true`).
+- `tests/stress.sh` grew 85 → 93 checks (adds observe tests).
+
+### Performance
+
+- **action settle: 150 ms fixed sleep → in-page two-frame probe** — `click` / `dblclick` /
+  `drag` now wait for one `requestAnimationFrame` + a macrotask inside the page and return
+  `location.href` / `readyState` in the same round-trip, instead of sleeping 150 ms.
+  Measured: `reticle click` CLI median 217 ms → 63 ms. Navigation still falls through to
+  `wait_ready`; a 120 ms timer covers throttled/background tabs.
+- **snapshot skips frame enumeration when the page has no iframe rows** —
+  `Target.getTargets` + `Page.getFrameTree` are only called when the snapshot actually
+  contains an `iframe` node.
+
+### Fixed
+
+- `spaces` is now a real top-level command (it was a clap alias of `space`, printing the
+  help and exiting 2) — matches `docs/protocol.md` and the skill.
+- docs: `--approve true` (not bare `--approve`) in README / README.zh-CN / SKILL.md;
+  removed the deprecated `--headless` from install.ps1 and SKILL.md examples.
+
 ## 0.2.0 — 2026-12-21
 
 **Rename: agent-browser → reticle（准星）**
@@ -10,12 +38,11 @@ All notable changes to this project are documented here.
 - crates `ab-core` / `ab-api` / `ab-cli` / `ab-gui` → `reticle-core` / `reticle-api` / `reticle-cli` / `reticle-gui`
 - env vars: `AGENT_BROWSER_*` → `RETICLE_*`; `AB_TTL_SECS` → `RETICLE_TTL_SECS`; `AB_SERVE_TTL_SECS` → `RETICLE_SERVE_TTL_SECS`
 - data dir `%LOCALAPPDATA%\agent-browser` -> `%LOCALAPPDATA%\reticle`
+eticle`
 - installer: `reticle-setup-0.2.0.exe` / `reticle-setup-0.2.0-lite.exe` / `reticle-win-x64.zip`, new AppId, new icon
 - **new visual identity**: ink/paper/amber palette, reticle logo (corner brackets + ring + amber dot),
   `assets/` icons (SVG + multi-size ICO), `docs/DESIGN.md`, README hero, GUI welcome state
 - uninstall of 0.1.x (`agent-browser`) is separate — both can coexist
-
-## Unreleased
 
 ### Changed
 
@@ -38,32 +65,10 @@ All notable changes to this project are documented here.
 
 ### Added
 
-- **`--observe`** — action-time page observation folded into the reply under `observe`:
-  `net.failed` (4xx/5xx responses and non-canceled `Network.loadingFailed`), `console`
-  messages, and `page_errors` (uncaught exceptions). Opt-in; zero cost when off;
-  forwarded through serve (`"observe": true`).
-- `tests/stress.sh` — 93-check stress & edge-case suite (CLI, serve, concurrency,
-  allowlist guard, 3000-row page, 40-command loop, error paths, observe).
+- `tests/stress.sh` — 85-check stress & edge-case suite (CLI, serve, concurrency,
+  allowlist guard, 3000-row page, 40-command loop, error paths).
 - `THIRD_PARTY_NOTICES.md` + `licenses/Chromium-LICENSE.txt` (BSD-3-Clause notice for
   the bundled Chromium kernel).
-
-### Performance
-
-- **action settle: 150 ms fixed sleep → in-page two-frame probe** — `click` / `dblclick` /
-  `drag` now wait for one `requestAnimationFrame` + a macrotask inside the page and return
-  `location.href` / `readyState` in the same round-trip, instead of sleeping 150 ms.
-  Measured: `reticle click` CLI median 217 ms → 63 ms. Navigation still falls through to
-  `wait_ready`; a 120 ms timer covers throttled/background tabs.
-- **snapshot skips frame enumeration when the page has no iframe rows** —
-  `Target.getTargets` + `Page.getFrameTree` are only called when the snapshot actually
-  contains an `iframe` node.
-
-### Fixed
-
-- `spaces` is now a real top-level command (it was a clap alias of `space`, printing the
-  help and exiting 2) — matches `docs/protocol.md` and the skill.
-- docs: `--approve true` (not bare `--approve`) in README / README.zh-CN / SKILL.md;
-  removed the deprecated `--headless` from install.ps1 and SKILL.md examples.
 
 ## 0.1.0 — 2026-12-20
 
