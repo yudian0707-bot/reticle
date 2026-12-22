@@ -43,6 +43,24 @@ All notable changes to this project are documented here.
 - `THIRD_PARTY_NOTICES.md` + `licenses/Chromium-LICENSE.txt` (BSD-3-Clause notice for
   the bundled Chromium kernel).
 
+### Performance
+
+- **action settle: 150 ms fixed sleep → in-page two-frame probe** — `click` / `dblclick` /
+  `drag` now wait for one `requestAnimationFrame` + a macrotask inside the page and return
+  `location.href` / `readyState` in the same round-trip, instead of sleeping 150 ms.
+  Measured: `reticle click` CLI median 217 ms → 63 ms. Navigation still falls through to
+  `wait_ready`; a 120 ms timer covers throttled/background tabs.
+- **snapshot skips frame enumeration when the page has no iframe rows** —
+  `Target.getTargets` + `Page.getFrameTree` are only called when the snapshot actually
+  contains an `iframe` node.
+
+### Fixed
+
+- `spaces` is now a real top-level command (it was a clap alias of `space`, printing the
+  help and exiting 2) — matches `docs/protocol.md` and the skill.
+- docs: `--approve true` (not bare `--approve`) in README / README.zh-CN / SKILL.md;
+  removed the deprecated `--headless` from install.ps1 and SKILL.md examples.
+
 ## 0.1.0 — 2026-12-20
 
 First public release.

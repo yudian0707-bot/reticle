@@ -338,7 +338,14 @@ async fn enrich_frames(client: &CdpClient, snap: &mut Snapshot) -> Result<()> {
         .get("seed")
         .and_then(Value::as_u64)
         .unwrap_or(1000);
-    let caps = frames::capture_children(client, base_seed).await;
+    // 没有 iframe 行就不必去枚举 frame tree（Target.getTargets + Page.getFrameTree 两次往返）：
+    // 子 frame 的节点只会挂到 iframe 行下面，没有行就无处可挂。
+    let has_iframe = snap.nodes.iter().any(|n| n.role == "iframe");
+    let caps = if has_iframe {
+        frames::capture_children(client, base_seed).await
+    } else {
+        Vec::new()
+    };
     let shadow_hosts = closed_shadow_hosts(client, &snap.stats).await;
     if caps.is_empty() && shadow_hosts.is_empty() {
         return Ok(());

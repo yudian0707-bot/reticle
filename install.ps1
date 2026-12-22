@@ -75,11 +75,11 @@ if (-not $NoSkill) {
 
 Write-Host ''
 Write-Host '  Done. Try it:' -ForegroundColor Green
-Write-Host '    reticle --space work --headless open https://example.com'
+Write-Host '    reticle --space work open https://example.com'
 Write-Host '    reticle --space work snapshot'
 Write-Host ''
 Write-Host '  MCP (stdio) - add to your agent host:'
-Write-Host '    Claude Code:  claude mcp add reticle -- reticle mcp --space work --headless'
-Write-Host '    Codex CLI:    codex mcp add reticle -- reticle mcp --space work --headless'
-Write-Host '    JSON config:  {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work","--headless"]}}}'
+Write-Host '    Claude Code:  claude mcp add reticle -- reticle mcp --space work'
+Write-Host '    Codex CLI:    codex mcp add reticle -- reticle mcp --space work'
+Write-Host '    JSON config:  {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}'
 Write-Host ''

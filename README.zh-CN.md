@@ -126,7 +126,7 @@ reticle-gui --space=work --chrome="<chrome.exe>" --port=18100
   子域自动包含；`open` 前检查，动作后还会校验落点（点链接/JS 跳转越界会被拉回 `about:blank`）。
 - **危险动作**：名字含 `pay/purchase/buy/delete/remove/支付/付款/购买/下单/删除/移除`，
   或「会提交表单且名字含 submit/confirm/save/提交/确认/保存/发送」的控件。
-  不传 `--approve` 直接拒绝（退出码 5）；`--approve` 放行；`--approve gui` 交给 GUI 审批。
+  不传 `--approve` 直接拒绝（退出码 5）；`--approve true` 放行；`--approve gui` 交给 GUI 审批。
 
 ## 退出码
 
@@ -193,7 +193,7 @@ scratch/          临时诊断（.gitignore，不入库）
 | `space new` 卡住 / 端口被占 | 看 `spaces\<name>.json` 与 `doctor`；`space close <name>` 后重试 |
 | 旧 ref 报 `ref-unknown` / `stale` | 页面换过文档：重新 `snapshot`（ref 号跨文档不复用） |
 | 点击没反应 | 元素可能是 `<input>` 而非 `<button>`；用 snapshot 给出的 ref 更稳 |
-| 危险动作被拒（5） | 确认意图后加 `--approve`，或起 GUI 用 `--approve gui` |
+| 危险动作被拒（5） | 确认意图后加 `--approve true`，或起 GUI 用 `--approve gui` |
 | Cookie 导入 0 条 | Edge/Chrome 127+ 是 app-bound 加密，离线解不开；用 Plan B（在 Space 里登录一次，再 export/import） |
 | `dialog accept` 报「没有打开的 JS 对话框」 | 框得由页面自己弹；而且浏览器只把弹框交给「之前就 enable 过 Page」的会话 —— 常驻 `serve` 的缓存会话能接住，直连模式每条命令都是新会话接不住（内核在会话断开时也会自动撤销弹框） |
 | `dialog accept` 报「渲染进程正被 JS 阻塞」 | 弹框正开着：起 `reticle serve` 常驻（它的缓存会话一直连着）再执行就能处理 |

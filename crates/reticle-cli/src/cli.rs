@@ -174,11 +174,12 @@ pub enum Command {
         expression: String,
     },
     /// Space 生命周期（S3）：new / list / close
-    #[command(alias = "spaces")]
     Space {
         #[command(subcommand)]
         action: SpaceAction,
     },
+    /// 列出所有 Space（等价 `space list`）
+    Spaces,
     /// 等待条件成立（S4）：选择器 / 文本 / JS 表达式 / URL 包含，四选一
     WaitFor {
         /// CSS 选择器
@@ -513,6 +514,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
         Command::Screenshot { out } => screenshot(&ctx, out.as_deref()).await,
         Command::Evaluate { expression } => evaluate(&ctx, &expression).await,
         Command::Space { action } => space_cmd(&ctx, action).await,
+        Command::Spaces => space_list(&ctx).await,
         Command::Cookies { action } => cookies_cmd(&ctx, action).await,
         Command::WaitFor {
             selector,

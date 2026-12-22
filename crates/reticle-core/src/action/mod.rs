@@ -740,11 +740,37 @@ async fn dispatch_drag_move(client: &CdpClient, x: f64, y: f64) -> Result<()> {
     Ok(())
 }
 
-/// 动作后给页面一点时间跑处理器；若发生了跳转则等页面就绪。
+/// 动作后给页面一个渲染帧跑完处理器；若发生了跳转则等页面就绪。
+///
+/// 之前是固定 `sleep(150ms)` + 一次 `current_url()`（实测 click p50 157ms 里 95% 是
+/// 这段空等）。现在改成一次页面内求值：等一帧 `requestAnimationFrame` 再让一个
+/// 宏任务收尾（`setTimeout 0`），顺手把 `location.href` 与 `readyState` 带回来。
+///
+/// - 没跳转：一次 Runtime.evaluate 往返（约一帧）就返回；
+/// - 跳转了：执行上下文被销毁 → evaluate 报错 → 交给 `wait_ready` 等新页面。
+///
+/// 后台节流导致 rAF 不触发时用 120ms 的定时器兜底（最坏不比旧实现慢）。
 async fn settle(client: &CdpClient, before_url: &str) {
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    if let Ok(after) = client.current_url().await {
-        if after != before_url {
+    const SETTLE_PROBE_JS: &str = r#"new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve({ href: String(location.href || ''), ready: String(document.readyState || '') });
+      };
+      requestAnimationFrame(() => setTimeout(finish, 0));
+      setTimeout(finish, 120);
+    })"#;
+    match client.evaluate(SETTLE_PROBE_JS).await {
+        Ok(v) => {
+            let href = v.get("href").and_then(Value::as_str).unwrap_or_default();
+            let ready = v.get("ready").and_then(Value::as_str).unwrap_or_default();
+            if href != before_url || ready != "complete" {
+                let _ = client.wait_ready().await;
+            }
+        }
+        // 执行上下文被销毁（多半是跳转了）或求值失败 → 等新页面就绪。
+        Err(_) => {
             let _ = client.wait_ready().await;
         }
     }

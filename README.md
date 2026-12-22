@@ -196,8 +196,8 @@ code 5. Closing the window does not kill the Space.
 - **Dangerous actions**: a control whose name contains
   `pay/purchase/buy/delete/remove/支付/付款/购买/下单/删除/移除`, or a form-submitting
   control whose name contains `submit/confirm/save/提交/确认/保存/发送`.
-  Without `--approve` it is refused (exit 5); `--approve` allows; `--approve gui` asks
-  the GUI.
+  Without `--approve` it is refused (exit 5); `--approve true` allows; `--approve gui`
+  asks the GUI.
 
 ## Exit codes
 
