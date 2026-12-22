@@ -84,6 +84,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub direct: bool,
 
+    /// 动作后附带页面观测：网络失败 / console / 页面异常（折进 --json 的 observe 字段）
+    #[arg(long, global = true)]
+    pub observe: bool,
+
     /// 危险动作审批：true=直接放行，gui=等 GUI 里人工确认；不传=拒绝
     #[arg(long, global = true, value_name = "true|gui")]
     pub approve: Option<String>,
@@ -490,7 +494,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
         space: cli.space.clone(),
         json: cli.json,
         launch,
-        policy: Policy::new(allow),
+        policy: Policy::new(allow).with_observe(cli.observe),
         approve: action::Approval::from_flag(cli.approve.as_deref().unwrap_or(""))?,
         approve_raw: cli.approve.clone(),
         direct,
@@ -1104,6 +1108,7 @@ async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
             ctx.approve_flag(),
             &op,
             want_json,
+            ctx.policy.observe,
         )
         .await
         {

@@ -172,8 +172,22 @@ schema. See [`docs/protocol.md`](docs/protocol.md) for the full contract.
 | `wait-for [--selector\|--text\|--fn\|--url] [--timeout-ms]` | wait for a condition |
 | `screenshot [-o path]` `evaluate <expr>` `tabs` `cdp-raw <method>` | screenshot / eval / tabs / raw CDP |
 | `script [--file ops.json]` | run an array of ops in one call (stdin also works) |
-| `space new\|list\|close\|reap` `cookies probe\|import\|export\|list` | Spaces and login state |
+| `space new\|list\|close\|reap` `spaces` `cookies probe\|import\|export\|list` | Spaces and login state |
 | `mcp [--list] [--validate]` | MCP server (stdio) |
+
+### Observe what happened (`--observe`)
+
+Add the global `--observe` flag and every reply gains an `observe` object: network
+failures, `console.*` output and uncaught page errors from that command.
+
+```bash
+reticle --space work --observe --json click "#submit"
+# {…, "observe": {"net": {"count": 3, "failed": [{"url": "…/api/me", "status": 401}]},
+#                 "console": [{"level": "error", "text": "…"}],
+#                 "page_errors": ["Error: boom\n    at …"]}}
+```
+
+Off by default (no `observe` field, zero cost). See [`docs/protocol.md`](docs/protocol.md).
 
 ### GUI
 

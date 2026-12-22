@@ -236,6 +236,23 @@ impl Reply {
             None => format!("{}\n", self.human.trim_end()),
         }
     }
+
+    /// `--observe`：把动作期观测折进 `--json` 结构与人类可读文本。
+    ///
+    /// JSON 里加一个 `observe` 对象；文本模式在末行补一句 `观测: …`（没观测到东西就不加）。
+    pub fn attach_observe(&mut self, observe: Value) {
+        if let Some(obj) = self.json.as_object_mut() {
+            obj.insert("observe".to_string(), observe.clone());
+        }
+        if self.raw.is_none() {
+            if let Some(line) = crate::observe::human_line(&observe) {
+                if !self.human.ends_with('\n') {
+                    self.human.push('\n');
+                }
+                self.human.push_str(&line);
+            }
+        }
+    }
 }
 
 /// 打开会话**之前**就能判定的参数/策略错误。
@@ -476,8 +493,17 @@ pub async fn exec(
     op: Op,
 ) -> Result<Reply> {
     guard_landing(policy, session).await?;
-    let reply = exec_op(session, space, policy, approve, op).await?;
+    // `--observe`：动作前订阅 CDP 事件，动作后把「期间发生了什么」折进返回体。
+    let observer = if policy.observe {
+        Some(crate::observe::Observer::start(&session.client).await)
+    } else {
+        None
+    };
+    let mut reply = exec_op(session, space, policy, approve, op).await?;
     guard_landing(policy, session).await?;
+    if let Some(obs) = observer {
+        reply.attach_observe(obs.finish().await);
+    }
     Ok(reply)
 }
 

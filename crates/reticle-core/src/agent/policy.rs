@@ -18,6 +18,10 @@ use crate::error::{AbError, Result};
 pub struct Policy {
     /// 允许的域名/scheme 条目（已小写化）
     pub allow: Vec<String>,
+    /// `--observe`：动作后把「这次动作期间页面发生了什么」（网络失败 / console / 页面异常）
+    /// 折进返回体。
+    #[serde(default)]
+    pub observe: bool,
 }
 
 impl Policy {
@@ -39,7 +43,16 @@ impl Policy {
                 allow.push(entry);
             }
         }
-        Self { allow }
+        Self {
+            allow,
+            observe: false,
+        }
+    }
+
+    /// 打开/关闭动作期观测（`--observe`）。
+    pub fn with_observe(mut self, on: bool) -> Self {
+        self.observe = on;
+        self
     }
 
     /// 是否配置了 allowlist（空 = 不限制）。

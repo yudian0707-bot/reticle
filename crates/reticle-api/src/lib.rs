@@ -290,6 +290,9 @@ struct CmdRequest {
     /// 输出是否按 `--json` 渲染
     #[serde(default)]
     json: bool,
+    /// CLI 的 `--observe`：动作后附带页面观测
+    #[serde(default)]
+    observe: bool,
     /// 命令本身（serde tag = "op"）
     op: Op,
 }
@@ -341,7 +344,7 @@ async fn cmd_route(
             body.op.name()
         )));
     }
-    let policy = Policy::new(body.allow);
+    let policy = Policy::new(body.allow).with_observe(body.observe);
     let approval = match Approval::from_flag(body.approve.as_deref().unwrap_or("")) {
         Ok(a) => a,
         Err(e) => return fail(e),

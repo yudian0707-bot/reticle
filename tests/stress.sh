@@ -24,6 +24,7 @@ cat > "$WORK/sel.html" <<'EOF'
 <button id="b1" type="button" onclick="document.title='B1'">点我</button>
 <p id="p1">hello world</p>
 <button id="dlg" type="button" onclick="window.__dlg=confirm('sure?')">dlg</button>
+<button id="obs" type="button" onclick="console.error('obs-console'); throw new Error('obs-boom')">obs</button>
 <div id="out"></div>
 <script>document.getElementById('s').addEventListener('change',function(){document.getElementById('out').textContent='v='+document.getElementById('s').value;});</script>
 </body></html>
@@ -124,6 +125,18 @@ run "upload missing file"  2 "$AB" --space "$SP" upload "#f" "$WORK/no-such-file
 run "upload non-file-input" 2 "$AB" --space "$SP" upload "#p1" "$UPFILE"
 LAST="$("$AB" --space "$SP" dialog accept 2>&1)"; RC=$?
 if [ "$RC" = 0 ]; then ok "dialog accept (unexpected success)"; else warned "dialog accept w/o open dialog -> rc=$RC (expected error)"; fi
+echo
+
+# ---------------------------------------------------------------- 3b. observe
+echo "-- 3b. observe (--observe) --"
+run "observe click" 0 "$AB" --space "$SP" --json --observe click "#obs"
+has "observe has console" '"level":"error","text":"obs-console"'
+has "observe has page error" '"page_errors":["Error: obs-boom'
+has "observe has net block" '"net":{"count":0,"failed":[]}'
+run "no observe by default" 0 "$AB" --space "$SP" --json click "#obs"
+if printf '%s' "$LAST" | grep -qF '"observe"'; then bad "observe absent without flag"; else ok "observe absent without flag"; fi
+run "observe human line" 0 "$AB" --space "$SP" --observe click "#obs"
+has "observe human text" "观测:"
 echo
 
 # ------------------------------------------------------------- 4. wait-for

@@ -6,7 +6,7 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 ## 1. 通用
 
 - 全局参数（CLI）：`--space NAME`、`--json`、`--chrome PATH`、`--headful`（默认 headless；旧 `--headless` 兼容 no-op）、`-v`、
-  `--allow-domain HOST`（可重复）、`--allowlist PATH`、`--approve [true|gui]`、`--log-json`。
+  `--allow-domain HOST`（可重复）、`--allowlist PATH`、`--approve [true|gui]`、`--log-json`、`--observe`。
 - MCP：每个工具都接受可选 `space`，覆盖 server 启动时的默认 Space。
 - 所有 `--json` 输出都是**单行 JSON**；人类可读输出不保证稳定，别用脚本解析。
 - 失败：CLI 退出码见下表；MCP 返回 `result.isError=true`，内容是一段 JSON 文本：
@@ -189,6 +189,26 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 ```
 
 无变化时 `unchanged=true`；页面换了文档、没有基线时退化为整页快照（CLI 会打印说明）。
+
+### 观测（`--observe`）
+
+全局参数 `--observe` 让命令的返回体多一个 `observe` 对象，回答「这次动作之后页面到底发生了什么」：
+
+```json
+{"ok":true,"space":"work", "...","observe":{
+  "net":{"count":3,"failed":[{"url":"http://127.0.0.1:8797/missing.json","status":404}]},
+  "console":[{"level":"error","text":"bad thing"}],
+  "page_errors":["Error: boom\n    at …"]
+}}
+```
+
+- `net.failed`：这期间的 4xx/5xx 响应（`{url,status}`），或 `Network.loadingFailed`
+  （`{url,status:null,error}`；`canceled=true` 的不算）；
+- `console`：`console.*` 的输出（`level` = log/error/…，`text`）；
+- `page_errors`：未捕获异常（`Runtime.exceptionThrown`）。
+- 只在 `--observe` 时启用（动作前 `Network.enable` + 订阅 CDP 事件）；不开时无 `observe` 字段、零开销。
+- 有在飞请求时最多等 250 ms 让它收尾（没有在飞请求时立即返回）。
+- serve 转发时 CLI 自动带上 `"observe": true`，两条路的输出一致。
 
 ## 4. 安全闸门
 

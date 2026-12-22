@@ -75,6 +75,10 @@ reticle --space work spaces
 
 CLI 的 `--json` 与 MCP 同名工具返回同一形状（`open/evaluate/click/...`），可互换。
 
+加全局 `--observe` 可让返回体多一个 `observe`：这次动作期间的网络失败 / console / 页面异常
+（`{"net":{"count","failed":[{url,status}]},"console":[{level,text}],"page_errors":[…]}`）。
+例：`reticle --space work --observe --json click "#submit"`。
+
 ### 多步批量 script（省往返）
 
 把多条 op 塞进一个 JSON 数组，一次调用在同一 Space 上顺序跑完（失败即停）：

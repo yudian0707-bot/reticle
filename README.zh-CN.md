@@ -107,8 +107,22 @@ evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch scri
 | `wait-for [--selector\|--text\|--fn\|--url] [--timeout-ms]` | 等待条件成立 |
 | `screenshot [-o path]` `evaluate <expr>` `tabs` `cdp-raw <method>` | 截图 / 求值 / 标签页 / 裸 CDP |
 | `script [--file ops.json]` | 批量执行 op 数组（stdin 亦可） |
-| `space new\|list\|close\|reap` `cookies probe\|import\|export\|list` | Space 与登录态 |
+| `space new\|list\|close\|reap` `spaces` `cookies probe\|import\|export\|list` | Space 与登录态 |
 | `mcp [--list] [--validate]` | MCP server（stdio） |
+
+### 观测：这次动作之后页面发生了什么（`--observe`）
+
+加上全局参数 `--observe`，返回体里会多一个 `observe` 对象：这次命令期间的网络失败、
+`console.*` 输出、未捕获的页面异常。
+
+```bash
+reticle --space work --observe --json click "#submit"
+# {…, "observe": {"net": {"count": 3, "failed": [{"url": "…/api/me", "status": 401}]},
+#                 "console": [{"level": "error", "text": "…"}],
+#                 "page_errors": ["Error: boom\n    at …"]}}
+```
+
+默认关闭（没有这个字段，零开销）。详见 [`docs/protocol.md`](docs/protocol.md)。
 
 ### GUI
 

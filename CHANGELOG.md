@@ -38,8 +38,12 @@ All notable changes to this project are documented here.
 
 ### Added
 
-- `tests/stress.sh` — 85-check stress & edge-case suite (CLI, serve, concurrency,
-  allowlist guard, 3000-row page, 40-command loop, error paths).
+- **`--observe`** — action-time page observation folded into the reply under `observe`:
+  `net.failed` (4xx/5xx responses and non-canceled `Network.loadingFailed`), `console`
+  messages, and `page_errors` (uncaught exceptions). Opt-in; zero cost when off;
+  forwarded through serve (`"observe": true`).
+- `tests/stress.sh` — 93-check stress & edge-case suite (CLI, serve, concurrency,
+  allowlist guard, 3000-row page, 40-command loop, error paths, observe).
 - `THIRD_PARTY_NOTICES.md` + `licenses/Chromium-LICENSE.txt` (BSD-3-Clause notice for
   the bundled Chromium kernel).
 

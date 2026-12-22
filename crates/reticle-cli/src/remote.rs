@@ -47,6 +47,7 @@ pub async fn try_exec(
     approve: Option<&str>,
     op: &Op,
     want_json: bool,
+    observe: bool,
 ) -> Result<Option<String>, AbError> {
     let Some(client) = discover() else {
         return Ok(None);
@@ -56,6 +57,7 @@ pub async fn try_exec(
         "allow": allow,
         "approve": approve,
         "json": want_json,
+        "observe": observe,
         "op": op,
     })
     .to_string();

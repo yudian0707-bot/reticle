@@ -18,6 +18,7 @@ pub mod error;
 pub mod kernel;
 pub mod lock;
 pub mod logging;
+pub mod observe;
 pub mod paths;
 pub mod proc;
 pub mod reaper;
