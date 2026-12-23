@@ -30,6 +30,12 @@ pub struct Observer {
     urls: HashMap<String, String>,
     /// requestId → 是否已经收尾（有响应 / 失败）
     done: HashMap<String, bool>,
+    /// requestId → 请求详情（observe v2 的持久化用）
+    pending: HashMap<String, Value>,
+    /// 落在哪个 Space 的事件文件（None = 只做动作期摘要，不落盘）
+    space: Option<String>,
+    /// 本轮要落盘的事件（network / console / error）
+    records: Vec<Value>,
     requests: u32,
     failed: Vec<Value>,
     console: Vec<Value>,
@@ -41,6 +47,11 @@ impl Observer {
     ///
     /// 顺序反了会漏掉 `Network.enable` 之后立刻触发的请求。
     pub async fn start(client: &CdpClient) -> Self {
+        Self::start_for(client, None).await
+    }
+
+    /// 带 Space 的观测：结束时把 network / console / error 追加进该 Space 的事件文件。
+    pub async fn start_for(client: &CdpClient, space: Option<String>) -> Self {
         let rx = client.subscribe();
         let session_id = client.session_id().to_string();
         // 某些内核版本没有 Network 域（少见）；开不了就当只收 console / 异常。
@@ -52,6 +63,9 @@ impl Observer {
             session_id,
             urls: HashMap::new(),
             done: HashMap::new(),
+            pending: HashMap::new(),
+            space,
+            records: Vec::new(),
             requests: 0,
             failed: Vec::new(),
             console: Vec::new(),
@@ -91,6 +105,28 @@ impl Observer {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
+                let method = params
+                    .pointer("/request/method")
+                    .and_then(Value::as_str)
+                    .unwrap_or("GET")
+                    .to_string();
+                let headers = params
+                    .pointer("/request/headers")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let start = params
+                    .get("timestamp")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                self.pending.insert(
+                    rid.clone(),
+                    json!({
+                        "method": method,
+                        "url": url,
+                        "request_headers": headers,
+                        "start": start,
+                    }),
+                );
                 self.requests += 1;
                 self.urls.insert(rid.clone(), url);
                 self.done.insert(rid, false);
@@ -105,6 +141,25 @@ impl Observer {
                     .pointer("/response/status")
                     .and_then(Value::as_i64)
                     .unwrap_or(0);
+                if let Some(pending) = self.pending.get_mut(&rid) {
+                    if let Some(obj) = pending.as_object_mut() {
+                        obj.insert("status".to_string(), json!(status));
+                        obj.insert(
+                            "mime".to_string(),
+                            params
+                                .pointer("/response/mimeType")
+                                .cloned()
+                                .unwrap_or(Value::Null),
+                        );
+                        obj.insert(
+                            "response_headers".to_string(),
+                            params
+                                .pointer("/response/headers")
+                                .cloned()
+                                .unwrap_or_else(|| json!({})),
+                        );
+                    }
+                }
                 if status >= 400 {
                     let url = params
                         .pointer("/response/url")
@@ -126,14 +181,47 @@ impl Observer {
                     .get("canceled")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let error = params
+                    .get("errorText")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
                 if !canceled {
-                    let error = params
-                        .get("errorText")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
                     let url = self.urls.get(&rid).cloned().unwrap_or_default();
                     self.push_failed(json!({ "url": url, "status": Value::Null, "error": error }));
+                }
+                if let Some(mut pending) = self.pending.remove(&rid) {
+                    if let Some(obj) = pending.as_object_mut() {
+                        obj.remove("start");
+                        obj.insert("kind".to_string(), json!("network"));
+                        obj.insert("error".to_string(), json!(error));
+                        obj.insert("canceled".to_string(), json!(canceled));
+                    }
+                    self.push_record(pending);
+                }
+                self.done.insert(rid, true);
+            }
+            "Network.loadingFinished" => {
+                let rid = params
+                    .get("requestId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let end = params
+                    .get("timestamp")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                if let Some(mut pending) = self.pending.remove(&rid) {
+                    if let Some(obj) = pending.as_object_mut() {
+                        let start = obj.get("start").and_then(Value::as_f64).unwrap_or(end);
+                        obj.remove("start");
+                        obj.insert(
+                            "ms".to_string(),
+                            json!(((end - start).max(0.0) * 1000.0).round() as u64),
+                        );
+                        obj.insert("kind".to_string(), json!("network"));
+                    }
+                    self.push_record(pending);
                 }
                 self.done.insert(rid, true);
             }
@@ -144,7 +232,13 @@ impl Observer {
                     .unwrap_or("log")
                     .to_string();
                 let text = args_text(params.get("args"));
-                self.push_console(json!({ "level": level, "text": clip(&text, 300) }));
+                let item = json!({ "level": level, "text": clip(&text, 300) });
+                self.push_console(item.clone());
+                let mut rec = item;
+                if let Some(obj) = rec.as_object_mut() {
+                    obj.insert("kind".to_string(), json!("console"));
+                }
+                self.push_record(rec);
             }
             "Runtime.exceptionThrown" => {
                 let d = params
@@ -158,7 +252,14 @@ impl Observer {
                     .unwrap_or("")
                     .to_string();
                 if !text.is_empty() {
-                    self.push_error(clip(&text, 300));
+                    let clipped = clip(&text, 300);
+                    self.push_error(clipped.clone());
+                    self.push_record(json!({
+                        "kind": "error",
+                        "text": clipped,
+                        "url": d.get("url").and_then(Value::as_str).unwrap_or_default(),
+                        "line": d.get("lineNumber").cloned().unwrap_or(Value::Null),
+                    }));
                 }
             }
             _ => {}
@@ -175,6 +276,14 @@ impl Observer {
             self.console.push(item);
         }
     }
+    /// 落盘记录（单轮最多 300 条，防一次动作把文件刷爆）。
+    fn push_record(&mut self, value: Value) {
+        const REC_CAP: usize = 300;
+        if self.records.len() < REC_CAP {
+            self.records.push(value);
+        }
+    }
+
     fn push_error(&mut self, text: String) {
         if self.page_errors.len() < MAX_ITEMS {
             self.page_errors.push(text);
@@ -193,7 +302,14 @@ impl Observer {
             tokio::time::sleep(Duration::from_millis(10)).await;
             self.drain();
         }
-        self.summary()
+        let summary = self.summary();
+        if let Some(space) = self.space.clone() {
+            let records = std::mem::take(&mut self.records);
+            if let Err(e) = crate::events::append(&space, records) {
+                tracing::debug!(error = %e, space = %space, "事件落盘失败");
+            }
+        }
+        summary
     }
 
     /// 当前已收集到的摘要（JSON）。

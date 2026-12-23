@@ -15,6 +15,7 @@ pub mod cdp;
 pub mod control;
 pub mod cookie;
 pub mod error;
+pub mod events;
 pub mod kernel;
 pub mod lock;
 pub mod logging;

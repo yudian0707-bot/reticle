@@ -15,6 +15,11 @@ All notable changes to this project are documented here.
   `Authorization: Bearer`, `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` header–body
   agreement (`-32020`), unsupported versions (`-32022`), and 401/202 semantics.
 - `tests/mcp-http.sh` — 11-check Streamable HTTP smoke test.
+- **observe v2** — every observed request (not just failures) is written to
+  `spaces/<space>.events.jsonl` (ring buffer, 1000 events). New commands:
+  `reticle network [--failed|--count|--clear|--id N]`, `reticle console [--level]`,
+  `reticle errors`, and `reticle har -o out.har` (HAR 1.2).
+- `tests/observe.sh` — 7-check observe smoke test.
 
 ## 0.3.0 — 2026-12-22
 

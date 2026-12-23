@@ -202,6 +202,16 @@ reticle --space work --observe --json click "#submit"
 
 Off by default (no `observe` field, zero cost). See [`docs/protocol.md`](docs/protocol.md).
 
+Observation is also kept per Space (last 1000 events) and can be queried later:
+
+```bash
+reticle --space work network --limit 20     # method / url / status / mime / ms
+reticle --space work network --failed       # 4xx/5xx and connection failures
+reticle --space work console --level error  # console output
+reticle --space work errors                 # uncaught page errors
+reticle --space work har -o out.har         # HAR 1.2 for Chrome DevTools
+```
+
 ### GUI
 
 ```bash

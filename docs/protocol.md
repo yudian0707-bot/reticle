@@ -230,6 +230,26 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 - 有在飞请求时最多等 250 ms 让它收尾（没有在飞请求时立即返回）。
 - serve 转发时 CLI 自动带上 `"observe": true`，两条路的输出一致。
 
+#### observe v2：`network` / `console` / `errors` / `har`
+
+动作期的观测同时落盘到 `spaces/<space>.events.jsonl`（每 Space 最多 1000 条，超出裁旧），之后可以单独查：
+
+```bash
+reticle --space work network --limit 20        # 最近 20 条（method/url/status/mime/ms）
+reticle --space work network --failed          # 只看 4xx/5xx / 连接失败
+reticle --space work network --id 42           # 单条详情（含请求/响应头）
+reticle --space work network --count           # 条数
+reticle --space work network --clear           # 清空
+reticle --space work console --level error     # 控制台（可按级别过滤）
+reticle --space work errors                    # 页面异常
+reticle --space work har -o out.har            # 导出 HAR 1.2（可导入 Chrome DevTools）
+```
+
+- 每条事件带 `seq`（单调递增）与 `ts`（毫秒）；
+- `network` 记录**所有**请求（不再只有失败），失败项额外带 `error`；`canceled` 的请求不参与 `--failed`，但保留在事件里；
+- 写入用临时文件 + rename，读者不会看到半行；全局 `--json` 返回 `{ok,space,count,events}`；
+- 验收：`bash tests/observe.sh`（7 项）。
+
 ## 4. 安全闸门
 
 ### allowlist

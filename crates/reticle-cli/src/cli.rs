@@ -184,6 +184,59 @@ pub enum Command {
     },
     /// 列出所有 Space（等价 `space list`）
     Spaces,
+    /// 看这个 Space 最近抓到的网络请求（observe v2）
+    Network {
+        /// 只看失败（4xx/5xx / 连接失败）
+        #[arg(long)]
+        failed: bool,
+        /// 只打印条数
+        #[arg(long)]
+        count: bool,
+        /// 清空事件文件
+        #[arg(long)]
+        clear: bool,
+        /// 最多显示多少条
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// 看单条详情（seq）
+        #[arg(long)]
+        id: Option<u64>,
+    },
+    /// 看这个 Space 最近的控制台输出
+    Console {
+        /// 只打印条数
+        #[arg(long)]
+        count: bool,
+        /// 清空事件文件
+        #[arg(long)]
+        clear: bool,
+        /// 最多显示多少条
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// 只看某个级别（log/info/warn/error/debug）
+        #[arg(long)]
+        level: Option<String>,
+    },
+    /// 看这个 Space 最近的页面异常
+    Errors {
+        /// 只打印条数
+        #[arg(long)]
+        count: bool,
+        /// 清空事件文件
+        #[arg(long)]
+        clear: bool,
+        /// 最多显示多少条
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// 把 network 事件导成 HAR（可被 Chrome DevTools 导入）
+    Har {
+        #[arg(short = 'o', long)]
+        out: std::path::PathBuf,
+        /// 只导出最近 N 条（0 = 全部）
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+    },
     /// 等待条件成立（S4）：选择器 / 文本 / JS 表达式 / URL 包含，四选一
     WaitFor {
         /// CSS 选择器
@@ -528,6 +581,25 @@ pub async fn run(cli: Cli) -> Result<u8> {
         Command::Evaluate { expression } => evaluate(&ctx, &expression).await,
         Command::Space { action } => space_cmd(&ctx, action).await,
         Command::Spaces => space_list(&ctx).await,
+        Command::Network {
+            failed,
+            count,
+            clear,
+            limit,
+            id,
+        } => network_cmd(&ctx, failed, count, clear, limit, id),
+        Command::Console {
+            count,
+            clear,
+            limit,
+            level,
+        } => console_cmd(&ctx, count, clear, limit, level.as_deref()),
+        Command::Errors {
+            count,
+            clear,
+            limit,
+        } => errors_cmd(&ctx, count, clear, limit),
+        Command::Har { out, limit } => har_cmd(&ctx, &out, limit),
         Command::Cookies { action } => cookies_cmd(&ctx, action).await,
         Command::WaitFor {
             selector,
@@ -1299,6 +1371,189 @@ async fn bench_cmd(ctx: &Ctx, iterations: usize, url: Option<&str>, target: &str
         }
     }
     ctx.emit(value, human);
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// observe v2：network / console / errors / har
+// ---------------------------------------------------------------------------
+
+fn network_cmd(
+    ctx: &Ctx,
+    failed_only: bool,
+    count_only: bool,
+    clear: bool,
+    limit: usize,
+    id: Option<u64>,
+) -> Result<u8> {
+    if clear {
+        reticle_core::events::clear(&ctx.space)?;
+    }
+    let mut items =
+        reticle_core::events::read(&ctx.space, Some("network"), reticle_core::events::CAP)?;
+    if let Some(id) = id {
+        items.retain(|e| e.get("seq").and_then(Value::as_u64) == Some(id));
+    }
+    if failed_only {
+        items.retain(|e| {
+            e.get("error").is_some()
+                || e.get("status")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|s| s >= 400)
+        });
+    }
+    let total = items.len();
+    if count_only {
+        ctx.emit(
+            json!({"ok": true, "space": ctx.space, "count": total, "cleared": clear}),
+            format!("{total}"),
+        );
+        return Ok(0);
+    }
+    if items.len() > limit {
+        items.drain(0..items.len() - limit);
+    }
+    let human = if items.is_empty() {
+        format!(
+            "（{} 还没有 network 事件；先跑一条带 --observe 的命令）",
+            ctx.space
+        )
+    } else {
+        items
+            .iter()
+            .map(|e| {
+                let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                let status = e
+                    .get("status")
+                    .and_then(Value::as_u64)
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "-".to_string());
+                let method = e.get("method").and_then(Value::as_str).unwrap_or("?");
+                let url = e.get("url").and_then(Value::as_str).unwrap_or("");
+                let ms = e
+                    .get("ms")
+                    .and_then(Value::as_u64)
+                    .map(|m| format!("{m}ms"))
+                    .unwrap_or_default();
+                let err = e.get("error").and_then(Value::as_str).unwrap_or("");
+                format!("#{seq}  {status:>3}  {method:<6} {url}  {ms}  {err}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    ctx.emit(
+        json!({"ok": true, "space": ctx.space, "count": total, "events": items}),
+        human,
+    );
+    Ok(0)
+}
+
+fn console_cmd(
+    ctx: &Ctx,
+    count_only: bool,
+    clear: bool,
+    limit: usize,
+    level: Option<&str>,
+) -> Result<u8> {
+    if clear {
+        reticle_core::events::clear(&ctx.space)?;
+    }
+    let mut items =
+        reticle_core::events::read(&ctx.space, Some("console"), reticle_core::events::CAP)?;
+    if let Some(level) = level {
+        items.retain(|e| e.get("level").and_then(Value::as_str) == Some(level));
+    }
+    let total = items.len();
+    if count_only {
+        ctx.emit(
+            json!({"ok": true, "space": ctx.space, "count": total, "cleared": clear}),
+            format!("{total}"),
+        );
+        return Ok(0);
+    }
+    if items.len() > limit {
+        items.drain(0..items.len() - limit);
+    }
+    let human = if items.is_empty() {
+        format!("（{} 还没有 console 事件）", ctx.space)
+    } else {
+        items
+            .iter()
+            .map(|e| {
+                let level = e.get("level").and_then(Value::as_str).unwrap_or("log");
+                let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                let text = e.get("text").and_then(Value::as_str).unwrap_or("");
+                format!("#{seq}  [{level}] {text}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    ctx.emit(
+        json!({"ok": true, "space": ctx.space, "count": total, "events": items}),
+        human,
+    );
+    Ok(0)
+}
+
+fn errors_cmd(ctx: &Ctx, count_only: bool, clear: bool, limit: usize) -> Result<u8> {
+    if clear {
+        reticle_core::events::clear(&ctx.space)?;
+    }
+    let mut items =
+        reticle_core::events::read(&ctx.space, Some("error"), reticle_core::events::CAP)?;
+    let total = items.len();
+    if count_only {
+        ctx.emit(
+            json!({"ok": true, "space": ctx.space, "count": total, "cleared": clear}),
+            format!("{total}"),
+        );
+        return Ok(0);
+    }
+    if items.len() > limit {
+        items.drain(0..items.len() - limit);
+    }
+    let human = if items.is_empty() {
+        format!("（{} 还没有页面异常）", ctx.space)
+    } else {
+        items
+            .iter()
+            .map(|e| {
+                let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                let text = e.get("text").and_then(Value::as_str).unwrap_or("");
+                let line = e.get("line").and_then(Value::as_i64).unwrap_or(0);
+                format!("#{seq}  {text}  (line {line})")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    ctx.emit(
+        json!({"ok": true, "space": ctx.space, "count": total, "events": items}),
+        human,
+    );
+    Ok(0)
+}
+
+fn har_cmd(ctx: &Ctx, out: &std::path::Path, limit: usize) -> Result<u8> {
+    let mut items =
+        reticle_core::events::read(&ctx.space, Some("network"), reticle_core::events::CAP)?;
+    if limit > 0 && items.len() > limit {
+        items.drain(0..items.len() - limit);
+    }
+    let har = reticle_core::events::to_har(&items);
+    if let Some(dir) = out.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir)?;
+        }
+    }
+    std::fs::write(out, serde_json::to_string_pretty(&har)?)?;
+    let entries = har
+        .pointer("/log/entries")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    ctx.emit(
+        json!({"ok": true, "space": ctx.space, "path": out.display().to_string(), "entries": entries}),
+        format!("HAR 已写入 {}（{entries} 条）", out.display()),
+    );
     Ok(0)
 }
 

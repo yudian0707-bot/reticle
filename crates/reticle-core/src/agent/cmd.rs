@@ -495,7 +495,7 @@ pub async fn exec(
     guard_landing(policy, session).await?;
     // `--observe`：动作前订阅 CDP 事件，动作后把「期间发生了什么」折进返回体。
     let observer = if policy.observe {
-        Some(crate::observe::Observer::start(&session.client).await)
+        Some(crate::observe::Observer::start_for(&session.client, Some(space.to_string())).await)
     } else {
         None
     };
