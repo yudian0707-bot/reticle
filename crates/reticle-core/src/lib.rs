@@ -28,6 +28,7 @@ pub mod space;
 pub mod stability;
 pub mod url;
 pub mod watchdog;
+pub mod webmcp;
 
 pub use error::{AbError, Result};
 

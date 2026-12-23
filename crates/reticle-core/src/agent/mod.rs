@@ -43,7 +43,7 @@ impl Ctx {
         }
     }
 
-    async fn session(&self) -> Result<Session> {
+    pub(crate) async fn session(&self) -> Result<Session> {
         Session::open(&self.space, &self.launch).await
     }
 }
@@ -100,6 +100,13 @@ pub async fn snapshot(ctx: &Ctx, scope: Scope, diff: bool) -> Result<SnapshotOut
     session.remember_snapshot_doc(&snap.doc_id);
     session.touch()?;
 
+    let mut text = snap.to_text();
+    // WebMCP 公告：一次 `typeof` 探测（~10ms），页面没有就什么都不加。
+    if let Some(line) = crate::webmcp::hint_session(&mut session).await {
+        text.push('\n');
+        text.push_str(&line);
+    }
+
     let first = snap
         .diff
         .as_ref()
@@ -108,7 +115,7 @@ pub async fn snapshot(ctx: &Ctx, scope: Scope, diff: bool) -> Result<SnapshotOut
         .unwrap_or(true);
     Ok(SnapshotOutcome {
         json: snap.to_json(),
-        text: snap.to_text(),
+        text,
         url: snap.url.clone(),
         unchanged: snap.unchanged(),
         diff_text: snap.diff_text().map(str::to_string),

@@ -212,6 +212,17 @@ reticle --space work errors                 # uncaught page errors
 reticle --space work har -o out.har         # HAR 1.2 for Chrome DevTools
 ```
 
+WebMCP (pages that register tools via `document.modelContext`):
+
+```bash
+reticle --space work --headless --chrome-arg=--enable-features=WebMCP open <url>
+reticle --space work webmcp list                 # name / schema / origin
+reticle --space work webmcp invoke add --args '{"a":1,"b":2}'
+```
+
+Cross-origin tools are refused unless `--allow-cross-origin`; `snapshot` appends a
+`webmcp: N tool(s): …` line when the page exposes tools.
+
 ### GUI
 
 ```bash

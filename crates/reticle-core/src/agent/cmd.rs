@@ -1064,11 +1064,18 @@ async fn exec_snapshot(
     session.remember_frame_refs(&snap.frame_refs);
     session.touch()?;
 
-    let raw = if diff {
+    let mut raw = if diff {
         Some(render_diff(&snap))
     } else {
         Some(snap.to_text())
     };
+    // WebMCP 公告：页面注册了工具就在快照末尾加一行（没有就不加）。
+    if let Some(text) = raw.as_mut() {
+        if let Some(line) = crate::webmcp::hint_session(session).await {
+            text.push('\n');
+            text.push_str(&line);
+        }
+    }
     Ok(Reply {
         json: snap.to_json(),
         human: String::new(),

@@ -22,6 +22,10 @@ pub struct Policy {
     /// 折进返回体。
     #[serde(default)]
     pub observe: bool,
+    /// 内核是否带 WebMCP 特性（`--chrome-arg=--enable-features=WebMCP`）：
+    /// 打开后 snapshot 会附一行页面注册的工具名。
+    #[serde(default)]
+    pub webmcp: bool,
 }
 
 impl Policy {
@@ -46,12 +50,19 @@ impl Policy {
         Self {
             allow,
             observe: false,
+            webmcp: false,
         }
     }
 
     /// 打开/关闭动作期观测（`--observe`）。
     pub fn with_observe(mut self, on: bool) -> Self {
         self.observe = on;
+        self
+    }
+
+    /// 标记内核是否开了 WebMCP。
+    pub fn with_webmcp(mut self, on: bool) -> Self {
+        self.webmcp = on;
         self
     }
 

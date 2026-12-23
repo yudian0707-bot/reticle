@@ -250,6 +250,23 @@ reticle --space work har -o out.har            # 导出 HAR 1.2（可导入 Chro
 - 写入用临时文件 + rename，读者不会看到半行；全局 `--json` 返回 `{ok,space,count,events}`；
 - 验收：`bash tests/observe.sh`（7 项）。
 
+### WebMCP（页面注册的工具）
+
+Chrome 159 起二进制里已有 `document.modelContext`，但要显式打开特性：
+
+```bash
+reticle --space work --headless --chrome-arg=--enable-features=WebMCP open <url>
+reticle --space work webmcp list
+reticle --space work webmcp invoke add --args '{"a":1,"b":2}'
+```
+
+- `webmcp list`：每个工具出 `name / title / description / inputSchema / outputSchema / origin / crossOrigin`；
+- `webmcp invoke <name> --args <json>`：内部用 `executeTool(tool, args)`；工具 `origin` 与当前页不同源时标 `crossOrigin`，
+  默认拒绝（退出码 5），要放行必须加 `--allow-cross-origin`；
+- `snapshot` 在页面注册了工具时，末尾附一行 `webmcp: N tool(s): a, b`（没有就不加）；
+- 内核没开特性时错误信息直接给 `--chrome-arg=--enable-features=WebMCP`；
+- 验收：`bash tests/webmcp.sh`（5 项）。
+
 ## 4. 安全闸门
 
 ### allowlist

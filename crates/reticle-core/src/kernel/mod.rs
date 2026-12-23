@@ -45,6 +45,8 @@ pub struct LaunchOptions {
     pub headless: bool,
     /// 窗口尺寸
     pub window_size: (u32, u32),
+    /// 追加给内核的命令行参数（`--chrome-arg`，可重复）
+    pub extra_args: Vec<String>,
 }
 
 impl Default for LaunchOptions {
@@ -53,6 +55,7 @@ impl Default for LaunchOptions {
             kernel_path: None,
             headless: true,
             window_size: (1280, 900),
+            extra_args: Vec::new(),
         }
     }
 }
@@ -235,8 +238,11 @@ fn build_kernel_command(
         .arg(format!(
             "--window-size={},{}",
             opts.window_size.0, opts.window_size.1
-        ))
-        .arg("about:blank");
+        ));
+    for arg in &opts.extra_args {
+        cmd.arg(arg);
+    }
+    cmd.arg("about:blank");
     if opts.headless {
         cmd.arg("--headless=new");
     }

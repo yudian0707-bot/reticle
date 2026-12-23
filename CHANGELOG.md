@@ -20,6 +20,11 @@ All notable changes to this project are documented here.
   `reticle network [--failed|--count|--clear|--id N]`, `reticle console [--level]`,
   `reticle errors`, and `reticle har -o out.har` (HAR 1.2).
 - `tests/observe.sh` — 7-check observe smoke test.
+- **WebMCP read end** — `reticle webmcp list` / `webmcp invoke <name> --args <json>`
+  (Chrome 159+ with `--chrome-arg=--enable-features=WebMCP`), cross-origin tools refused
+  unless `--allow-cross-origin`, and `snapshot` announces registered tools.
+- `--chrome-arg <ARG>` — repeatable extra kernel flags.
+- `tests/webmcp.sh` — 5-check WebMCP smoke test.
 
 ## 0.3.0 — 2026-12-22
 

@@ -56,6 +56,10 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
     pub chrome: Option<PathBuf>,
 
+    /// 追加给内核的参数（可重复；例如 --chrome-arg=--enable-features=WebMCP）
+    #[arg(long = "chrome-arg", global = true, value_name = "ARG")]
+    pub chrome_args: Vec<String>,
+
     /// 显示内核窗口（默认无头 headless；需要人工接管/看画面时显式传）
     #[arg(long = "headful", alias = "headed", global = true)]
     pub headful: bool,
@@ -229,6 +233,11 @@ pub enum Command {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
+    /// WebMCP：读/调用页面注册的工具（内核加 --chrome-arg=--enable-features=WebMCP）
+    Webmcp {
+        #[command(subcommand)]
+        action: WebmcpAction,
+    },
     /// 把 network 事件导成 HAR（可被 Chrome DevTools 导入）
     Har {
         #[arg(short = 'o', long)]
@@ -386,6 +395,23 @@ pub enum Command {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub enum WebmcpAction {
+    /// 列出页面注册的工具
+    List,
+    /// 调用一个工具
+    Invoke {
+        /// 工具名
+        name: String,
+        /// 参数 JSON（默认 {}）
+        #[arg(long)]
+        args: Option<String>,
+        /// 放行跨源工具（默认拒绝，退出码 5）
+        #[arg(long)]
+        allow_cross_origin: bool,
+    },
+}
+
 /// `space` 子命令。
 #[derive(Debug, Subcommand)]
 pub enum SpaceAction {
@@ -530,6 +556,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
     let launch = LaunchOptions {
         kernel_path: cli.chrome.clone(),
         headless: !cli.headful,
+        extra_args: cli.chrome_args.clone(),
         ..LaunchOptions::default()
     };
     // 全局 --space 与 space 子命令用同一套命名规则：只允许 [A-Za-z0-9_-]。
@@ -556,7 +583,9 @@ pub async fn run(cli: Cli) -> Result<u8> {
         space: cli.space.clone(),
         json: cli.json,
         launch,
-        policy: Policy::new(allow).with_observe(cli.observe),
+        policy: Policy::new(allow)
+            .with_observe(cli.observe)
+            .with_webmcp(cli.chrome_args.iter().any(|a| a.contains("WebMCP"))),
         approve: action::Approval::from_flag(cli.approve.as_deref().unwrap_or(""))?,
         approve_raw: cli.approve.clone(),
         direct,
@@ -600,6 +629,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
             limit,
         } => errors_cmd(&ctx, count, clear, limit),
         Command::Har { out, limit } => har_cmd(&ctx, &out, limit),
+        Command::Webmcp { action } => webmcp_cmd(&ctx, action).await,
         Command::Cookies { action } => cookies_cmd(&ctx, action).await,
         Command::WaitFor {
             selector,
@@ -1555,6 +1585,63 @@ fn har_cmd(ctx: &Ctx, out: &std::path::Path, limit: usize) -> Result<u8> {
         format!("HAR 已写入 {}（{entries} 条）", out.display()),
     );
     Ok(0)
+}
+
+async fn webmcp_cmd(ctx: &Ctx, action: WebmcpAction) -> Result<u8> {
+    match action {
+        WebmcpAction::List => {
+            let actx = agent::Ctx::new(ctx.space.clone(), ctx.launch.clone(), ctx.policy.clone());
+            let value = reticle_core::webmcp::list(&actx).await?;
+            let tools = value
+                .get("tools")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let human = if tools.is_empty() {
+                "（页面没有注册 WebMCP 工具）".to_string()
+            } else {
+                tools
+                    .iter()
+                    .map(|t| {
+                        let name = t.get("name").and_then(Value::as_str).unwrap_or("?");
+                        let desc = t.get("description").and_then(Value::as_str).unwrap_or("");
+                        let cross = t
+                            .get("crossOrigin")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        format!(
+                            "{name}{}  {desc}",
+                            if cross { "  [cross-origin]" } else { "" }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(
+                        "
+",
+                    )
+            };
+            ctx.emit(value, human);
+            Ok(0)
+        }
+        WebmcpAction::Invoke {
+            name,
+            args,
+            allow_cross_origin,
+        } => {
+            let args: Value = match args {
+                Some(text) => serde_json::from_str(&text).map_err(|e| {
+                    reticle_core::error::AbError::BadArg(format!("--args 不是合法 JSON: {e}"))
+                })?,
+                None => json!({}),
+            };
+            let actx = agent::Ctx::new(ctx.space.clone(), ctx.launch.clone(), ctx.policy.clone());
+            let value =
+                reticle_core::webmcp::invoke(&actx, &name, &args, allow_cross_origin).await?;
+            let human = serde_json::to_string(&value).unwrap_or_default();
+            ctx.emit(value, human);
+            Ok(0)
+        }
+    }
 }
 
 async fn mcp_cmd(
