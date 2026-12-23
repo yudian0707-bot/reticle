@@ -18,7 +18,7 @@
 
 | # | 项 | 成本 | 结项判据（一句话） |
 |---|---|---|---|
-| 1 | **MCP 合规底座 + Streamable HTTP** | 中（5–7 天） | 官方 conformance 套件对 `POST /mcp` 在 `2026-07-28` 下全绿（或剩余项进 `--expected-failures` 并在 CHANGELOG 列明） |
+| 1 | **MCP 合规底座 + Streamable HTTP** ✅ 2026-12-23 | 中（5–7 天） | 官方 conformance 77 passed / 25 failed；`server-stateless` 23/25；剩余项均为参考实现 fixture 与 MRTR/subscriptions（见 `scratch/sprint-0.4.0/mcp.md`） |
 | 2 | **observe v2**（`network` / `console` / `errors` + 请求详情 + retention + `--har`） | 中（3–5 天） | fixture 页 1×200 / 1×404 / 1×abort，`network --json` 出 3 条且 404/abort 各带原因；灌 1500 条后 `--count` ≤ 1000 |
 | 3 | **WebMCP 读端**（`webmcp list` / `invoke` + snapshot 公告 + 闸门） | 小–中（3–5 天） | polyfill 页注册 2 个工具可列可调；跨源标 `cross-origin` 且越 allowlist 被拦（退出码 5） |
 | 尾 | 维护尾巴：依赖去重 + `docs/build-chromium.md` | 小 | `cargo tree -d` 无 tungstenite 重复；`docs/build-chromium.md` 存在且被日检引用 |

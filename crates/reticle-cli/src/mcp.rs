@@ -11,6 +11,13 @@
 //! （hover/dblclick/drag/select/upload/dialog/fetch/script）走
 //! [`reticle_core::agent::exec_op`]，与 CLI 的 `--json` 逐字段相同。
 
+use std::sync::Arc;
+
+use axum::extract::State as AxumState;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::Router;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -54,7 +61,7 @@ fn schema(body: &str) -> Value {
 }
 
 /// 全部工具定义（`tools/list` 的返回体）。
-pub fn tools() -> Vec<Value> {
+fn raw_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "open",
@@ -197,6 +204,123 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
+// ---------------------------------------------------------------------------
+// MCP 2026-07-28：版本协商、工具注解、resources
+// ---------------------------------------------------------------------------
+
+/// 最新支持的协议版本。
+pub const PROTOCOL_LATEST: &str = "2026-07-28";
+/// 支持的版本（新的在前）；老客户端按自己那份协商。
+pub const SUPPORTED_VERSIONS: [&str; 3] = ["2026-07-28", "2025-11-25", "2024-11-05"];
+/// 暴露给宿主的 skill resource。
+pub const SKILL_URI: &str = "reticle://skill/SKILL.md";
+
+const INSTRUCTIONS: &str = "reticle 是给 AI agent 用的浏览器外壳：open 打开页面，snapshot 拿带 ref 的紧凑结构，click/type 等动作按 ref 执行；每个 Space 是独立的内核进程与 profile。";
+
+/// skill 正文（编译期嵌入，跟着仓库走）。
+const SKILL_TEXT: &str = include_str!("../../../skills/reticle/SKILL.md");
+
+/// 协商：客户端要求的版本在支持列表里就用它，否则给最新的。
+pub fn negotiate(requested: &str) -> &'static str {
+    SUPPORTED_VERSIONS
+        .iter()
+        .find(|v| **v == requested)
+        .copied()
+        .unwrap_or(PROTOCOL_LATEST)
+}
+
+/// `initialize` / `server/discover` 共用的能力声明。
+pub fn capabilities() -> Value {
+    json!({
+        "tools": {"listChanged": false},
+        "resources": {"subscribe": false, "listChanged": false},
+        "prompts": {"listChanged": false},
+    })
+}
+
+/// 给单个工具补 2026-07-28 的 `annotations` 与 `outputSchema`。
+///
+/// 只读口径：不动页面状态（snapshot / title / url / tabs / spaces / wait_for / screenshot）。
+/// `openWorldHint`：会接触外部网络。`destructiveHint`：可能改页面或产生副作用。
+fn annotate(mut tool: Value) -> Value {
+    let name = tool
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let read_only = matches!(
+        name.as_str(),
+        "snapshot" | "title" | "url" | "tabs" | "spaces" | "wait_for" | "screenshot"
+    );
+    let open_world = matches!(
+        name.as_str(),
+        "open" | "fetch" | "click" | "evaluate" | "cdp_raw" | "script"
+    );
+    if let Some(obj) = tool.as_object_mut() {
+        obj.insert(
+            "annotations".to_string(),
+            json!({
+                "readOnlyHint": read_only,
+                "destructiveHint": !read_only,
+                "idempotentHint": read_only,
+                "openWorldHint": open_world,
+            }),
+        );
+        obj.insert(
+            "outputSchema".to_string(),
+            json!({"type": "object", "additionalProperties": true}),
+        );
+    }
+    tool
+}
+
+/// 全部工具定义（带 2026-07-28 注解）。
+pub fn tools() -> Vec<Value> {
+    raw_tools().into_iter().map(annotate).collect()
+}
+
+/// 对外暴露的 resources（当前只有 agent skill）。
+pub fn resources() -> Vec<Value> {
+    vec![json!({
+        "uri": SKILL_URI,
+        "name": "reticle skill",
+        "title": "reticle agent skill",
+        "description": "怎么用 reticle 的 CLI / MCP 工具（与仓库 skills/reticle/SKILL.md 一致）",
+        "mimeType": "text/markdown",
+        "size": SKILL_TEXT.len(),
+        "annotations": {"audience": ["assistant"], "priority": 0.8},
+    })]
+}
+
+/// `resources/read` 的结果；不认识的 URI 返回 None。
+pub fn read_resource(uri: &str) -> Option<Value> {
+    if uri != SKILL_URI {
+        return None;
+    }
+    Some(json!({
+        "contents": [{
+            "uri": SKILL_URI,
+            "mimeType": "text/markdown",
+            "text": SKILL_TEXT,
+        }],
+        "resultType": "complete",
+        "cacheScope": "public",
+        "ttlMs": 60_000,
+    }))
+}
+
+/// `server/discover` 的 result（2026-07-28 新增）。
+pub fn discover_result() -> Value {
+    json!({
+        "supportedVersions": SUPPORTED_VERSIONS,
+        "capabilities": capabilities(),
+        "instructions": INSTRUCTIONS,
+        "resultType": "complete",
+        "cacheScope": "public",
+        "ttlMs": 60_000,
+    })
+}
+
 /// `mcp --list`：列出工具（JSON 或人类可读）。
 pub fn print_tools(json_out: bool) {
     let tools = tools();
@@ -301,16 +425,70 @@ pub async fn serve(space: String, launch: LaunchOptions, policy: Policy) -> Resu
             continue;
         };
         let response = match method {
-            "initialize" => rpc_ok(
+            "initialize" => {
+                let requested = request
+                    .pointer("/params/protocolVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                rpc_ok(
+                    id,
+                    json!({
+                        "protocolVersion": negotiate(requested),
+                        "capabilities": capabilities(),
+                        "serverInfo": {"name": "reticle", "version": reticle_core::VERSION},
+                        "instructions": INSTRUCTIONS,
+                        "resultType": "complete",
+                    }),
+                )
+            }
+            "server/discover" => rpc_ok(id, discover_result()),
+            "ping" => rpc_ok(id, json!({"resultType": "complete"})),
+            "tools/list" => rpc_ok(
                 id,
                 json!({
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "reticle", "version": reticle_core::VERSION},
+                    "tools": tools(),
+                    "resultType": "complete",
+                    "cacheScope": "public",
+                    "ttlMs": 60_000,
                 }),
             ),
-            "ping" => rpc_ok(id, json!({})),
-            "tools/list" => rpc_ok(id, json!({"tools": tools()})),
+            "resources/list" => rpc_ok(
+                id,
+                json!({
+                    "resources": resources(),
+                    "resultType": "complete",
+                    "cacheScope": "public",
+                    "ttlMs": 60_000,
+                }),
+            ),
+            "resources/read" => {
+                let uri = request
+                    .pointer("/params/uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                match read_resource(uri) {
+                    Some(result) => rpc_ok(id, result),
+                    None => rpc_error(id, -32002, format!("未知 resource: {uri}")),
+                }
+            }
+            "prompts/list" => rpc_ok(
+                id,
+                json!({
+                    "prompts": [],
+                    "resultType": "complete",
+                    "cacheScope": "public",
+                    "ttlMs": 60_000,
+                }),
+            ),
+            "resources/templates/list" => rpc_ok(
+                id,
+                json!({
+                    "resourceTemplates": [],
+                    "resultType": "complete",
+                    "cacheScope": "public",
+                    "ttlMs": 60_000,
+                }),
+            ),
             "tools/call" => call_tool(&space, &launch, &policy, request.get("params"), id).await,
             other => rpc_error(id, -32601, format!("未知方法: {other}")),
         };
@@ -327,7 +505,23 @@ async fn write_line<W: AsyncWriteExt + Unpin>(out: &mut W, value: &Value) -> Res
 }
 
 fn rpc_ok(id: Value, result: Value) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "result": result})
+    json!({"jsonrpc": "2.0", "id": id, "result": with_server_meta(result)})
+}
+
+/// 每个 result 都带 `_meta["io.modelcontextprotocol/serverInfo"]`（规范 SHOULD）。
+fn with_server_meta(mut result: Value) -> Value {
+    if let Some(obj) = result.as_object_mut() {
+        let meta = obj
+            .entry("_meta")
+            .or_insert_with(|| Value::Object(Default::default()));
+        if let Some(meta) = meta.as_object_mut() {
+            meta.insert(
+                "io.modelcontextprotocol/serverInfo".to_string(),
+                json!({"name": "reticle", "version": reticle_core::VERSION}),
+            );
+        }
+    }
+    result
 }
 
 fn rpc_error(id: Value, code: i64, message: String) -> Value {
@@ -341,7 +535,12 @@ fn tool_error(err: &AbError) -> Value {
         "kind": err.kind(),
         "exit_code": err.exit_code(),
     });
-    json!({"content": [{"type": "text", "text": serde_json::to_string(&body).unwrap_or_default()}], "isError": true})
+    json!({
+        "content": [{"type": "text", "text": serde_json::to_string(&body).unwrap_or_default()}],
+        "isError": true,
+        "resultType": "complete",
+        "structuredContent": body,
+    })
 }
 
 fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -677,8 +876,420 @@ async fn call_tool(
             if let Some(data) = image {
                 content.push(json!({"type": "image", "data": data, "mimeType": "image/png"}));
             }
-            rpc_ok(id, json!({"content": content, "isError": false}))
+            rpc_ok(
+                id,
+                json!({
+                    "content": content,
+                    "isError": false,
+                    "resultType": "complete",
+                    "structuredContent": value,
+                }),
+            )
         }
         Err(e) => rpc_ok(id, tool_error(&e)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Streamable HTTP 传输（2026-07-28）
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct HttpState {
+    space: String,
+    launch: LaunchOptions,
+    policy: Policy,
+    token: Option<String>,
+}
+
+/// `reticle mcp --http --port <p> [--token <t>]`
+///
+/// 2026-07-28 的 Streamable HTTP：单端点 `POST /mcp`、无会话、无批量、
+/// 无 GET 流；旧版的 GET/DELETE 一律 405。
+pub async fn serve_http(
+    space: String,
+    launch: LaunchOptions,
+    policy: Policy,
+    port: u16,
+    token: Option<String>,
+) -> Result<u8> {
+    let state = Arc::new(HttpState {
+        space,
+        launch,
+        policy,
+        token,
+    });
+    let app = Router::new()
+        .route(
+            "/mcp",
+            post(http_mcp)
+                .get(http_not_allowed)
+                .delete(http_not_allowed),
+        )
+        .with_state(state);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|e| AbError::Kernel(format!("MCP HTTP 绑定 127.0.0.1:{port} 失败: {e}")))?;
+    eprintln!("reticle mcp (streamable http) · http://127.0.0.1:{port}/mcp");
+    tracing::info!(port, "MCP HTTP server 就绪（POST /mcp）");
+    axum::serve(listener, app)
+        .await
+        .map_err(|e| AbError::other(format!("MCP HTTP 服务退出: {e}")))?;
+    Ok(0)
+}
+
+async fn http_not_allowed() -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, "POST")],
+        "MCP endpoint accepts POST only (GET/DELETE streams and sessions were removed in 2026-07-28)\n",
+    )
+        .into_response()
+}
+
+async fn http_mcp(
+    AxumState(st): AxumState<Arc<HttpState>>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    // Origin 校验：防 DNS rebinding（只允许本机来源）。
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        if !origin_allowed(origin) {
+            return (StatusCode::FORBIDDEN, "invalid Origin\n").into_response();
+        }
+    }
+    if let Some(want) = &st.token {
+        let got = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::trim);
+        if got != Some(want.as_str()) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                "missing or invalid bearer token\n",
+            )
+                .into_response();
+        }
+    }
+
+    let request: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                Value::Null,
+                -32700,
+                format!("JSON 解析失败: {e}"),
+            )
+        }
+    };
+    if !request.is_object() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            Value::Null,
+            -32600,
+            "请求必须是 JSON-RPC 对象（2026-07-28 不支持批量）".to_string(),
+        );
+    }
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let method = request
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let is_request = request.get("id").is_some();
+
+    // HTTP 端点只讲 2026-07-28：initialize / ping 已从协议里移除 → 404 -32601。
+    // （stdin/stdout 仍保留 initialize/ping，老客户端走 stdio。）
+    if method == "initialize" || method == "ping" {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            id,
+            -32601,
+            format!("方法已移除: {method}"),
+        );
+    }
+
+    // `_meta` 两个必填字段：protocolVersion + clientCapabilities。
+    let requested = request
+        .pointer("/params/_meta/io.modelcontextprotocol~1protocolVersion")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let has_caps = request
+        .pointer("/params/_meta/io.modelcontextprotocol~1clientCapabilities")
+        .is_some();
+    let Some(requested) = requested else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            id,
+            -32602,
+            "缺少 params._meta.io.modelcontextprotocol/protocolVersion".to_string(),
+        );
+    };
+    if !has_caps {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            id,
+            -32602,
+            "缺少 params._meta.io.modelcontextprotocol/clientCapabilities".to_string(),
+        );
+    }
+    // 镜像头校验先于版本判断：头/体不一致优先报 -32020。
+    if let Some(resp) = validate_headers(&headers, &request) {
+        return resp;
+    }
+    if !SUPPORTED_VERSIONS.contains(&requested.as_str()) {
+        return version_error(id, &requested);
+    }
+
+    // 通知：202 + 空 body。
+    if !is_request {
+        return StatusCode::ACCEPTED.into_response();
+    }
+
+    let response = match method.as_str() {
+        "server/discover" => rpc_ok(id, discover_result()),
+        "tools/list" => rpc_ok(
+            id,
+            json!({
+                "tools": tools(),
+                "resultType": "complete",
+                "cacheScope": "public",
+                "ttlMs": 60_000,
+            }),
+        ),
+        "resources/list" => rpc_ok(
+            id,
+            json!({
+                "resources": resources(),
+                "resultType": "complete",
+                "cacheScope": "public",
+                "ttlMs": 60_000,
+            }),
+        ),
+        "resources/read" => {
+            let uri = request
+                .pointer("/params/uri")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match read_resource(uri) {
+                Some(result) => rpc_ok(id, result),
+                None => rpc_error(id, -32002, format!("未知 resource: {uri}")),
+            }
+        }
+        "prompts/list" => rpc_ok(
+            id,
+            json!({
+                "prompts": [],
+                "resultType": "complete",
+                "cacheScope": "public",
+                "ttlMs": 60_000,
+            }),
+        ),
+        "resources/templates/list" => rpc_ok(
+            id,
+            json!({
+                "resourceTemplates": [],
+                "resultType": "complete",
+                "cacheScope": "public",
+                "ttlMs": 60_000,
+            }),
+        ),
+        "tools/call" => {
+            call_tool(&st.space, &st.launch, &st.policy, request.get("params"), id).await
+        }
+        other => {
+            return json_error(
+                StatusCode::NOT_FOUND,
+                id,
+                -32601,
+                format!("未知方法: {other}"),
+            )
+        }
+    };
+    json_ok(response)
+}
+
+/// 2026-07-28 的镜像头校验：MCP-Protocol-Version / Mcp-Method / Mcp-Name 必须与 body 一致。
+///
+/// 只对声明 `2026-07-28` 的请求强制（老版本客户端没有这些头）。
+fn validate_headers(headers: &HeaderMap, request: &Value) -> Option<Response> {
+    let version = request
+        .pointer("/params/_meta/io.modelcontextprotocol~1protocolVersion")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let latest = version == PROTOCOL_LATEST;
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let method = request
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let hv = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+
+    // 头存在就必须与 body 一致；只有 2026-07-28 才强制要求头存在。
+    match hv("mcp-protocol-version") {
+        Some(proto) if proto != version => {
+            return Some(header_mismatch(
+                id,
+                "MCP-Protocol-Version header 与 body 不一致",
+            ))
+        }
+        Some(_) => {}
+        None if latest => return Some(header_mismatch(id, "缺少 MCP-Protocol-Version header")),
+        None => {}
+    }
+    match hv("mcp-method") {
+        Some(m) if m != method => {
+            return Some(header_mismatch(id, "Mcp-Method header 与 body 不一致"))
+        }
+        Some(_) => {}
+        None if latest => return Some(header_mismatch(id, "缺少 Mcp-Method header")),
+        None => {}
+    }
+    if matches!(method, "tools/call" | "resources/read" | "prompts/get") {
+        let want = request
+            .pointer("/params/name")
+            .or_else(|| request.pointer("/params/uri"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match hv("mcp-name") {
+            Some(name) if name != want => {
+                return Some(header_mismatch(id, "Mcp-Name header 与 body 不一致"))
+            }
+            Some(_) => {}
+            None if latest => return Some(header_mismatch(id, "缺少 Mcp-Name header")),
+            None => {}
+        }
+    }
+    None
+}
+
+fn origin_allowed(origin: &str) -> bool {
+    let origin = origin.trim_end_matches('/');
+    origin.starts_with("http://127.0.0.1")
+        || origin.starts_with("http://localhost")
+        || origin.starts_with("http://[::1]")
+}
+
+fn json_ok(value: Value) -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        value.to_string(),
+    )
+        .into_response()
+}
+
+fn json_error(status: StatusCode, id: Value, code: i64, message: String) -> Response {
+    let body = rpc_error(id, code, message);
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+fn header_mismatch(id: Value, message: &str) -> Response {
+    json_error(
+        StatusCode::BAD_REQUEST,
+        id,
+        -32020,
+        format!("Header mismatch: {message}"),
+    )
+}
+
+fn version_error(id: Value, requested: &str) -> Response {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32022,
+            "message": "UnsupportedProtocolVersion",
+            "data": {"requested": requested, "supported": SUPPORTED_VERSIONS},
+        }
+    });
+    (
+        StatusCode::BAD_REQUEST,
+        [(header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+
+    #[test]
+    fn negotiate_picks_requested_when_supported_else_latest() {
+        assert_eq!(negotiate("2026-07-28"), "2026-07-28");
+        assert_eq!(negotiate("2025-11-25"), "2025-11-25");
+        assert_eq!(negotiate("2024-11-05"), "2024-11-05");
+        assert_eq!(negotiate("1999-01-01"), PROTOCOL_LATEST);
+        assert_eq!(negotiate(""), PROTOCOL_LATEST);
+    }
+
+    #[test]
+    fn every_tool_has_annotations_and_output_schema() {
+        let list = tools();
+        assert_eq!(list.len(), TOOL_NAMES.len());
+        for tool in &list {
+            let name = tool["name"].as_str().unwrap_or("?");
+            assert!(
+                tool["annotations"]["readOnlyHint"].is_boolean(),
+                "{name} 缺 readOnlyHint"
+            );
+            assert!(
+                tool["annotations"]["destructiveHint"].is_boolean(),
+                "{name} 缺 destructiveHint"
+            );
+            assert!(tool.get("outputSchema").is_some(), "{name} 缺 outputSchema");
+            assert!(
+                tool["inputSchema"].is_object(),
+                "{name} inputSchema 不是对象"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_flags_match_expectations() {
+        let list = tools();
+        let get = |n: &str| {
+            list.iter()
+                .find(|t| t["name"] == n)
+                .cloned()
+                .unwrap_or_else(|| panic!("缺工具 {n}"))
+        };
+        assert_eq!(get("snapshot")["annotations"]["readOnlyHint"], json!(true));
+        assert_eq!(get("spaces")["annotations"]["readOnlyHint"], json!(true));
+        assert_eq!(get("click")["annotations"]["readOnlyHint"], json!(false));
+        assert_eq!(get("click")["annotations"]["destructiveHint"], json!(true));
+        assert_eq!(get("open")["annotations"]["openWorldHint"], json!(true));
+    }
+
+    #[test]
+    fn resources_expose_the_skill() {
+        assert_eq!(resources().len(), 1);
+        let read = read_resource(SKILL_URI).expect("skill resource 应该能读");
+        assert_eq!(read["resultType"], json!("complete"));
+        assert_eq!(read["contents"][0]["mimeType"], json!("text/markdown"));
+        assert!(read["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("reticle"));
+        assert!(read_resource("reticle://nope").is_none());
+    }
+
+    #[test]
+    fn discover_result_carries_versions_and_capabilities() {
+        let d = discover_result();
+        assert_eq!(d["resultType"], json!("complete"));
+        assert_eq!(d["supportedVersions"][0], json!(PROTOCOL_LATEST));
+        assert!(d["capabilities"]["tools"].is_object());
+        assert!(d["capabilities"]["resources"].is_object());
+        assert!(d["ttlMs"].as_u64().unwrap_or(0) > 0);
+        assert_eq!(d["cacheScope"], json!("public"));
     }
 }

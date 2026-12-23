@@ -309,6 +309,15 @@ pub enum Command {
         /// 用 jsonschema 校验全部工具 schema
         #[arg(long)]
         validate: bool,
+        /// 用 Streamable HTTP 提供 MCP（POST /mcp），默认 stdio
+        #[arg(long)]
+        http: bool,
+        /// HTTP 监听端口（只绑 127.0.0.1）
+        #[arg(long, default_value_t = 8788)]
+        port: u16,
+        /// HTTP Bearer token（缺失/错误返回 401）
+        #[arg(long)]
+        token: Option<String>,
     },
     /// Cookie：读取 Chrome/Edge 库、跨 Space 导出/导入（S3）
     Cookies {
@@ -559,7 +568,13 @@ pub async fn run(cli: Cli) -> Result<u8> {
             url,
             target,
         } => bench_cmd(&ctx, iterations, url.as_deref(), &target).await,
-        Command::Mcp { list, validate } => mcp_cmd(&ctx, list, validate).await,
+        Command::Mcp {
+            list,
+            validate,
+            http,
+            port,
+            token,
+        } => mcp_cmd(&ctx, list, validate, http, port, token).await,
         Command::TestServer { port } => crate::testserver::serve(port).await,
     }
 }
@@ -1287,13 +1302,30 @@ async fn bench_cmd(ctx: &Ctx, iterations: usize, url: Option<&str>, target: &str
     Ok(0)
 }
 
-async fn mcp_cmd(ctx: &Ctx, list: bool, validate: bool) -> Result<u8> {
+async fn mcp_cmd(
+    ctx: &Ctx,
+    list: bool,
+    validate: bool,
+    http: bool,
+    port: u16,
+    token: Option<String>,
+) -> Result<u8> {
     if list {
         crate::mcp::print_tools(ctx.json);
         return Ok(0);
     }
     if validate {
         return crate::mcp::validate_tools();
+    }
+    if http {
+        return crate::mcp::serve_http(
+            ctx.space.clone(),
+            ctx.launch.clone(),
+            ctx.policy.clone(),
+            port,
+            token,
+        )
+        .await;
     }
     crate::mcp::serve(ctx.space.clone(), ctx.launch.clone(), ctx.policy.clone()).await
 }

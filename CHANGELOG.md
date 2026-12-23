@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased
+
+### Added
+
+- **MCP 2026-07-28** — version negotiation (`2026-07-28` / `2025-11-25` / `2024-11-05`),
+  `server/discover`, `resultType`, per-tool `annotations` + `outputSchema`,
+  `structuredContent` in tool results, and the agent skill exposed as
+  `resources` (`reticle://skill/SKILL.md`).
+- **MCP Streamable HTTP** — `reticle mcp --http --port <p> --token <t>` serves a single
+  `POST /mcp` endpoint (no sessions/batch/GET stream, `GET`/`DELETE` → 405). Enforces
+  `Authorization: Bearer`, `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` header–body
+  agreement (`-32020`), unsupported versions (`-32022`), and 401/202 semantics.
+- `tests/mcp-http.sh` — 11-check Streamable HTTP smoke test.
+
 ## 0.3.0 — 2026-12-22
 
 ### Added

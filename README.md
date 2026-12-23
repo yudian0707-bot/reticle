@@ -157,6 +157,19 @@ Failures set `isError=true` and carry `error / kind / exit_code` in the text pay
 `reticle mcp --list` prints the tool list; `--validate` jsonschema-checks every
 schema. See [`docs/protocol.md`](docs/protocol.md) for the full contract.
 
+Protocol **2026-07-28** (also speaks `2025-11-25` / `2024-11-05`): every tool carries
+`annotations` + `outputSchema`, results carry `resultType` / `structuredContent`, and the
+agent skill is exposed as `reticle://skill/SKILL.md`.
+
+Streamable HTTP (single `POST /mcp`, no sessions):
+
+```bash
+reticle mcp --http --port 8788 --token <token>
+curl -X POST http://127.0.0.1:8788/mcp -H 'Authorization: Bearer <token>' \
+  -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' \
+  -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list",...}'
+```
+
 ### CLI at a glance
 
 | Subcommand | What it does |

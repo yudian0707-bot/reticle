@@ -180,6 +180,26 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 - MCP 的 `approve:true` 对数组里所有 op 生效（MCP 没有别处能逐条批准危险动作）。
 - 嵌套 `script` 允许，但没有必要。
 
+### MCP 协议与传输（2026-07-28）
+
+- **版本协商**：支持 `2026-07-28` / `2025-11-25` / `2024-11-05`。`initialize` 按客户端请求回同一版本
+  （不认识的版本回最新）；新协议不再要求握手，请求在 `params._meta` 里带
+  `io.modelcontextprotocol/protocolVersion` 与 `io.modelcontextprotocol/clientCapabilities`，
+  `server/discover` 返回 `supportedVersions` / `capabilities` / `instructions`。
+- **工具注解**：`tools/list` 的 20 个工具都带 `annotations`（`readOnlyHint` / `destructiveHint` /
+  `idempotentHint` / `openWorldHint`）与 `outputSchema`；`tools/call` 结果带
+  `resultType: "complete"` 与 `structuredContent`（与文本内容同源）。
+- **resources**：暴露 `reticle://skill/SKILL.md`（`text/markdown`）；`resources/list` /
+  `resources/read` 都带 `cacheScope` + `ttlMs`。
+- **Streamable HTTP**：`reticle mcp --http --port 8788 --token <t>` → `POST http://127.0.0.1:8788/mcp`（只绑本机）。
+  - 必须带 `Authorization: Bearer <t>`（缺失/错误 → 401）、`MCP-Protocol-Version`、`Mcp-Method`；
+    `tools/call` / `resources/read` 还要 `Mcp-Name`。头与 body 不一致 → 400 + `-32020 HeaderMismatch`。
+  - 不支持的版本 → 400 + `-32022 UnsupportedProtocolVersion`（`data.requested` / `data.supported`）；
+    未知方法 → 404 + `-32601`。
+  - 2026-07-28 没有会话、没有批量、没有 GET 流：`GET`/`DELETE /mcp` → 405；通知 → 202 空 body。
+  - 老客户端仍可走 stdio 的 `initialize` 握手；HTTP 上也接受 `initialize`（不做镜像头校验）。
+- 验收脚本：`bash tests/mcp-http.sh`（11 项：discover / 401 / -32020 / 405 / 注解 / resources / 老版握手）。
+
 ## 3. 差分（`--diff` / `diff:true`）
 
 动作后只回变化：
