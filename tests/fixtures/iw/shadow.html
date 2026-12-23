@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>iw · shadow DOM</title></head>
+<body>
+  <h1>shadow 夹具</h1>
+  <div id="host-open"></div>
+  <div id="host-closed"></div>
+  <button id="light-btn">light 按钮</button>
+  <script>
+    var o = document.getElementById('host-open').attachShadow({ mode: 'open' });
+    o.innerHTML = '<h2>open 影子</h2><input aria-label="影子输入" placeholder="in-shadow"><button id="sb">影子按钮</button><a href="#in-shadow">影子链接</a>';
+    var c = document.getElementById('host-closed').attachShadow({ mode: 'closed' });
+    c.innerHTML = '<button>closed 里看不见的按钮</button>';
+  </script>
+</body>
+</html>

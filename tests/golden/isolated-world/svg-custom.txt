@@ -1,0 +1,6 @@
+# iw · SVG 与自定义元素
+http://127.0.0.1:PORT/iw/svg-custom.html · 4 nodes · refs=2
+heading "SVG 与自定义元素"
+button "开关" [ref=1000, pressed]
+dialog "对话框示例"
+  button "确定" [ref=1001]

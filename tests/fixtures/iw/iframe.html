@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>iw · iframe</title></head>
+<body>
+  <h1>iframe 夹具</h1>
+  <!-- 两个子页用不同 URL：同源 in-process 一个、sandbox（opaque origin，OOPIF）一个 -->
+  <iframe id="same" title="同源 iframe" src="/iw/frames/child-a.html"></iframe>
+  <iframe id="sandboxed" title="sandbox iframe" sandbox src="/iw/frames/child-b.html"></iframe>
+  <button>外层按钮</button>
+  <a href="#outer">外层链接</a>
+</body>
+</html>

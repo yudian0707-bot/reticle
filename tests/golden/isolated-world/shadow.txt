@@ -1,0 +1,5 @@
+# iw · shadow DOM
+http://127.0.0.1:PORT/iw/shadow.html · 3 nodes · refs=1
+heading "shadow 夹具"
+button "light 按钮" [ref=1000]
+shadow_root [mode=closed, unreachable]

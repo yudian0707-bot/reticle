@@ -1,0 +1,7 @@
+# iw · 隐藏态
+http://127.0.0.1:PORT/iw/hidden.html · 5 nodes · refs=1
+heading "隐藏态夹具"
+text "可见段落"
+text "opacity 0 文本"
+text "屏幕外文本"
+link "屏幕外链接" [ref=1000] -> /iw/hidden.html#off

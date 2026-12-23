@@ -1,0 +1,5 @@
+# iw · seed B
+http://127.0.0.1:PORT/iw/seed-b.html · 3 nodes · refs=2
+heading "B"
+button "乙按钮" [ref=1000]
+link "乙链接" [ref=1001] -> /iw/seed-b.html#b

@@ -1,0 +1,15 @@
+# iw · 表单控件
+http://127.0.0.1:PORT/iw/editable.html · 13 nodes · refs=8
+heading "表单控件"
+textbox "可编辑区" [ref=1000, value="可编辑的文本"]
+textbox "备注" [ref=1001]
+combobox "城市" [ref=1002, value="上海"]
+checkbox "同意" [ref=1003, checked]
+text "同意"
+radio "甲" [ref=1004]
+radio "乙" [ref=1005, checked]
+slider "音量" [ref=1006, value="4"]
+button "更多" [ref=1007]
+text "折叠里的段落"
+text "价格表"
+text "12"

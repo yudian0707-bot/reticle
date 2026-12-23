@@ -1,0 +1,10 @@
+# iw · iframe
+http://127.0.0.1:PORT/iw/iframe.html · 8 nodes · refs=7
+heading "iframe 夹具"
+iframe "同源 iframe" [ref=1000, frame=<FRAME>]
+  button "同源 iframe 按钮" [ref=201000]
+  link "同源链接" [ref=201001] -> /iw/frames/child-a.html#x
+iframe "sandbox iframe" [ref=1001, frame=<FRAME>]
+  button "sandbox 按钮" [ref=101000]
+button "外层按钮" [ref=1002]
+link "外层链接" [ref=1003] -> /iw/iframe.html#outer

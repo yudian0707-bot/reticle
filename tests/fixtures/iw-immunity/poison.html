@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>iw · 主世界投毒</title></head>
+<body>
+  <h1>投毒页</h1>
+  <button>中毒页按钮</button>
+  <a href="#p">中毒页链接</a>
+  <script>
+    // 页面对主世界做手脚：抢先占用 __ab 名字并伪造一个 snapshot 引擎、重定义 Map
+    window.__ab = { v: 9, snapshot: function () { return { nodes: [], text: 'fake' }; } };
+    try { window.Map = function () { throw new Error('Map disabled'); }; } catch (e) {}
+  </script>
+</body>
+</html>

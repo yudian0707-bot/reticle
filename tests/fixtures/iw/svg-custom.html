@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>iw · SVG 与自定义元素</title></head>
+<body>
+  <h1>SVG 与自定义元素</h1>
+  <svg width="200" height="60" role="img" aria-label="示意图">
+    <a href="#svg-link"><text x="10" y="30">SVG 链接</text></a>
+    <rect x="0" y="0" width="10" height="10"></rect>
+  </svg>
+  <my-card label="卡片"></my-card>
+  <button aria-pressed="true">开关</button>
+  <div role="dialog" aria-label="对话框示例"><button>确定</button></div>
+  <ul><li>甲</li><li>乙</li></ul>
+  <script>
+    customElements.define('my-card', class extends HTMLElement {
+      connectedCallback() {
+        var r = this.attachShadow({ mode: 'open' });
+        r.innerHTML = '<button>卡片按钮</button><span>卡片文字</span>';
+      }
+    });
+  </script>
+</body>
+</html>
