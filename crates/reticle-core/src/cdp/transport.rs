@@ -136,7 +136,7 @@ impl CdpTransport {
         self.pending.lock().await.insert(id, tx);
 
         let text = serde_json::to_string(&frame)?;
-        if self.outgoing.send(Message::Text(text)).is_err() {
+        if self.outgoing.send(Message::Text(text.into())).is_err() {
             self.pending.lock().await.remove(&id);
             return Err(AbError::cdp("CDP 发送通道已关闭"));
         }

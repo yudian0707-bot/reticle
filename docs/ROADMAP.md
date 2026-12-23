@@ -21,7 +21,7 @@
 | 1 | **MCP 合规底座 + Streamable HTTP** ✅ 2026-12-23 | 中（5–7 天） | 官方 conformance 77 passed / 25 failed；`server-stateless` 23/25；剩余项均为参考实现 fixture 与 MRTR/subscriptions（见 `scratch/sprint-0.4.0/mcp.md`） |
 | 2 | **observe v2** ✅ 2026-12-23 | 中（3–5 天） | `tests/observe.sh` 7/7：fixture 的 200/404/错误都进 `network`，失败带原因；`har` 出 3+ 条；ring 单测验证 1025→1000 |
 | 3 | **WebMCP 读端** ✅ 2026-12-23 | 小–中（3–5 天） | `tests/webmcp.sh` 5/5：注册 2 个工具可列、`add` 可调、snapshot 公告、无工具页不公告；跨源默认拒绝（-`Policy`，待真跨源 fixture 复验 `--allow-cross-origin`） |
-| 尾 | 维护尾巴：依赖去重 + `docs/build-chromium.md` | 小 | `cargo tree -d` 无 tungstenite 重复；`docs/build-chromium.md` 存在且被日检引用 |
+| 尾 | 维护尾巴：依赖去重 + `docs/build-chromium.md` ✅ 2026-12-23 | 小 | `tokio-tungstenite` 只剩 0.29（`cargo tree -d` 不再列 0.24）；`docs/build-chromium.md` 已存在 |
 
 ### 1.1 为什么是这三项
 

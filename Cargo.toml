@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/reticle-core", "crates/reticle-api", "crates/reticle-cli", "crates/reticle-gui"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"
@@ -35,7 +35,7 @@ tokio = { version = "1", features = [
   "io-util",
   "io-std",
 ] }
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.29"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
