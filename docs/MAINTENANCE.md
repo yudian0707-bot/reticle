@@ -101,7 +101,7 @@
 | 安装包报 14001 | `kernel\` 里是否缺 `*.manifest` | 见 `docs/build-chromium.md` §8 |
 | `Sandbox cannot access executable` | `kernel\` 的 `S-1-15-2-1` ACL | `icacls kernel /grant *S-1-15-2-1:(OI)(CI)(RX) /T /Q` |
 | 内核起不来（exit 3） | `reticle doctor`、端口占用、profile 锁 | `space close --purge` 重开；或换 `--space` 换端口段 |
-| `space reap` 杀错 attach 的浏览器 | `SpaceState.mode` | 0.5.0 前不提供 attach；见 `docs/ROADMAP.md` §2 |
+| `space reap` 杀错 attach 的浏览器 | `spaces\<name>.json` 的 `mode` 是否 `attached` | 0.5.0 起 attached 一律 `skip_attached`、不杀；若见 attached 被杀，核对版本并看 `space reap --once` 输出 |
 | MCP 宿主里工具连不上 | `claude mcp list` / `reticle mcp --list` | 用绝对 exe 路径重配，宿主重启后再生效 |
 | 巡检连续 ⚠️ | `state.json.pending_actions` | 连续 3 天未处理标 🔴，按 ROADMAP 排期 |
 

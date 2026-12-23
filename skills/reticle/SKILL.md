@@ -8,6 +8,20 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
 一个「给 agent 用的浏览器外壳」：浏览器跑在远端/本机的独立 Space 里，CLI 与 MCP
 共用同一套底座；每个 Space 有自己的 profile、端口、进程。
 
+## 接管用户已经在运行的浏览器（attach）
+
+```bash
+reticle --space mine connect 9222               # 接管（浏览器需带 --remote-debugging-port=9222 --user-data-dir=<独立目录>）
+reticle --space mine connect --auto-connect     # Chrome 144+：读默认 profile 的 DevToolsActivePort（会弹「允许远程调试」确认框）
+reticle --space mine connect 9222 --pin-tab     # 钉住标签页（被关 → tab_gone；被别的 Space 钉 → tab_locked）
+reticle --space mine --cdp 9222 title           # 任意命令前自动接管
+```
+
+- 接管后所有命令照常；reticle 永不杀这个浏览器（`space reap` → `skip_attached`，`space close` 只断开）。
+- Chrome 144+ 授权框默认等 25s（`--consent-timeout`）；超时 kind `consent_timeout`、拒绝 `consent_denied`；
+  加 `--on-timeout fallback` 可降级为 reticle 自己托管的隔离内核。
+- Chrome 159 实测授权框只对当前连接有效（不发 token）：下一条 CLI 命令还会再弹 → 起 `reticle serve` 常驻复用连接。
+
 ## 什么时候用它
 
 - 需要真实浏览器渲染（SPA、登录态、风控严格的站点）；

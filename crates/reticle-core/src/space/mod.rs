@@ -70,9 +70,37 @@ pub struct SpaceState {
     /// 最近一次使用时间（毫秒）
     #[serde(default)]
     pub last_used_at_ms: u64,
+    /// Space 模式：`owned`（reticle 自己拉起的受控内核，默认）或 `attached`（接管用户已有的浏览器，
+    /// 由 `reticle connect` 写入）。attached Space 的 pid 只用于展示/存活判断，**绝不 taskkill**。
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    /// attached 模式下是否用 `--pin-tab` 钉住了 `target_id`：钉住后标签页被关报 `tab_gone`、
+    /// 被别的 Space 钉住报 `tab_locked`，不会静默换成别的 tab。
+    #[serde(default)]
+    pub pinned: bool,
+    /// attached 模式的连接来源（原始 connect 目标，或 `auto-connect:<profile>`）
+    #[serde(default)]
+    pub attach_source: String,
+    /// attached 模式的 auth token 缓存 key（Chrome 144+ 的 `X-DevTools-Auth-Token` 按它存/取）
+    #[serde(default)]
+    pub attach_auth_key: Option<String>,
+}
+
+fn default_mode() -> String {
+    SpaceState::MODE_OWNED.to_string()
 }
 
 impl SpaceState {
+    /// 托管内核模式（reticle 自己拉起、可以杀）
+    pub const MODE_OWNED: &'static str = "owned";
+    /// 接管模式（用户已有的浏览器，只能断开、不能关）
+    pub const MODE_ATTACHED: &'static str = "attached";
+
+    /// 是否是接管的浏览器（`space reap` / `space close` 的分叉都看它）。
+    pub fn is_attached(&self) -> bool {
+        self.mode == Self::MODE_ATTACHED
+    }
+
     /// 状态文件路径。
     pub fn path_for(name: &str) -> PathBuf {
         paths::space_state_path(name)
@@ -178,7 +206,28 @@ impl DialogChannel {
                 "Space `{space}` 没有记录调试地址（ws_url）：先执行一次 open"
             )));
         }
-        let client = CdpClient::connect(&state.ws_url).await?;
+        // attached Space 可能带 Chrome 144+ 的 auth token：连的时候带上（不然会再弹确认框）。
+        let (client, issued) = if state.is_attached() {
+            let key = state
+                .attach_auth_key
+                .clone()
+                .unwrap_or_else(|| crate::attach::token_key(None, &state.ws_url));
+            let token = crate::attach::load_token(&key);
+            let (client, issued) = CdpClient::connect_with_token(
+                &state.ws_url,
+                crate::cdp::transport::CONNECT_TIMEOUT,
+                token.as_deref(),
+            )
+            .await
+            .map_err(|e| e.into_ab_error(&state.ws_url))?;
+            if let Some(tok) = issued {
+                crate::attach::save_token(&key, &tok);
+            }
+            (client, true)
+        } else {
+            (CdpClient::connect(&state.ws_url).await?, false)
+        };
+        let _ = issued;
         // 先试记录的受控 tab；它可能已经被关掉了，那就退回第一个 page target。
         let mut candidates: Vec<String> = Vec::new();
         if let Some(id) = state.target_id.clone() {
@@ -318,6 +367,12 @@ impl Session {
     /// 已持锁后的实际打开流程。
     async fn open_locked(name: &str, opts: &LaunchOptions) -> Result<Self> {
         let previous = SpaceState::load(name);
+        // attached Space：不拉起任何内核、更不 kill 任何进程，只重连用户已有的浏览器。
+        if let Some(prev) = previous.as_ref() {
+            if prev.is_attached() {
+                return Self::open_attached_locked(name, prev.clone()).await;
+            }
+        }
         let existing = previous.as_ref().map(|s| ExistingKernel {
             pid: s.pid,
             port: s.port,
@@ -369,9 +424,139 @@ impl Session {
                 .unwrap_or_default(),
             created_at_ms: previous.map(|s| s.created_at_ms).unwrap_or(now),
             last_used_at_ms: now,
+            mode: SpaceState::MODE_OWNED.to_string(),
+            pinned: false,
+            attach_source: String::new(),
+            attach_auth_key: None,
         };
         state.save()?;
 
+        Ok(Self {
+            state,
+            client,
+            kernel,
+        })
+    }
+
+    /// attached Space 的「打开」= 连回用户已经在运行的浏览器并 attach 到受控 tab。
+    ///
+    /// 和 owned 模式的区别：
+    /// - 不探测/拉起内核，不 `kill_pid`；
+    /// - `--pin-tab` 钉住的 tab 没了 → `tab_gone`；被别的 Space 钉住或标签页无响应 → `tab_locked`；
+    /// - 重连时带上 `attach_auth_key` 对应的 `X-DevTools-Auth-Token`（Chrome 144+ 批准过一次后
+    ///   后续连接不再弹「允许远程调试」确认框）；服务端轮换了 token 就顺手更新缓存。
+    async fn open_attached_locked(name: &str, mut state: SpaceState) -> Result<Self> {
+        if state.ws_url.is_empty() {
+            return Err(AbError::Kernel(format!(
+                "Space `{name}` 是接管模式（attached）但没有记录调试地址：重新执行 `reticle connect <port|url|ws>`"
+            )));
+        }
+        crate::watchdog::stage("连接被接管的浏览器");
+        let auth_key = state
+            .attach_auth_key
+            .clone()
+            .unwrap_or_else(|| crate::attach::token_key(None, &state.ws_url));
+        let token = crate::attach::load_token(&auth_key);
+        // 有 token 或本来就不需要授权的（显式端口）→ 10s；没 token 但属于授权型 profile → 等确认框 25s
+        let timeout = if token.is_some() || state.attach_auth_key.is_none() {
+            crate::cdp::transport::CONNECT_TIMEOUT
+        } else {
+            crate::attach::CONSENT_TIMEOUT
+        };
+        let (mut client, issued) =
+            match CdpClient::connect_with_token(&state.ws_url, timeout, token.as_deref()).await {
+                Ok(v) => v,
+                Err(crate::cdp::transport::WsConnectError::Timeout { secs }) => {
+                    return Err(AbError::Consent(format!(
+                        "连接被接管的浏览器超时（{secs}s 内没完成握手）：可能浏览器已关闭/挂起，\
+                         或 Chrome 144+ 又在等「允许远程调试」确认框（每条新连接都要点一次「允许」；\
+                         想只确认一次就起 `reticle serve` 常驻复用同一条 CDP 连接）。\
+                         重新 `reticle connect <target>` 可刷新授权；不再需要接管就 `reticle space close {name}`"
+                    )))
+                }
+                Err(crate::cdp::transport::WsConnectError::Forbidden(detail)) => {
+                    // token 失效：清掉缓存，下一次 connect 会重新走确认框
+                    crate::attach::clear_token(&auth_key);
+                    return Err(AbError::ConsentDenied(format!(
+                        "浏览器拒绝了这次连接（HTTP 403 {detail}）：授权 token 已失效或在确认框里点了拒绝。\
+                         重新 `reticle connect <target>` 并在弹框出现时点「允许」；或 `reticle space close {name}` 断开接管"
+                    )));
+                }
+                Err(crate::cdp::transport::WsConnectError::Other(msg)) => {
+                    return Err(AbError::Kernel(format!(
+                        "接管的浏览器连不上（{}）：{msg}。浏览器可能已退出：重新 `reticle connect <target>`，\
+                         或 `reticle space close {name}` 断开接管",
+                        state.ws_url
+                    )))
+                }
+            };
+        if let Some(token) = issued {
+            crate::attach::save_token(&auth_key, &token);
+        }
+
+        let pinned_id = state.target_id.clone().unwrap_or_default();
+        if state.pinned {
+            let targets = client.list_targets().await?;
+            let exists = targets
+                .iter()
+                .any(|t| t.kind == "page" && t.target_id == pinned_id);
+            if !exists {
+                return Err(AbError::TabGone(format!(
+                    "钉住的标签页 `{pinned_id}` 已经不在了（被关闭或崩溃）。\
+                     重新 `reticle connect <target> --pin-tab` 选一个标签页，或 `reticle space close {name}` 断开接管"
+                )));
+            }
+            crate::attach::check_tab_lock(&pinned_id, name)?;
+            crate::watchdog::stage("attach 钉住的标签页");
+            match tokio::time::timeout(
+                crate::attach::ATTACH_ENABLE_TIMEOUT,
+                client.attach_target(&pinned_id, false),
+            )
+            .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    let text = e.to_string();
+                    if text.contains("No target with given id") || text.contains("No such target") {
+                        return Err(AbError::TabGone(format!(
+                            "钉住的标签页 `{pinned_id}` 已经不在了（刚被关掉）。重新 `reticle connect <target> --pin-tab` 选一个标签页"
+                        )));
+                    }
+                    return Err(e);
+                }
+                Err(_) => {
+                    return Err(AbError::TabLocked(format!(
+                        "钉住的标签页 `{pinned_id}` 在 {}s 内没有响应（渲染进程被 JS 对话框或死循环卡住）：\
+                         先用 `reticle dialog accept/dismiss` 处理对话框，或重新 connect 换一个标签页",
+                        crate::attach::ATTACH_ENABLE_TIMEOUT.as_secs()
+                    )));
+                }
+            }
+        } else {
+            crate::watchdog::stage("连接 CDP 并 attach page target");
+            client
+                .attach_page_ex(state.target_id.as_deref(), false)
+                .await?;
+        }
+
+        if let Ok(real) = client.browser_process_id().await {
+            if real != 0 {
+                state.pid = real;
+            }
+        }
+        state.target_id = Some(client.target_id().to_string());
+        state.last_used_at_ms = paths::now_ms();
+        state.save()?;
+
+        let kernel = RunningKernel {
+            pid: state.pid,
+            port: state.port,
+            ws_url: state.ws_url.clone(),
+            version: state.kernel_version.clone(),
+            path: PathBuf::from(&state.kernel_path),
+            kind: crate::attach::kind_enum(&state.kernel_kind),
+            reused: true,
+        };
         Ok(Self {
             state,
             client,

@@ -66,6 +66,27 @@ impl CdpClient {
         Ok(client)
     }
 
+    /// 带墙钟与 auth token 的连接（attach 用）：只建 browser 级连接，还没 attach page。
+    ///
+    /// 返回 `(client, 服务端新发的 token)`；握手失败的细分原因由调用方决定怎么讲给用户听
+    /// （Chrome 144+ 授权超时 / 403 拒绝 / 其他）。
+    pub async fn connect_with_token(
+        ws_url: &str,
+        timeout: std::time::Duration,
+        auth_token: Option<&str>,
+    ) -> std::result::Result<(Self, Option<String>), transport::WsConnectError> {
+        let (transport, issued) = CdpTransport::connect_with(ws_url, timeout, auth_token).await?;
+        Ok((
+            Self {
+                transport,
+                session_id: String::new(),
+                target_id: String::new(),
+                ws_url: ws_url.to_string(),
+            },
+            issued,
+        ))
+    }
+
     /// 当前 ws 地址。
     pub fn ws_url(&self) -> &str {
         &self.ws_url
@@ -119,6 +140,16 @@ impl CdpClient {
     /// 不能只看「第一个 page」：机器上装了扩展时（.22 的 profile 里就有被策略装上的扩展），
     /// 内核重启后可能已经存在扩展页 tab，直接 attach 后会把页面操作做到扩展页上。
     pub async fn attach_page(&mut self, prefer_target: Option<&str>) -> Result<()> {
+        self.attach_page_ex(prefer_target, true).await
+    }
+
+    /// [`Self::attach_page`] 的可调版本：`bring_to_front=false` 不动用户的前台标签页
+    /// （接管用户自己的浏览器时用：截图/输入走 CDP，不靠前台）。
+    pub async fn attach_page_ex(
+        &mut self,
+        prefer_target: Option<&str>,
+        bring_to_front: bool,
+    ) -> Result<()> {
         let targets = self.list_targets().await?;
         let pages: Vec<&TargetInfo> = targets.iter().filter(|t| t.kind == "page").collect();
 
@@ -138,7 +169,14 @@ impl CdpClient {
             Some(id) => id,
             None => self.create_target("about:blank").await?,
         };
+        self.attach_target(&target_id, bring_to_front).await
+    }
 
+    /// attach 到一个**已经确定存在**的 target，并 `Page/Runtime/DOM.enable`。
+    ///
+    /// 与 [`Self::attach_page_ex`] 不同：这里不重新选 tab —— pinned 标签页被关掉时
+    /// 调用方要拿到明确的「标签页没了」错误，而不是被悄悄换成别的 tab。
+    pub async fn attach_target(&mut self, target_id: &str, bring_to_front: bool) -> Result<()> {
         let attached = self
             .browser_call(
                 "Target.attachToTarget",
@@ -149,17 +187,19 @@ impl CdpClient {
             AbError::cdp(format!("attach target {target_id} 后没有拿到 sessionId"))
         })?;
 
-        self.target_id = target_id;
+        self.target_id = target_id.to_string();
         self.session_id = session_id;
 
         // spec 第 5 步：Page.enable / Runtime.enable / DOM.enable
         self.page_call("Page.enable", Value::Null).await?;
         self.page_call("Runtime.enable", Value::Null).await?;
         self.page_call("DOM.enable", Value::Null).await?;
-        // 让受控 tab 处于前台，保证截图与输入稳定。
-        let _ = self.page_call("Page.bringToFront", Value::Null).await;
+        if bring_to_front {
+            // 让受控 tab 处于前台，保证截图与输入稳定。
+            let _ = self.page_call("Page.bringToFront", Value::Null).await;
+        }
 
-        tracing::debug!(target_id = %self.target_id, session_id = %self.session_id, "已 attach page target");
+        tracing::debug!(target_id = %self.target_id, session_id = %self.session_id, bring_to_front, "已 attach page target");
         Ok(())
     }
 

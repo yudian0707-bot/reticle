@@ -79,6 +79,24 @@ reticle space list                  # idle 字段 = 距上次使用多久
 
 reaper 只回收**空闲**的 Space：正在被命令使用的 Space 持有锁，回收器抢不到就跳过。
 
+### 接管已有浏览器（attach，0.5.0）
+
+```bash
+# 浏览器带 --remote-debugging-port=9222 --user-data-dir=<独立目录> 启动后：
+reticle --space mine connect 9222                  # 接管（Space 标 mode=attached）
+reticle --space mine connect 9222 --pin-tab        # 钉住默认标签页（被关 → tab_gone；被别的 Space 钉 → tab_locked）
+reticle --space mine --cdp 9222 title              # 也可以让任意命令先自动接管
+reticle --space mine connect --auto-connect       # Chrome 144+：读默认 profile 的 DevToolsActivePort
+reticle --space mine connect --auto-connect --consent-timeout 25 --on-timeout fallback
+```
+
+- attached Space 只记 pid，**永不 taskkill / 关浏览器**：`space reap --once` 输出 `skip_attached`，
+  `space close` 只断开接管（`--purge` 被拒）。
+- Chrome 144+ 的「允许远程调试」确认框：默认等 25s，超时 `consent_timeout`（3）/ 拒绝 `consent_denied`（3）；
+  `--on-timeout fallback` 超时后降级为 reticle 托管的隔离内核。Chrome 159 实测每条新连接弹一次、
+  不发 token → 想只弹一次用 `reticle serve` 常驻（复用同一条 CDP 连接），或改用独立 profile。
+- 契约与字段：`docs/protocol.md` §5.5；验收：`bash tests/attach.sh`。
+
 ### MCP
 
 ```bash
@@ -107,6 +125,7 @@ evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch scri
 | `wait-for [--selector\|--text\|--fn\|--url] [--timeout-ms]` | 等待条件成立 |
 | `screenshot [-o path]` `evaluate <expr>` `tabs` `cdp-raw <method>` | 截图 / 求值 / 标签页 / 裸 CDP |
 | `script [--file ops.json]` | 批量执行 op 数组（stdin 亦可） |
+| `connect <port\|url\|ws> [--pin-tab]` / `--auto-connect` | 接管已有浏览器（`mode=attached`；全局 `--cdp <target>` 可让任意命令先自动接管） |
 | `space new\|list\|close\|reap` `spaces` `cookies probe\|import\|export\|list` | Space 与登录态 |
 | `mcp [--list] [--validate]` | MCP server（stdio） |
 

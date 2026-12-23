@@ -62,6 +62,17 @@ pub fn reap_pass(ttl: Duration) -> Result<Vec<ReapOutcome>> {
 
     for state in SpaceState::list_all() {
         let idle = idle_ms(&state, now);
+        // attached Space 的浏览器是用户自己的（不是 reticle 拉起的）：永远不回收、不 taskkill，
+        // 只报 skip_attached。判定放在 TTL 之前，`space reap --once` 每次都能看到它被跳过。
+        if state.is_attached() {
+            out.push(ReapOutcome {
+                name: state.name.clone(),
+                action: "skip_attached",
+                idle_ms: idle,
+                pid: state.pid,
+            });
+            continue;
+        }
         if idle <= ttl_ms {
             out.push(ReapOutcome {
                 name: state.name.clone(),
@@ -151,7 +162,10 @@ pub fn run_forever(ttl: Duration, report: impl Fn(&[ReapOutcome])) -> Result<()>
         );
         match reap_pass(ttl) {
             Ok(outcomes) => {
-                if outcomes.iter().any(|o| o.action != "skip_fresh") {
+                if outcomes
+                    .iter()
+                    .any(|o| o.action != "skip_fresh" && o.action != "skip_attached")
+                {
                     report(&outcomes);
                 }
             }
@@ -255,6 +269,41 @@ pub(crate) mod tests {
             frame_refs: Default::default(),
             created_at_ms: 0,
             last_used_at_ms: 0,
+            mode: SpaceState::MODE_OWNED.to_string(),
+            pinned: false,
+            attach_source: String::new(),
+            attach_auth_key: None,
         }
+    }
+
+    #[test]
+    fn reap_skips_attached_and_never_kills() {
+        let _gate = ENV_GATE.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = std::env::temp_dir().join(format!("ab-reap-attached-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::env::set_var("RETICLE_HOME", &tmp);
+
+        // attached Space：即使空闲超时、TTL=0，也只能 skip_attached，而且**不能杀 pid**。
+        // 这里把 pid 设成当前测试进程自己：真被 kill 了测试立刻挂，比任何断言都硬。
+        let mut s = sample_state();
+        s.name = "att".into();
+        s.pid = std::process::id();
+        s.mode = SpaceState::MODE_ATTACHED.to_string();
+        s.pinned = true;
+        s.target_id = Some("TAB-1".into());
+        s.last_used_at_ms = paths::now_ms().saturating_sub(3_600_000);
+        s.save().unwrap();
+
+        let out = reap_pass(Duration::from_secs(1)).unwrap();
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].action, "skip_attached", "{out:?}");
+        assert!(pid_alive(std::process::id()), "attached 的 pid 必须活着");
+        assert!(
+            SpaceState::path_for("att").exists(),
+            "attached 的状态文件不能被回收器删掉"
+        );
+
+        std::env::remove_var("RETICLE_HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -185,6 +185,7 @@ curl -X POST http://127.0.0.1:8788/mcp -H 'Authorization: Bearer <token>' \
 | `wait-for [--selector\|--text\|--fn\|--url] [--timeout-ms]` | wait for a condition |
 | `screenshot [-o path]` `evaluate <expr>` `tabs` `cdp-raw <method>` | screenshot / eval / tabs / raw CDP |
 | `script [--file ops.json]` | run an array of ops in one call (stdin also works) |
+| `connect <port\|url\|ws> [--pin-tab]` / `--auto-connect` | Attach to an already-running browser (`mode=attached`; global `--cdp <target>` auto-attaches before any command) |
 | `space new\|list\|close\|reap` `spaces` `cookies probe\|import\|export\|list` | Spaces and login state |
 | `mcp [--list] [--validate]` | MCP server (stdio) |
 

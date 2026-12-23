@@ -54,7 +54,7 @@
 
 | # | 项 | 成本 | 结项判据 |
 |---|---|---|---|
-| 1 | **attach 用户自己的浏览器**（`connect <port|url|ws>` / `--cdp` / `--auto-connect`；Space 标 `mode=attached`） | 中（5–7 天） | `connect 9222` 后全命令通；`space reap --once` 对 attach 输出 `skip_attached` 且进程存活；`tab_locked` / `tab_gone` 可复现 |
+| 1 | **attach 用户自己的浏览器**（`connect <port|url|ws>` / `--cdp` / `--auto-connect`；Space 标 `mode=attached`）✅ 已交付（`reports/0.5.0-attach.md`，`tests/attach.sh` 93 项） | 中（5–7 天） | `connect 9222` 后全命令通；`space reap --once` 对 attach 输出 `skip_attached` 且进程存活；`tab_locked` / `tab_gone` 可复现 |
 | 2 | **反检测收口**（高亮走 `Overlay.highlightNode`；`injected.js` / `stealth.js` 搬 isolated world） | Overlay 小（1–2 天）/ world 中–大（5–8 天） | `Object.keys(window).filter(k=>k.startsWith("__ab"))` 返回 `[]`；既有 fixture 的 `ref` 号逐字节一致；sannysoft / nowsecure 全绿 |
 | 3 | **MRTR 审批 + Skills over MCP** | 中（4–6 天） | 危险动作返回 `resultType: input_required`，补 `inputResponses` 重试可执行、不补仍退出码 5；`resources/list` 有 skill 且 digest 随版本变 |
 

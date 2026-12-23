@@ -88,6 +88,14 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub direct: bool,
 
+    /// 让该 Space 接管已在运行的浏览器（等价于先执行 `connect <target>`；Space 已 attach 时直接复用）
+    #[arg(long, global = true, value_name = "PORT|URL|WS")]
+    pub cdp: Option<String>,
+
+    /// 自动发现本机 Chrome/Edge 并接管（等价 `connect --auto-connect`；仅当 Space 尚未 attach 时执行）
+    #[arg(long = "auto-connect", global = true)]
+    pub auto_connect: bool,
+
     /// 动作后附带页面观测：网络失败 / console / 页面异常（折进 --json 的 observe 字段）
     #[arg(long, global = true)]
     pub observe: bool,
@@ -180,6 +188,27 @@ pub enum Command {
     Evaluate {
         /// JS 表达式
         expression: String,
+    },
+    /// 接管已在运行的浏览器（Chrome/Edge）：connect <port|url|ws> 或 connect --auto-connect
+    ///
+    /// 接管后该 Space 标记为 mode=attached：所有命令照常可用，但 reticle 永不 taskkill / 关闭它；
+    /// `space reap` 输出 skip_attached，`space close` 只断开接管。
+    Connect {
+        /// 端口（9222）/ host:port / http://host:port / ws://…/devtools/browser/…（也可用全局 --cdp 传）
+        target: Option<String>,
+        /// 指定 --auto-connect 要读 DevToolsActivePort 的 user-data-dir（测试 / 非默认 profile 用）
+        #[arg(long, value_name = "DIR")]
+        user_data_dir: Option<PathBuf>,
+        /// 钉住一个标签页：`--pin-tab` = 默认标签页；`--pin-tab 2` = 第 2 个；也收 targetId / URL / 标题片段。
+        /// 被关掉报 tab_gone；被别的 Space 钉住或标签页无响应报 tab_locked
+        #[arg(long, value_name = "TARGET", num_args = 0..=1, default_missing_value = "")]
+        pin_tab: Option<String>,
+        /// 等 Chrome 144+「允许远程调试」确认框的最长秒数（默认：--auto-connect 25s，显式端口 10s）
+        #[arg(long, value_name = "SECS")]
+        consent_timeout: Option<u64>,
+        /// 授权超时 / 被拒时怎么办：fail（默认，退出码 3）| fallback（降级为 reticle 托管的隔离内核）
+        #[arg(long, value_name = "MODE", default_value = "fail")]
+        on_timeout: String,
     },
     /// Space 生命周期（S3）：new / list / close
     Space {
@@ -579,6 +608,8 @@ pub async fn run(cli: Cli) -> Result<u8> {
             let v = v.trim().to_ascii_lowercase();
             v == "1" || v == "true" || v == "yes"
         });
+    let cdp_flag = cli.cdp.clone();
+    let auto_connect_flag = cli.auto_connect;
     let ctx = Ctx {
         space: cli.space.clone(),
         json: cli.json,
@@ -591,9 +622,44 @@ pub async fn run(cli: Cli) -> Result<u8> {
         direct,
     };
 
+    // 全局 `--cdp <target>` / `--auto-connect`：Space 还没 attach 时先接管（已 attach 则直接复用）。
+    // `connect` 子命令自己处理目标，跳过这一步。
+    let skip_pre_attach = matches!(
+        cli.cmd,
+        Command::Connect { .. }
+            | Command::Space { .. }
+            | Command::Spaces
+            | Command::Doctor
+            | Command::Serve { .. }
+            | Command::Mcp { .. }
+            | Command::TestServer { .. }
+    );
+    if !skip_pre_attach && (cdp_flag.is_some() || auto_connect_flag) {
+        ensure_attached_from_flags(&ctx, cdp_flag.clone(), auto_connect_flag).await?;
+    }
+
     match cli.cmd {
         Command::Serve { port, token } => serve(&ctx, port, token).await,
         Command::Doctor => doctor(&ctx).await,
+        Command::Connect {
+            target,
+            user_data_dir,
+            pin_tab,
+            consent_timeout,
+            on_timeout,
+        } => {
+            connect_cmd(
+                &ctx,
+                target,
+                user_data_dir,
+                pin_tab,
+                consent_timeout,
+                &on_timeout,
+                cdp_flag,
+                auto_connect_flag,
+            )
+            .await
+        }
         Command::Open { url } => open(&ctx, &url).await,
         Command::Title => title(&ctx).await,
         Command::Url => url(&ctx).await,
@@ -822,8 +888,9 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
     for space in spaces {
         let alive = reticle_core::kernel::is_alive(space.port, &space.ws_url).await;
         let status = if alive { "ok" } else { "warn" };
+        let attached = space.is_attached();
         let detail = format!(
-            "{}: pid={} port={} kernel={} v{} {}",
+            "{}: pid={} port={} kernel={} v{} {}{}",
             space.name,
             space.pid,
             space.port,
@@ -833,13 +900,20 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
                 &space.kernel_kind
             },
             space.kernel_version,
+            if attached { "[attached 接管] " } else { "" },
             if alive {
                 "存活".to_string()
+            } else if attached {
+                "已失效（浏览器已退出；attach 不会自动重启，需要重新 connect）".to_string()
             } else {
                 "已失效（下次命令会自动重启）".to_string()
             }
         );
         checks.push((format!("Space {}", space.name), status, detail));
+        if attached {
+            // 接管的浏览器版本跟着用户浏览器走，不参与「托管内核版本漂移」检查。
+            continue;
+        }
         if let (Some(detected), false) = (
             &detected_version,
             space.kernel_version.is_empty() || space.kernel_version == "unknown",
@@ -1673,6 +1747,157 @@ async fn mcp_cmd(
 }
 
 // ---------------------------------------------------------------------------
+// 0.5.0：attach —— 接管已在运行的浏览器（connect / --cdp / --auto-connect）
+// ---------------------------------------------------------------------------
+
+/// `reticle connect ...`：接管已有浏览器，并把该 Space 标记为 `mode=attached`。
+///
+/// 失败时的 `--on-timeout fallback`：授权超时 / 被拒（Chrome 144+ 弹框）时**降级**为
+/// reticle 自己托管的隔离内核（独立 profile），并在输出里标 `degraded: true`。
+#[allow(clippy::too_many_arguments)]
+async fn connect_cmd(
+    ctx: &Ctx,
+    target: Option<String>,
+    user_data_dir: Option<PathBuf>,
+    pin_tab: Option<String>,
+    consent_timeout: Option<u64>,
+    on_timeout: &str,
+    cdp_flag: Option<String>,
+    auto_flag: bool,
+) -> Result<u8> {
+    let mode = on_timeout.trim().to_ascii_lowercase();
+    if mode != "fail" && mode != "fallback" {
+        return Err(AbError::BadArg(format!(
+            "--on-timeout 只能是 fail 或 fallback，收到: {on_timeout}"
+        )));
+    }
+    if consent_timeout == Some(0) {
+        return Err(AbError::BadArg(
+            "--consent-timeout 必须大于 0 秒".to_string(),
+        ));
+    }
+    let explicit = target.or(cdp_flag);
+    let auto = auto_flag || (explicit.is_none() && user_data_dir.is_some());
+    if auto && explicit.is_some() {
+        return Err(AbError::BadArg(
+            "connect 目标与 --auto-connect 只能二选一：给 <port|url|ws> 或 --auto-connect"
+                .to_string(),
+        ));
+    }
+    let spec = if auto {
+        reticle_core::attach::AttachSpec::Auto { user_data_dir }
+    } else {
+        match explicit {
+            Some(t) => reticle_core::attach::AttachSpec::Explicit(t),
+            None => {
+                return Err(AbError::BadArg(
+                    "connect 需要目标：<端口 9222 | host:port | http://host:port | ws://…/devtools/browser/…>，\
+                     或 --auto-connect"
+                        .to_string(),
+                ))
+            }
+        }
+    };
+    let opts = reticle_core::attach::AttachOptions {
+        pin_tab,
+        consent_timeout: consent_timeout.map(Duration::from_secs),
+    };
+    match reticle_core::attach::attach_space(&ctx.space, &spec, &opts).await {
+        Ok(report) => {
+            ctx.emit(report.to_json(), report.to_human());
+            Ok(0)
+        }
+        Err(e)
+            if mode == "fallback"
+                && matches!(e, AbError::Consent(_) | AbError::ConsentDenied(_)) =>
+        {
+            let reason = e.kind();
+            eprintln!("⚠️ 接管失败（{reason}）：{e}");
+            eprintln!(
+                "↘ 按 --on-timeout fallback 降级为 reticle 托管的隔离内核（独立 profile，不含用户浏览器登录态）"
+            );
+            // 之前可能残留 attached 状态（例如上次成功、这次 token 失效）：先断开，再按 owned 打开。
+            reticle_core::attach::detach_space(&ctx.space)?;
+            let session = ctx.session().await?;
+            let state = &session.state;
+            let warning = format!(
+                "接管失败（{reason}），已降级为 reticle 托管内核（隔离 profile，不含用户登录态）"
+            );
+            ctx.emit(
+                json!({
+                    "ok": true,
+                    "space": state.name,
+                    "degraded": true,
+                    "reason": reason,
+                    "warning": warning,
+                    "mode": state.mode,
+                    "attached": false,
+                    "pid": state.pid,
+                    "port": state.port,
+                    "ws_url": state.ws_url,
+                    "kernel": state.kernel_kind,
+                    "version": state.kernel_version,
+                    "profile": state.user_data_dir,
+                    "reused": session.kernel.reused,
+                }),
+                format!(
+                    "⚠️ {warning}\nSpace `{}` 已就绪（托管内核）pid={} port={} 内核={} {} profile={}",
+                    state.name,
+                    state.pid,
+                    state.port,
+                    state.kernel_kind,
+                    state.kernel_version,
+                    state.user_data_dir
+                ),
+            );
+            Ok(0)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// 全局 `--cdp <target>` / `--auto-connect`：Space 还没 attach 时先接管（已 attach 直接复用）。
+async fn ensure_attached_from_flags(
+    ctx: &Ctx,
+    cdp_flag: Option<String>,
+    auto_connect: bool,
+) -> Result<()> {
+    if let Some(st) = SpaceState::load(&ctx.space) {
+        if st.is_attached() {
+            return Ok(());
+        }
+    }
+    let spec = if auto_connect {
+        if cdp_flag.is_some() {
+            return Err(AbError::BadArg(
+                "--cdp 与 --auto-connect 只能二选一".to_string(),
+            ));
+        }
+        reticle_core::attach::AttachSpec::Auto {
+            user_data_dir: None,
+        }
+    } else {
+        match cdp_flag {
+            Some(t) => reticle_core::attach::AttachSpec::Explicit(t),
+            None => return Ok(()),
+        }
+    };
+    let report = reticle_core::attach::attach_space(
+        &ctx.space,
+        &spec,
+        &reticle_core::attach::AttachOptions::default(),
+    )
+    .await?;
+    tracing::info!(
+        space = %ctx.space,
+        target = %report.target_id,
+        pinned = report.pinned,
+        "已接管已有浏览器（--cdp / --auto-connect）"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // S3：Space 生命周期
 // ---------------------------------------------------------------------------
 
@@ -1730,6 +1955,8 @@ async fn space_new(ctx: &Ctx, name: &str, copy_from: Option<&str>) -> Result<u8>
             "ok": true,
             "created": !already_running,
             "space": state.name,
+            "mode": state.mode,
+            "attached": state.is_attached(),
             "pid": state.pid,
             "port": state.port,
             "ws_url": state.ws_url,
@@ -1739,7 +1966,7 @@ async fn space_new(ctx: &Ctx, name: &str, copy_from: Option<&str>) -> Result<u8>
             "reused": session.kernel.reused,
         }),
         format!(
-            "Space `{}`{} pid={} port={} 内核={} {} profile={}",
+            "Space `{}`{} pid={} port={} 内核={} {}{} profile={}",
             state.name,
             if already_running {
                 "（已在运行）"
@@ -1750,6 +1977,11 @@ async fn space_new(ctx: &Ctx, name: &str, copy_from: Option<&str>) -> Result<u8>
             state.port,
             state.kernel_kind,
             state.kernel_version,
+            if state.is_attached() {
+                " (attached 接管)"
+            } else {
+                ""
+            },
             state.user_data_dir
         ),
     );
@@ -1782,6 +2014,9 @@ async fn space_list(ctx: &Ctx) -> Result<u8> {
         let idle = reticle_core::reaper::idle_ms(&state, now);
         rows.push(json!({
             "name": state.name,
+            "mode": state.mode,
+            "attached": state.is_attached(),
+            "pinned": state.pinned,
             "pid": state.pid,
             "port": state.port,
             "alive": alive,
@@ -1817,10 +2052,16 @@ async fn space_list(ctx: &Ctx) -> Result<u8> {
             tabs,
             row["uptime"].as_str().unwrap_or("-"),
             row["kernel"].as_str().unwrap_or("?"),
-            if row["alive"].as_bool().unwrap_or(false) {
-                ""
-            } else {
-                " (dead)"
+            match (
+                row["attached"].as_bool().unwrap_or(false),
+                row["alive"].as_bool().unwrap_or(false),
+                row["pinned"].as_bool().unwrap_or(false),
+            ) {
+                (true, true, true) => " attached pinned",
+                (true, true, false) => " attached",
+                (true, false, _) => " attached (dead)",
+                (false, true, _) => "",
+                (false, false, _) => " (dead)",
             },
         );
     }
@@ -1855,7 +2096,8 @@ fn space_reap(once: bool) -> Result<u8> {
 /// 常驻模式下打出来只会刷屏；`--once` 模式由调用方决定要不要全部展开）。
 fn print_reap_outcomes(outcomes: &[reticle_core::reaper::ReapOutcome], show_all: bool) {
     for o in outcomes {
-        let interesting = o.action != "skip_fresh" && o.action != "skip_locked";
+        let interesting =
+            o.action != "skip_fresh" && o.action != "skip_locked" && o.action != "skip_attached";
         if !interesting && !show_all {
             continue;
         }
@@ -1873,6 +2115,28 @@ async fn space_close(name: &str, purge: bool) -> Result<u8> {
         return Err(AbError::BadArg(format!("Space 名非法: {name}")));
     }
     let state = SpaceState::load(name);
+    if let Some(st) = &state {
+        // attached Space：只断开接管，**绝不** Browser.close / taskkill（那是用户自己的浏览器）。
+        if st.is_attached() {
+            if purge {
+                return Err(AbError::BadArg(format!(
+                    "Space `{name}` 是接管模式（attached）：没有属于 reticle 的 profile，--purge 不适用（不会删用户浏览器的数据）"
+                )));
+            }
+            let state_path = SpaceState::path_for(name);
+            let removed = std::fs::remove_file(&state_path).is_ok();
+            reticle_core::attach::release_tab_locks(name);
+            println!(
+                "Space `{name}` 已断开接管（attached；浏览器保持运行{}）",
+                if removed {
+                    ""
+                } else {
+                    "；状态文件已不在"
+                }
+            );
+            return Ok(0);
+        }
+    }
     if state.is_none() && !purge {
         return Err(AbError::BadArg(format!(
             "Space `{name}` 不存在（没有状态文件）"

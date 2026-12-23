@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased — 0.5.0
+
+### Added — attach（接管已有浏览器）
+
+- **`reticle connect <port|host:port|http://…|ws://…>`** — attach 到已在运行的 Chrome/Edge
+  （Space 标记 `mode=attached`）；`connect --auto-connect` 读默认 profile 的 `DevToolsActivePort`
+  （Chrome 144+ 的 `chrome://inspect/#remote-debugging` 通道）；全局 `--cdp <target>` / `--auto-connect`
+  让任意命令先自动接管。attach 后所有命令照常可用，且不 `Page.bringToFront`（不抢用户前台标签）。
+- **不会误杀用户的浏览器**：`space reap --once` 对 attached 输出 `skip_attached`（进程/状态原样保留）；
+  `space close <attached>` 只断开接管，`--purge` 被拒绝；owned Space 不能被 `connect` 顶替。
+- **`--pin-tab [<序号|targetId|URL|标题>]`** — 钉住标签页；被关掉报 `tab_gone`（退出码 1），
+  被别的 Space 钉住（`spaces/.tab-locks/` 租约）或渲染进程卡死报 `tab_locked`（退出码 1）。
+- **Chrome 144+ 授权确认框** — `--auto-connect` 等确认框默认 25s（`--consent-timeout` 可调）；
+  超时 → `consent_timeout`（3）、拒绝 → `consent_denied`（3）；`--on-timeout fallback` 降级为
+  reticle 托管的隔离内核（`degraded:true`）；支持缓存 `X-DevTools-Auth-Token`
+  （`<RETICLE_HOME>/attach-tokens.json`，403 清掉重试一次）。Chrome 159 实测授权框只对当前连接有效、
+  不发 token → `notice` 提示用 `reticle serve` 常驻复用连接（只弹一次）。
+- `tests/attach.sh` — 93 项 attach 验收（connect 形态 / 全命令 / reap / close / tab_gone / tab_locked /
+  超时 / 403 / fallback / --cdp / 参数校验）。
+
 ## 0.4.0 — 2026-12-23
 
 ### Added

@@ -14,6 +14,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::error::{AbError, Result};
@@ -26,7 +27,40 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// `tokio_tungstenite::connect_async` 本身没有超时：内核端口已经监听了 TCP，
 /// 但 WebSocket 升级被卡住（例如浏览器正在关停、或连接被别的进程抢了端口）时，
 /// 它会一直等下去。这里必须自己加一道墙钟。
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Chrome 144+ 远程调试授权用的请求头：Chrome 在第一次「允许远程调试」批准后，
+/// 会在 WebSocket 升级响应里回这个头（token），客户端接着在后续连接的请求里带上它，
+/// 就不用每次都弹确认框。
+pub const AUTH_TOKEN_HEADER: &str = "X-DevTools-Auth-Token";
+
+/// WebSocket 握手失败的细分类型（attach 层要靠它区分「授权超时 / 被拒 / 其他」）。
+#[derive(Debug, Clone)]
+pub enum WsConnectError {
+    /// 在给定墙钟内没完成握手。Chrome 144+ 的授权确认框开着时就是这个表现。
+    Timeout { secs: u64 },
+    /// 服务端以 HTTP 403 拒绝升级（用户点了拒绝，或缓存的 auth token 失效）。
+    Forbidden(String),
+    /// 其他失败（连接被拒、地址非法、协议错误……）。
+    Other(String),
+}
+
+impl WsConnectError {
+    /// 转成统一的 [`AbError`]（沿用原有的 CDP 错误文案风格）。
+    pub fn into_ab_error(self, ws_url: &str) -> AbError {
+        match self {
+            WsConnectError::Timeout { secs } => AbError::cdp(format!(
+                "连接 CDP WebSocket 超时（{secs}s 内未完成握手）: {ws_url}"
+            )),
+            WsConnectError::Forbidden(detail) => AbError::cdp(format!(
+                "连接 CDP WebSocket 失败 ({ws_url}): HTTP 403 {detail}"
+            )),
+            WsConnectError::Other(msg) => {
+                AbError::cdp(format!("连接 CDP WebSocket 失败 ({ws_url}): {msg}"))
+            }
+        }
+    }
+}
 
 /// 事件广播缓冲区大小。
 const EVENT_BUFFER: usize = 512;
@@ -43,21 +77,54 @@ pub struct CdpTransport {
 }
 
 impl CdpTransport {
-    /// 连接 `ws://127.0.0.1:<port>/devtools/browser/<id>`。
+    /// 连接 `ws://127.0.0.1:<port>/devtools/browser/<id>`（默认 10s 握手超时、不带额外头）。
     pub async fn connect(ws_url: &str) -> Result<Self> {
-        let (ws, _resp) =
-            tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(ws_url))
-                .await
-                .map_err(|_| {
-                    AbError::cdp(format!(
-                        "连接 CDP WebSocket 超时（{}s 内未完成握手）: {ws_url}",
-                        CONNECT_TIMEOUT.as_secs()
-                    ))
-                })?
+        match Self::connect_with(ws_url, CONNECT_TIMEOUT, None).await {
+            Ok((transport, _)) => Ok(transport),
+            Err(e) => Err(e.into_ab_error(ws_url)),
+        }
+    }
+
+    /// 带墙钟 / 鉴权头连接。
+    ///
+    /// * `auth_token`：`Some(t)` 时在升级请求里带 `X-DevTools-Auth-Token: t`
+    ///   （Chrome 144+ 授权过的连接 token，带上就不用再弹确认框）；
+    /// * 返回 `(transport, 新的 token)`：Chrome 在升级响应里回了 `X-DevTools-Auth-Token`
+    ///   时给 `Some(..)`（首次批准或轮换），调用方负责缓存。
+    pub async fn connect_with(
+        ws_url: &str,
+        timeout: Duration,
+        auth_token: Option<&str>,
+    ) -> std::result::Result<(Self, Option<String>), WsConnectError> {
+        let mut request = ws_url
+            .into_client_request()
+            .map_err(|e| WsConnectError::Other(format!("非法 WebSocket 地址: {e}")))?;
+        if let Some(token) = auth_token.filter(|t| !t.trim().is_empty()) {
+            let value = tokio_tungstenite::tungstenite::http::HeaderValue::from_str(token.trim())
                 .map_err(|e| {
-                    // connect_async 的错误里通常带不上 URL，这里补上，排查时才知道连的是谁。
-                    AbError::cdp(format!("连接 CDP WebSocket 失败 ({ws_url}): {e}"))
-                })?;
+                WsConnectError::Other(format!("auth token 不是合法请求头值: {e}"))
+            })?;
+            request.headers_mut().insert(AUTH_TOKEN_HEADER, value);
+        }
+        let (ws, resp) = tokio::time::timeout(timeout, tokio_tungstenite::connect_async(request))
+            .await
+            .map_err(|_| WsConnectError::Timeout {
+                secs: timeout.as_secs(),
+            })?
+            .map_err(|e| match &e {
+                tokio_tungstenite::tungstenite::Error::Http(response)
+                    if response.status().as_u16() == 403 =>
+                {
+                    WsConnectError::Forbidden(format!("({})", response.status()))
+                }
+                other => WsConnectError::Other(other.to_string()),
+            })?;
+        let issued_token = resp
+            .headers()
+            .get(AUTH_TOKEN_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let (mut sink, mut stream) = ws.split();
 
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
@@ -101,12 +168,15 @@ impl CdpTransport {
             }
         });
 
-        Ok(Self {
-            outgoing: out_tx,
-            pending,
-            events,
-            next_id: AtomicU64::new(1),
-        })
+        Ok((
+            Self {
+                outgoing: out_tx,
+                pending,
+                events,
+                next_id: AtomicU64::new(1),
+            },
+            issued_token,
+        ))
     }
 
     /// 订阅事件流（`Page.loadEventFired` 等）。
@@ -185,4 +255,155 @@ async fn dispatch(text: &str, pending: &PendingMap, events: &broadcast::Sender<V
 
     // 事件：没人订阅时发送失败是正常情况，忽略即可。
     let _ = events.send(value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// 极简 WS 服务端：接一次握手，回 `X-DevTools-Auth-Token: srv-token-1`，
+    /// 并把收到的请求头里的 token 记下来。
+    async fn spawn_token_server() -> (u16, Arc<Mutex<Vec<Option<String>>>>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_clone = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let seen = Arc::clone(&seen_clone);
+                tokio::spawn(async move {
+                    let callback = move |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                                         mut resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                        let got = req
+                            .headers()
+                            .get(AUTH_TOKEN_HEADER)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string);
+                        let n = {
+                            let mut guard = seen.lock().unwrap();
+                            guard.push(got);
+                            guard.len()
+                        };
+                        let value = tokio_tungstenite::tungstenite::http::HeaderValue::from_str(
+                            &format!("srv-token-{n}"),
+                        )
+                        .unwrap();
+                        resp.headers_mut().insert(AUTH_TOKEN_HEADER, value);
+                        Ok(resp)
+                    };
+                    if let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, callback).await
+                    {
+                        // 握手完成后客户端的 `connect_with` 就返回了；这里保持连接直到对方关。
+                        while let Some(Ok(_)) = ws.next().await {}
+                    }
+                });
+            }
+        });
+        (port, seen)
+    }
+
+    #[tokio::test]
+    async fn connect_with_sends_token_and_captures_issued_token() {
+        let (port, seen) = spawn_token_server().await;
+        let url = format!("ws://127.0.0.1:{port}/devtools/browser/test");
+
+        // 第一次：不带 token（等于首次授权，Chrome 会弹确认框）→ 服务端发 token。
+        let (_t1, issued1) = CdpTransport::connect_with(&url, Duration::from_secs(3), None)
+            .await
+            .expect("first connect");
+        assert_eq!(issued1.as_deref(), Some("srv-token-1"));
+
+        // 第二次：带上上一次的 token → 服务端看得到它，并轮换新 token。
+        let (_t2, issued2) =
+            CdpTransport::connect_with(&url, Duration::from_secs(3), Some("srv-token-1"))
+                .await
+                .expect("second connect");
+        assert_eq!(issued2.as_deref(), Some("srv-token-2"));
+
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got, vec![None, Some("srv-token-1".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn connect_with_times_out_when_upgrade_is_left_unanswered() {
+        // 模拟 Chrome 144+ 的「允许远程调试」确认框开着：TCP 接受，但升级请求不回应。
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf).await;
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                });
+                held.push(());
+                if held.len() > 16 {
+                    break;
+                }
+            }
+        });
+        let url = format!("ws://127.0.0.1:{port}/devtools/browser/test");
+        let err = CdpTransport::connect_with(&url, Duration::from_millis(250), None)
+            .await
+            .err()
+            .expect("must time out");
+        assert!(matches!(err, WsConnectError::Timeout { .. }), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn connect_with_maps_http_403_to_forbidden() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut buf).await;
+                let _ = tokio::io::AsyncWriteExt::write_all(
+                    &mut stream,
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            }
+        });
+        let url = format!("ws://127.0.0.1:{port}/devtools/browser/test");
+        let err = CdpTransport::connect_with(&url, Duration::from_secs(2), Some("stale-token"))
+            .await
+            .err()
+            .expect("must fail with 403");
+        assert!(matches!(err, WsConnectError::Forbidden(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn connect_with_other_error_when_peer_drops_connection() {
+        // 服务端接受 TCP 后立刻断开：不是授权超时也不是 403，归 Other。
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await {
+                drop(stream);
+            }
+        });
+        let url = format!("ws://127.0.0.1:{port}/devtools/browser/test");
+        let err = CdpTransport::connect_with(&url, Duration::from_secs(2), None)
+            .await
+            .err()
+            .expect("must fail");
+        assert!(matches!(err, WsConnectError::Other(_)), "{err:?}");
+    }
 }

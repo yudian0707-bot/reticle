@@ -19,6 +19,18 @@ pub enum AbError {
     /// 安全闸门拒绝（退出码 5）：域名不在 allowlist，或危险动作未 `--approve`
     #[error("安全闸门拒绝: {0}")]
     Policy(String),
+    /// attached Space 钉住的标签页已不存在（被关闭/崩溃）（退出码 1，kind=tab_gone）
+    #[error("标签页已关闭: {0}")]
+    TabGone(String),
+    /// 标签页被锁住：被别的 attached Space 用 `--pin-tab` 占用，或渲染进程被阻塞（退出码 1，kind=tab_locked）
+    #[error("标签页被锁定: {0}")]
+    TabLocked(String),
+    /// Chrome 144+ 远程调试授权确认框等待超时（退出码 3，kind=consent_timeout）
+    #[error("远程调试授权超时: {0}")]
+    Consent(String),
+    /// Chrome 144+ 远程调试授权被拒绝（退出码 3，kind=consent_denied）
+    #[error("远程调试授权被拒绝: {0}")]
+    ConsentDenied(String),
     /// CDP 协议层错误（退出码 1）
     #[error("CDP 错误: {0}")]
     Cdp(String),
@@ -52,6 +64,10 @@ impl AbError {
             "kernel_unavailable" => ("kernel_unavailable", 3),
             "element_not_found" => ("element_not_found", 4),
             "blocked" => ("blocked", 5),
+            "tab_gone" => ("tab_gone", 1),
+            "tab_locked" => ("tab_locked", 1),
+            "consent_timeout" => ("consent_timeout", 3),
+            "consent_denied" => ("consent_denied", 3),
             "cdp" => ("cdp", 1),
             "io" => ("io", 1),
             "json" => ("json", 1),
@@ -71,6 +87,7 @@ impl AbError {
             AbError::Kernel(_) => 3,
             AbError::ElementNotFound(_) => 4,
             AbError::Policy(_) => 5,
+            AbError::Consent(_) | AbError::ConsentDenied(_) => 3,
             AbError::Remote { exit, .. } => *exit,
             _ => 1,
         }
@@ -83,6 +100,10 @@ impl AbError {
             AbError::Kernel(_) => "kernel_unavailable",
             AbError::ElementNotFound(_) => "element_not_found",
             AbError::Policy(_) => "blocked",
+            AbError::TabGone(_) => "tab_gone",
+            AbError::TabLocked(_) => "tab_locked",
+            AbError::Consent(_) => "consent_timeout",
+            AbError::ConsentDenied(_) => "consent_denied",
             AbError::Cdp(_) => "cdp",
             AbError::Io(_) => "io",
             AbError::Json(_) => "json",

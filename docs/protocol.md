@@ -6,7 +6,8 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 ## 1. 通用
 
 - 全局参数（CLI）：`--space NAME`、`--json`、`--chrome PATH`、`--headful`（默认 headless；旧 `--headless` 兼容 no-op）、`-v`、
-  `--allow-domain HOST`（可重复）、`--allowlist PATH`、`--approve [true|gui]`、`--log-json`、`--observe`。
+  `--allow-domain HOST`（可重复）、`--allowlist PATH`、`--approve [true|gui]`、`--log-json`、`--observe`、
+  `--cdp <target>` / `--auto-connect`（0.5.0 attach：任意浏览器命令前自动接管，见 §5.5）。
 - MCP：每个工具都接受可选 `space`，覆盖 server 启动时的默认 Space。
 - 所有 `--json` 输出都是**单行 JSON**；人类可读输出不保证稳定，别用脚本解析。
 - 失败：CLI 退出码见下表；MCP 返回 `result.isError=true`，内容是一段 JSON 文本：
@@ -16,8 +17,10 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 |--------|------|------|
 | 0 | – | 成功 |
 | 1 | `error` / `cdp` / `io` / `json` | 通用错误 |
+| 1 | `tab_gone` / `tab_locked` | attached + `--pin-tab`：钉住的标签页没了 / 被占用或卡死（见 §5.5） |
 | 2 | `bad_arg` | 参数错误 |
 | 3 | `kernel_unavailable` | 内核探测/启动/连接失败 |
+| 3 | `consent_timeout` / `consent_denied` | Chrome 144+ 远程调试授权框超时 / 被拒绝（见 §5.5） |
 | 4 | `element_not_found` | ref/选择器找不到，或 wait_for 超时 |
 | 5 | `blocked` | 安全闸门拒绝（allowlist / 危险动作未批准） |
 
@@ -88,7 +91,8 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 - `{}` → `{"ok":true,"space","count","tabs":[{"id","url","title","current"}]}`
 
 ### `spaces`
-- CLI：`spaces`（等价 `space list`）→ `{"ok":true,"count","spaces":[{"name","pid","port","alive","tabs","uptime_ms","idle_ms","kernel","version","profile"}]}`
+- CLI：`spaces`（等价 `space list`）→ `{"ok":true,"count","spaces":[{"name","mode","attached","pinned","pid","port","alive","tabs","uptime_ms","idle_ms","kernel","version","profile"}]}`
+  （`mode` = `owned` | `attached`；attached 的语义见 §5.5）
 
 ### `cdp_raw`
 - `{"method":"Page.getLayoutMetrics","params?":{},"session?":"page|browser","space?"}`
@@ -296,10 +300,83 @@ S9 补充的边界（如实记录）：
   （`space list` 不再显示；下次 `open` 起全新内核复用旧 profile）。不做 CDP `Browser.close`：
   reap 是纯同步进程、不建 tokio runtime，与 CDP 的异步环境隔离（见 reports/TTL.md §2）。
 - `space reap --once`：扫一轮就退出，stdout 打每行一个 Space 的处置
-  （`{"reap":"reaped|reaped_failed|cleanup_stale_state|skip_fresh|skip_locked","space","pid","idle_ms"}`）。
+  （`{"reap":"reaped|reaped_failed|cleanup_stale_state|skip_fresh|skip_locked|skip_attached","space","pid","idle_ms"}`）。
+- **attached Space 一律 `skip_attached`**：不回收、不 taskkill、不删状态（那是用户自己的浏览器）。
 - 不属于 20 工具契约，MCP 不暴露；它是部署侧的常驻进程（与 `serve`/GUI 同级）。
 - doctor 增加「TTL 回收器」检查：心跳 `reaper.heartbeat` 5 s 内更新 = ok，否则 warn（不 fail）。
 - 正在使用的 Space 持有 `spaces\<name>.lock`，回收器抢不到锁会跳过，不会杀到命令脚下的内核。
+
+## 5.5 attach：接管已有浏览器（0.5.0）
+
+把用户已经在运行的 Chrome/Edge 接过来用（保留登录态、扩展、当前标签页）；该 Space 标记为
+`mode=attached`。**attached Space 的 pid 只做展示/存活判断，reticle 永不 taskkill / Browser.close 它。**
+
+### `connect`（CLI；不进 20 工具契约）
+
+- `reticle --space <name> connect <port|host:port|http://host:port|ws://…/devtools/browser/…>`
+  - 端口/HTTP 目标：读 `/json/version` 拿 `webSocketDebuggerUrl`；ws 目标直接连（探测版本尽力而为）。
+  - 目标浏览器要带 `--remote-debugging-port`（Chrome 136+ 还要求独立 `--user-data-dir`）。
+- `reticle --space <name> connect --auto-connect [--user-data-dir DIR]`
+  - 读 Chrome/Edge 默认 profile 的 `DevToolsActivePort`（Chrome 144+：浏览器打开
+    `chrome://inspect/#remote-debugging` → 勾选 “Allow remote debugging for this browser instance”）。
+  - 没找到 / 端口没人听 → 3 `kernel_unavailable`，文案带操作步骤。
+- 全局参数 `--cdp <target>` / `--auto-connect`：任意浏览器命令前自动执行一次 connect
+  （Space 已 attach 则直接复用；`space` 子命令与 `doctor`/`serve` 不做预处理）。
+  目标与 `--auto-connect` 同时给 → 2。
+- 选项：
+  - `--pin-tab [<TARGET>]`：钉住一个标签页。不带值 = 默认标签页（第一个非内置页）；
+    `<TARGET>` 可以是 1-based 序号 / targetId / URL 或标题片段。钉住后**不会**被悄悄换成别的 tab。
+  - `--consent-timeout <SECS>`：等 Chrome 144+ 授权确认框的最长秒数（默认 auto 25s / 显式 10s；
+    环境变量 `RETICLE_CONSENT_TIMEOUT_SECS`）。
+  - `--on-timeout fail|fallback`：授权超时 / 被拒时。`fail`（默认）→ 退出码 3；`fallback` →
+    降级为 reticle 托管的隔离内核（`mode=owned`，独立 profile，不含用户登录态），退出码 0，
+    JSON 里 `degraded:true, reason:"consent_timeout"|"consent_denied"`。
+- `--json` 成功返回：
+  `{"ok":true,"space","mode":"attached","attached":true,"pid","port","ws_url","kernel","version","target_id","url","title","pinned","tabs","source","auto","used_token","token_issued","consent_reusable","notice","elapsed_ms"}`
+  - `notice`：`auto` 且 Chrome 没发 auth token 时有值（见下「Chrome 144+ 授权」）。
+- 重连到已 attached 的 Space：`connect` 可再执行一次（重新选 tab / 重新钉），`space new <名字>` 等价重连。
+
+### attach 之后的行为
+
+- 所有命令（open / snapshot / click / … / tabs / dialog / serve / script）照常工作；
+  **不会** `Page.bringToFront`（不抢用户的前台标签）。
+- `space list` / `spaces --json`：多 `mode`（owned|attached）、`attached`、`pinned` 字段；文本里标 `attached`。
+- `space reap --once`：attached 一律输出 `{"reap":"skip_attached",...}`，**不回收、不杀进程、不删状态**。
+- `space close <attached 名>`：只断开接管（删状态 + 释放标签页租约），浏览器保持运行；
+  `--purge` 对 attached 拒绝（2）——不会删用户浏览器的数据。
+- 已由 reticle 托管的 owned Space 不能被 `connect` 顶替 → 2（先 `space close` 或换 Space 名）。
+- attached 的浏览器退出了：命令报 `kernel_unavailable`（文案提示重新 connect 或 `space close`）；
+  attach 不会自动拉起新内核（那是不同的浏览器/登录态）。
+- `doctor`：attached 的 Space 不参与「内核版本漂移」检查；失效文案是「需要重新 connect」。
+
+### `tab_gone` / `tab_locked`（退出码 1）
+
+`--pin-tab` 钉住的标签页一直绑定在 `state.target_id` 上：
+
+- `tab_gone`：钉住的标签页被关掉/崩溃（不在 `Target.getTargets` 的 page 里了）。状态文件保留；
+  重新 `reticle connect <target> --pin-tab …` 选一个标签页，或 `space close`。
+- `tab_locked`：① 该标签页已被别的 attached Space 用 `--pin-tab` 占着（租约文件
+  `spaces/.tab-locks/<targetId>.json`：owner 状态文件仍是 attached+pinned+同 target 才算活，
+  `space close` 或重新 connect 到别的 tab 会释放）；② attach 时 `Page/Runtime/DOM.enable`
+  3 秒内没回应（渲染进程被 JS 对话框/死循环卡住）。
+- 没加 `--pin-tab` 时没有这两个错误：原 tab 没了会按 about:blank → 第一个非内置页 → 第一个 page 重新挑。
+
+### Chrome 144+ 的远程调试授权（确认框）
+
+- 走 `--auto-connect`（`DevToolsActivePort` + `chrome://inspect/#remote-debugging` 开关）时，Chrome 会在
+  浏览器里弹「要允许远程调试吗？」确认框（允许 / 取消）；**每条新的 WebSocket 连接弹一次**。
+- 握手等待：auto 默认 25s（覆盖 Chrome 侧约 20s 的确认框超时 + 余量），`--consent-timeout` 可调。
+  - 超时 → 退出码 3，kind `consent_timeout`（文案：怎么点允许、别连续重试、fallback 怎么用）。
+  - 用户点拒绝 / 403 → 退出码 3，kind `consent_denied`。
+  - 显式 `connect <port|url|ws>` 默认 10s；若目标是 Chrome 144+ 的 active port，加 `--consent-timeout 25`。
+- 若 Chrome 在 WebSocket 升级响应里回 `X-DevTools-Auth-Token`（新版 Chrome 的 token 绑定）：
+  按 user-data-dir（或 host:port）缓存到 `<RETICLE_HOME>/attach-tokens.json`，后续连接自动带上（不再弹框）；
+  服务端轮换 token 就更新；收到 403 就清掉、不带 token 重试一次。
+- **Chrome 159 实测：授权框只对当前那条连接有效，不发 token（`token_issued:false`）** → 下一条
+  CLI 命令重连还会再弹一次。要只确认一次：起 `reticle serve` 常驻（复用同一条 CDP 连接：第一条命令
+  点一次允许，之后 `server_hit` 毫秒级返回），或改用 `--remote-debugging-port` 的独立 profile（不弹框）。
+  `connect` 的 `notice` 字段会提醒这一点。
+- 验收脚本：`bash tests/attach.sh`（93 项）。
 
 ## 6. Cookie / 登录态
 

@@ -11,6 +11,7 @@
 
 pub mod action;
 pub mod agent;
+pub mod attach;
 pub mod cdp;
 pub mod control;
 pub mod cookie;
