@@ -69,7 +69,8 @@
 | saved flows（录制回放） | 规范仍 experimental，月内改 7–8 处；我们还没有「重复任务」证据 | observe v2 落地，且出现 ≥3 条真实重复任务 |
 | Poppy（Personal Agent Protocol） | 生态极早期（协议仓 250★ 量级） | ≥3 个真实站点发布 `poppy.json` |
 | WebMCP 声明式 / continuations | explainer 12-16 / 12-18 连更，API 仍在改 | index.bs 进 CR 或 Chrome 去掉 flag |
-| attach 走浏览器扩展 | 可绕开权限弹窗，但要用户装扩展 | 0.5.0 落地后若「弹窗批准」成为主要摩擦 |
+| **WebMCP 新旧 API 并存（Chrome 160–165）** | chromestatus 12-09：新 API 166 前默认发布，旧 API 的 OT 延长到 166 → Chrome 160（2027-01-05）仍要 flag，两套 API 并存到 2027 年中 | **必做（有硬时间点）**：webmcp 读端双形态探测保留到 Chrome ≥166 |
+| attach 走浏览器扩展 | researcher 12-23：专用 profile + `--remote-debugging-port=9222 --user-data-dir=<dir>` + `--browserUrl` 连接不弹授权框（chrome-devtools-mcp #825、Chrome 文档）；弹窗只在 `--auto-connect` 接用户主 profile 时出现；`X-DevTools-Auth-Token` 无公开说法会真下发，只当「出现就复用」 | 先推专用 profile + 固定端口，扩展暂不做；只有专用 profile 被否决才回来看 |
 | 多引擎（lightpanda / BiDi） | 我们的差异是「真 Chromium 指纹 + 注入式 snapshot」 | 同任务下便宜引擎能做到快 3× 且 snapshot 语义可用 |
 | network mock / route | 会提前背上「agent 能伪造响应」的安全议题 | observe v2 有基线，且先定义闸门 |
 
