@@ -7,6 +7,11 @@
  *
  * 原则：只补「不一致」，不去伪造硬件指纹。伪造反而容易和真实 GPU/字体对不上。
  * 全部包在 try/catch 里，任何一步失败都不能影响页面本身。
+ *
+ * 0.5.0 起：本脚本和 injected.js 一起跑在**引擎的 isolated world**（worldName=reticle）里，
+ * 对页面主世界（navigator.webdriver 等）不再生效，页面里也看不到 __abStealth。
+ * 主世界那几项改靠启动参数 --disable-blink-features=AutomationControlled + 真 profile 兜底；
+ * 这份补丁留作引擎侧唯一的调整入口，不要再往主世界注入。
  */
 (function () {
   try {

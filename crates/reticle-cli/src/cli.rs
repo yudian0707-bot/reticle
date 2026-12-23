@@ -314,6 +314,14 @@ pub enum Command {
         #[arg(long)]
         diff: bool,
     },
+    /// 高亮元素（CDP Overlay 叠加层，不往页面 DOM 里塞节点）
+    Highlight {
+        /// ref（21 / @21 / ref=21）或 CSS / role= / href= / text= / xpath= 定位符
+        target: String,
+        /// 高亮停留时间（毫秒）
+        #[arg(long, default_value_t = 800)]
+        duration_ms: u64,
+    },
     /// 双击元素
     Dblclick {
         /// ref（21 / @21 / ref=21）或 CSS / role= / href= / text= / xpath= 定位符
@@ -711,6 +719,10 @@ pub async fn run(cli: Cli) -> Result<u8> {
             browser,
         } => cdp_raw_cmd(&ctx, &method, &params, browser).await,
         Command::Hover { target, diff } => hover_cmd(&ctx, &target, diff).await,
+        Command::Highlight {
+            target,
+            duration_ms,
+        } => highlight_cmd(&ctx, &target, duration_ms).await,
         Command::Dblclick { target, diff } => dblclick_cmd(&ctx, &target, diff).await,
         Command::Drag { from, to, diff } => drag_cmd(&ctx, &from, &to, diff).await,
         Command::Select {
@@ -1122,6 +1134,17 @@ async fn hover_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
         agent::cmd::Op::Hover {
             target: target.to_string(),
             diff,
+        },
+    )
+    .await
+}
+
+async fn highlight_cmd(ctx: &Ctx, target: &str, duration_ms: u64) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Highlight {
+            target: target.to_string(),
+            duration_ms,
         },
     )
     .await

@@ -94,6 +94,13 @@ pub enum Op {
         #[serde(default)]
         diff: bool,
     },
+    /// 高亮元素（CDP Overlay 叠加层，不往页面 DOM 里塞节点）
+    Highlight {
+        target: String,
+        /// 高亮停留时间（毫秒）
+        #[serde(default = "default_highlight_ms")]
+        duration_ms: u64,
+    },
     /// 双击
     #[serde(rename = "dblclick")]
     DblClick {
@@ -147,6 +154,11 @@ fn default_wait_timeout_ms() -> u64 {
     10_000
 }
 
+/// `highlight` 的缺省停留时间。
+fn default_highlight_ms() -> u64 {
+    800
+}
+
 /// `fetch` 的缺省方法。
 fn default_fetch_method() -> String {
     "GET".to_string()
@@ -170,6 +182,7 @@ impl Op {
             Op::WaitFor { .. } => "wait-for",
             Op::CdpRaw { .. } => "cdp-raw",
             Op::Hover { .. } => "hover",
+            Op::Highlight { .. } => "highlight",
             Op::DblClick { .. } => "dblclick",
             Op::Drag { .. } => "drag",
             Op::Select { .. } => "select",
@@ -203,6 +216,7 @@ impl Op {
             Op::Title
             | Op::Url
             | Op::Snapshot { .. }
+            | Op::Highlight { .. }
             | Op::Screenshot { .. }
             | Op::Evaluate { .. }
             | Op::Tabs
@@ -306,7 +320,10 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
                 url.as_deref(),
             )?;
         }
-        Op::Hover { target, .. } | Op::DblClick { target, .. } | Op::Select { target, .. } => {
+        Op::Hover { target, .. }
+        | Op::Highlight { target, .. }
+        | Op::DblClick { target, .. }
+        | Op::Select { target, .. } => {
             Target::parse(target)?;
         }
         Op::Drag { from, to, .. } => {
@@ -735,6 +752,41 @@ async fn exec_op(
                     point.name,
                     point.x.round(),
                     point.y.round()
+                ),
+                raw: None,
+            })
+        }
+        Op::Highlight {
+            target,
+            duration_ms,
+        } => {
+            let raw_target = target.clone();
+            let target = Target::parse(&target)?;
+            let outcome = action::highlight(
+                &session.client,
+                &target,
+                session.state.snapshot_doc_id.as_deref(),
+                duration_ms,
+            )
+            .await?;
+            session.touch()?;
+            Ok(Reply {
+                json: json!({
+                    "ok": true,
+                    "space": space,
+                    "target": raw_target,
+                    "tag": outcome.tag,
+                    "name": outcome.name,
+                    "w": outcome.width,
+                    "h": outcome.height,
+                    "duration_ms": duration_ms,
+                }),
+                human: format!(
+                    "已高亮 {} · <{}> {}（{} ms，Overlay 叠加层，不改页面 DOM）",
+                    target.describe(),
+                    outcome.tag,
+                    outcome.name,
+                    duration_ms
                 ),
                 raw: None,
             })

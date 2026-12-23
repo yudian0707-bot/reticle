@@ -22,6 +22,33 @@ All notable changes to this project are documented here.
 - `tests/attach.sh` — 93 项 attach 验收（connect 形态 / 全命令 / reap / close / tab_gone / tab_locked /
   超时 / 403 / fallback / --cdp / 参数校验）。
 
+### Changed — isolated world（反检测收口）
+
+- **注入引擎搬进命名 isolated world**：`injected.js` / `stealth.js` 通过
+  `Page.addScriptToEvaluateOnNewDocument`（`worldName=reticle`）注册，快照/差分/ref 解析
+  与动作探针（click/type/select/upload/drag/hover…）都在这个 world 里求值。
+  页面主世界不再出现 `window.__ab` / `__abRefs` / `__abQuery`
+  （`Object.keys(window).filter(k => k.startsWith('__ab'))` 返回 `[]`）；页面对主世界的投毒
+  （伪造 `window.__ab`、重定义 `Map` 等）也影响不到引擎。`reticle evaluate` 仍在页面主世界
+  （agent 面语义不变），子 frame 继续用 `ab-frame` world。`window.__abSeed` 随脚本源码注入
+  isolated world，跨文档 ref 号段规则不变（每换文档 +1000）。
+- **isolated world 上下文在导航后自动重建**：`CdpClient::evaluate_isolated` 遇到
+  「context 没了」（Cannot find context / Execution context was destroyed …）清缓存、
+  `Page.createIsolatedWorld` 重建后重试一次；attached Space 同样适用（不依赖重启内核）。
+- `stealth.js` 在 isolated world 里运行后不再改页面主世界（`navigator.webdriver` 由启动参数
+  `--disable-blink-features=AutomationControlled` + 真 profile 兜底）；指纹项由 evaluator 的
+  A/B/C 三组对拍记录，见 `scratch/sprint-0.5.0/`。
+
+### Added — Overlay 高亮
+
+- **`reticle highlight <target> [--duration-ms N]`** — 用 CDP `Overlay.highlightNode` 高亮元素
+  （`Overlay.enable` → 停留 → `hideHighlight` → `disable`），**不往页面 DOM 塞任何节点**
+  （执行前后 `document.querySelectorAll('*').length` 不变）。ref 仍在 isolated world 解析，
+  转 `backendNodeId` 交给 Overlay 域。返回
+  `{"ok":true,"space","target","tag","name","w","h","duration_ms"}`；ref 失效按既有退出码 4。
+- `tests/isolated-world.sh` — 13 项新行为门禁（主世界看不到引擎 / 投毒页免疫 / seed 跨文档 /
+  动作照常 / highlight 零注入）；`tests/iw-golden.sh` — 8 张 fixture 对 v0.4.0 金标逐字节对拍 16 项。
+
 ## 0.4.0 — 2026-12-23
 
 ### Added

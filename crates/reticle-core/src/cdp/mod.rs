@@ -36,12 +36,33 @@ fn is_internal_page(url: &str) -> bool {
     .any(|prefix| lower.starts_with(prefix))
 }
 
+/// reticle 引擎（注入脚本 + 动作探针）所在的 isolated world 名。
+///
+/// 主 frame 的引擎都跑在这个命名 isolated world 里：页面主世界既看不到
+/// `window.__ab` / `__abRefs` 等全局，页面对主世界的投毒也影响不到引擎。
+/// 子 frame 用另一个名字（`snapshot::frames::FRAME_WORLD`）。
+pub const ISOLATED_WORLD: &str = "reticle";
+
+/// 这个 CDP 错误是不是「isolated world 的上下文没了」（文档导航/重建）。
+fn is_context_gone(message: &str) -> bool {
+    const NEEDLES: [&str; 4] = [
+        "Cannot find context",
+        "Execution context was destroyed",
+        "Inspected target navigated",
+        "Cannot find default execution context",
+    ];
+    NEEDLES.iter().any(|n| message.contains(n))
+}
+
 /// 一个已 attach 到某个 page target 的 CDP 会话。
 pub struct CdpClient {
     transport: CdpTransport,
     session_id: String,
     target_id: String,
     ws_url: String,
+    /// 引擎 isolated world 的缓存：`(frameId, executionContextId)`。
+    /// 文档导航后 contextId 失效，`evaluate_isolated` 捕获到对应错误时清掉重建。
+    isolated_ctx: std::sync::Mutex<Option<(String, i64)>>,
 }
 
 impl CdpClient {
@@ -53,6 +74,7 @@ impl CdpClient {
             session_id: String::new(),
             target_id: String::new(),
             ws_url: ws_url.to_string(),
+            isolated_ctx: std::sync::Mutex::new(None),
         })
     }
 
@@ -82,6 +104,7 @@ impl CdpClient {
                 session_id: String::new(),
                 target_id: String::new(),
                 ws_url: ws_url.to_string(),
+                isolated_ctx: std::sync::Mutex::new(None),
             },
             issued,
         ))
@@ -292,6 +315,97 @@ impl CdpClient {
             )
             .await?;
         protocol::parse_evaluate(&result)
+    }
+
+    /// 当前文档主 frame 的引擎 isolated world 上下文 id（缓存；失效时清掉重建）。
+    pub async fn isolated_context(&self) -> Result<i64> {
+        if let Ok(guard) = self.isolated_ctx.lock() {
+            if let Some((_, ctx)) = guard.as_ref() {
+                return Ok(*ctx);
+            }
+        }
+        let tree = self.page_call("Page.getFrameTree", Value::Null).await?;
+        let frame_id = tree
+            .pointer("/frameTree/frame/id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| AbError::cdp("Page.getFrameTree 没有返回主 frame id"))?
+            .to_string();
+        let created = self
+            .page_call(
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame_id, "worldName": ISOLATED_WORLD }),
+            )
+            .await?;
+        let ctx = created
+            .get("executionContextId")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| AbError::cdp("Page.createIsolatedWorld 没有返回 executionContextId"))?;
+        if let Ok(mut guard) = self.isolated_ctx.lock() {
+            *guard = Some((frame_id, ctx));
+        }
+        Ok(ctx)
+    }
+
+    /// 丢弃缓存的 isolated world 上下文（文档换过 / 上下文失效之后）。
+    pub fn drop_isolated_context(&self) {
+        if let Ok(mut guard) = self.isolated_ctx.lock() {
+            *guard = None;
+        }
+    }
+
+    /// 在引擎 isolated world 里求值（`returnByValue`）。
+    ///
+    /// 页面主世界的 [`Self::evaluate`] 留给 agent 面的 `reticle evaluate`；
+    /// 引擎自己的脚本（注入引擎、ref 解析、动作探针）一律走这条。
+    /// 导航后缓存的 contextId 会失效：识别到「context 没了」的错误就重建一次再试。
+    pub async fn evaluate_isolated(&self, expression: &str) -> Result<Value> {
+        let raw = self.call_isolated(expression, true, None).await?;
+        protocol::parse_evaluate(&raw)
+    }
+
+    /// isolated world 求值但按 `objectId` 返回（不按值序列化；upload 拿元素句柄用）。
+    pub async fn evaluate_isolated_object(
+        &self,
+        expression: &str,
+        object_group: &str,
+    ) -> Result<Option<String>> {
+        let raw = self
+            .call_isolated(expression, false, Some(object_group))
+            .await?;
+        Ok(raw
+            .pointer("/result/objectId")
+            .and_then(Value::as_str)
+            .map(str::to_string))
+    }
+
+    async fn call_isolated(
+        &self,
+        expression: &str,
+        return_by_value: bool,
+        object_group: Option<&str>,
+    ) -> Result<Value> {
+        for attempt in 0..2 {
+            let context_id = self.isolated_context().await?;
+            let mut params = json!({
+                "expression": expression,
+                "contextId": context_id,
+                "returnByValue": return_by_value,
+                "awaitPromise": true,
+                "userGesture": true,
+                "replMode": false,
+            });
+            if let Some(group) = object_group {
+                params["objectGroup"] = json!(group);
+            }
+            match self.page_call("Runtime.evaluate", params).await {
+                Ok(value) => return Ok(value),
+                Err(e) if attempt == 0 && is_context_gone(&e.to_string()) => {
+                    self.drop_isolated_context();
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(AbError::cdp("isolated world 求值重试后仍失败"))
     }
 
     /// 导航到 `url`，等页面就绪，并确认内核没有渲染「错误页」。

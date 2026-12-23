@@ -105,6 +105,15 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
   不会「移到一个其实不在那儿的位置」。`disabled` 不拦。
 - 返回：`{"ok":true,"space","target","x","y","tag","name"}`
 
+### `highlight`
+- CLI：`highlight <target> [--duration-ms 800]`；serve/script：`{"op":"highlight","target","duration_ms?"}`
+- 用 CDP `Overlay.highlightNode` 在**浏览器叠加层**高亮元素（`Overlay.enable` → 停留
+  `duration_ms` → `hideHighlight` → `disable`），**不往页面 DOM 里塞任何节点**
+  （执行前后 `document.querySelectorAll('*').length` 一致）。
+- ref 在引擎 isolated world 里解析（`window.__ab.resolve`），转 `backendNodeId` 交给 Overlay 域；
+  ref 失效/元素没了照常报错（退出码 4）。高亮随 CDP 会话断开消失，所以命令会等到时间到再收尾。
+- 返回：`{"ok":true,"space","target","tag","name","w","h","duration_ms"}`
+
 ### `dblclick`
 - CLI：`dblclick <target>`；MCP：`{"target","diff?","approve?","space?"}`
 - 事件序列：move → press(1)/release(1) → press(2)/release(2)（第二次 `clickCount=2`

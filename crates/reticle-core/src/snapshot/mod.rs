@@ -226,8 +226,14 @@ pub async fn ensure(
             .await;
     }
 
-    // runImmediately 让新文档一创建就跑脚本（Edge 111+ 支持）；不支持时退回普通注册。
-    let mut params = json!({ "source": source, "runImmediately": true });
+    // 注册进引擎 isolated world（worldName）：新文档一创建就在那个世界里跑，
+    // 页面主世界看不到 window.__ab。runImmediately 让当前文档也立即跑（Edge 111+ 支持）；
+    // 不支持时退回普通注册，下面再显式求值一次。
+    let mut params = json!({
+        "source": source,
+        "worldName": crate::cdp::ISOLATED_WORLD,
+        "runImmediately": true
+    });
     let registered = match client
         .page_call("Page.addScriptToEvaluateOnNewDocument", params.clone())
         .await
@@ -244,9 +250,9 @@ pub async fn ensure(
         }
     }?;
 
-    // 已加载的文档不会触发 onNewDocument，这里直接求值一次；
+    // 已加载的文档不会触发 onNewDocument，这里在引擎 isolated world 里直接求值一次；
     // 脚本自带幂等标记，重复注入只会在第一行返回。
-    client.evaluate(&source).await?;
+    client.evaluate_isolated(&source).await?;
 
     Ok(registered
         .get("identifier")
@@ -264,7 +270,7 @@ pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
         serde_json::to_string(opts.scope.as_str())?,
         opts.diff
     );
-    let value = client.evaluate(&js).await?;
+    let value = client.evaluate_isolated(&js).await?;
     if value.is_null() {
         return Err(crate::error::AbError::other(
             "快照脚本没有返回结果（页面里可能没有注入成功，请重试）",
@@ -496,7 +502,7 @@ async fn enrich_frames(client: &CdpClient, snap: &mut Snapshot) -> Result<()> {
         "window.__ab.renderMerged({})",
         serde_json::to_string(&payload)?
     );
-    let text = client.evaluate(&js).await?;
+    let text = client.evaluate_isolated(&js).await?;
     if let Some(t) = text.as_str() {
         snap.text = t.to_string();
     }
@@ -541,12 +547,16 @@ async fn closed_shadow_hosts(client: &CdpClient, stats: &Value) -> Vec<(u32, Str
     if let Some(root) = doc.get("root") {
         collect_closed_hosts(root, &mut hosts);
     }
+    // closed shadow host 的 ref 要问引擎（window.__ab.refOf），而引擎在 isolated world：
+    // 解析节点时带上引擎上下文 id，拿到的 objectId 就属于那个 world。
+    let ctx = client.isolated_context().await.unwrap_or(-1);
     let mut out = Vec::new();
     for backend in hosts {
-        let resolved = match client
-            .page_call("DOM.resolveNode", json!({ "backendNodeId": backend }))
-            .await
-        {
+        let mut resolve_params = json!({ "backendNodeId": backend });
+        if ctx >= 0 {
+            resolve_params["executionContextId"] = json!(ctx);
+        }
+        let resolved = match client.page_call("DOM.resolveNode", resolve_params).await {
             Ok(v) => v,
             Err(_) => continue,
         };
@@ -601,7 +611,7 @@ pub async fn invalidate(client: &CdpClient, reason: &str) -> Result<()> {
         "window.__ab && window.__ab.invalidate({})",
         serde_json::to_string(reason)?
     );
-    client.evaluate(&js).await?;
+    client.evaluate_isolated(&js).await?;
     Ok(())
 }
 

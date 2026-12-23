@@ -588,9 +588,10 @@ impl Session {
     /// 因为「CLI 进程 → 新 CDP 会话」意味着上一次的注册往往已随会话销毁。
     pub async fn ensure_snapshot(&mut self) -> Result<()> {
         // 当前文档里已经有引擎就直接用（省掉一次重注入，也保住已有 ref 号）。
+        // 引擎在 isolated world：探针也必须去那个 world 里问（页面主世界的 __ab 是 undefined）。
         let installed = self
             .client
-            .evaluate("!!(window.__ab && window.__ab.v>=2)")
+            .evaluate_isolated("!!(window.__ab && window.__ab.v>=2)")
             .await?
             .as_bool()
             .unwrap_or(false);
