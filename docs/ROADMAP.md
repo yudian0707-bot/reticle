@@ -1,0 +1,103 @@
+# reticle 更新 / 升级路线（2026-12-23 制定）
+
+> 依据：
+> - `scratch/team-review-2026-12-23/researcher-recheck.md` —— 调研专员 2026-12-23 生态复查（一手数据：gh api / release / 规范仓库）
+> - `scratch/team-review-2026-12-22/developer-audit.md` —— 代码审计（P0/P1/P2）
+> - `docs/MAINTENANCE.md` —— 日常维护 / 维修清单
+>
+> 原则：**一个版本只装能在一个版本内验收完的东西**；每条判据都写成可执行命令，不写「功能正常」。
+
+## 0. 版本策略
+
+- 语义化：minor = 新能力；patch = 只修 bug / 文档 / 依赖。
+- 节奏：2–4 周一个 minor，跟着维护巡检推进；不追生态版本号（MCP 规范已稳定在 `2026-07-28`）。
+- **发出去不改**：tag 与 Release 资产不覆盖，要改就发下一个 patch（见 MAINTENANCE §5）。
+- 每个版本发布前必须过 §4 发布门禁。
+
+## 1. 0.4.0 —— 宿主端「看得见、点得到、验得过」
+
+| # | 项 | 成本 | 结项判据（一句话） |
+|---|---|---|---|
+| 1 | **MCP 合规底座 + Streamable HTTP** | 中（5–7 天） | 官方 conformance 套件对 `POST /mcp` 在 `2026-07-28` 下全绿（或剩余项进 `--expected-failures` 并在 CHANGELOG 列明） |
+| 2 | **observe v2**（`network` / `console` / `errors` + 请求详情 + retention + `--har`） | 中（3–5 天） | fixture 页 1×200 / 1×404 / 1×abort，`network --json` 出 3 条且 404/abort 各带原因；灌 1500 条后 `--count` ≤ 1000 |
+| 3 | **WebMCP 读端**（`webmcp list` / `invoke` + snapshot 公告 + 闸门） | 小–中（3–5 天） | polyfill 页注册 2 个工具可列可调；跨源标 `cross-origin` 且越 allowlist 被拦（退出码 5） |
+| 尾 | 维护尾巴：依赖去重 + `docs/build-chromium.md` | 小 | `cargo tree -d` 无 tungstenite 重复；`docs/build-chromium.md` 存在且被日检引用 |
+
+### 1.1 为什么是这三项
+
+- 三项**共用一条验收链**：HTTP 传输 → 官方 conformance → 宿主可见性；都是「补深度」而不是开新战场。
+- observe 是我们已经跑通的通道（v0.3.0 的 `observe.rs` + `docs/protocol.md` 契约 + serve 转发），续做边际成本最低；竞品已把「请求级可观测」当首页卖点。
+- MCP 规范已静（draft 仅 2 条小改），目标不会再被追着改；且官方 conformance 套件只测 HTTP 端点 → Streamable HTTP 从「可选」变成「合规前置」。
+- WebMCP 在本机 Chrome 159 的 `chrome.dll` 里已实证存在（`modelContext` + `enable-webmcp-testing` + 4 个特性串），不必等浏览器；API 已改为 `document.modelContext → ToolManager`（`registerTool` / `getTools` / `execute` / `ontoolchange`）。
+
+### 1.2 各条验收（照抄执行）
+
+**① MCP 底座 + HTTP**
+1. `npx @modelcontextprotocol/conformance server --url http://127.0.0.1:<p>/mcp --spec-version 2026-07-28` 全绿（或剩余项写进 `--expected-failures`）。
+2. `npx @modelcontextprotocol/inspector` 连 stdio：20 个工具全部带 `annotations`，`snapshot` / `url` / `title` 标 `readOnlyHint: true`。
+3. 双客户端回归：老客户端走 `initialize`（`2024-11-05`）能跑全部工具；新客户端不带握手直接 `tools/call` 也能跑通。
+4. 安全：`--token` 缺失/错误时 `POST /mcp` → 401；`--http` 未开时不监听端口。
+
+**② observe v2**
+1. fixture：一次点击触发 200 / 404 / abort → `reticle network --json` 3 条，失败项带 `failure` 原因；`reticle network <id>` 有头与耗时。
+2. 灌 1500 条后 `reticle network --count` ≤ 1000，进程 RSS 增长 < 30 MB。
+3. `reticle --observe click … --har out.har` 产出的 HAR 能被 Chrome DevTools Network 面板导入，条目数一致。
+4. `--observe` 关闭时 p50 不退化（基线：click CLI median 63 ms，见 CHANGELOG 0.3.0）。
+
+**③ WebMCP 读端**
+1. 用 `@w3c/webmcp-polyfill` 注册 2 个工具的页面 → `webmcp list` 出 2 条（含描述与 schema 摘要），`invoke` 返回结构化结果。
+2. 原生在位验证：带 `--enable-features=WebMCP` 启动时 `reticle evaluate "typeof document.modelContext"` 返回 `"object"`，不带时按降级路径。
+3. iframe 内注册的工具标 `cross-origin`；跨 allowlist 的 invoke 被拦（退出码 5）。
+4. 同一「查订单」任务：`invoke` 往返次数 ≤ 传统 snapshot+click 的 1/2（数字记进 `reports/`）。
+
+## 2. 0.5.0 —— 接管与反检测
+
+| # | 项 | 成本 | 结项判据 |
+|---|---|---|---|
+| 1 | **attach 用户自己的浏览器**（`connect <port|url|ws>` / `--cdp` / `--auto-connect`；Space 标 `mode=attached`） | 中（5–7 天） | `connect 9222` 后全命令通；`space reap --once` 对 attach 输出 `skip_attached` 且进程存活；`tab_locked` / `tab_gone` 可复现 |
+| 2 | **反检测收口**（高亮走 `Overlay.highlightNode`；`injected.js` / `stealth.js` 搬 isolated world） | Overlay 小（1–2 天）/ world 中–大（5–8 天） | `Object.keys(window).filter(k=>k.startsWith("__ab"))` 返回 `[]`；既有 fixture 的 `ref` 号逐字节一致；sannysoft / nowsecure 全绿 |
+| 3 | **MRTR 审批 + Skills over MCP** | 中（4–6 天） | 危险动作返回 `resultType: input_required`，补 `inputResponses` 重试可执行、不补仍退出码 5；`resources/list` 有 skill 且 digest 随版本变 |
+
+**为什么 attach 不塞 0.4.0**：Chrome 144+ 对远程调试会弹权限确认（≤20s，超时不叠弹窗），加上 `--pin-tab` 的 `tab_gone` / `tab_locked` 竞态；而且我们现在的 `space reap` 按 pid `taskkill /T /F`，attach 下会**杀错用户的浏览器**——这是不可逆失败模式，必须单独一个版本做真机取证。
+
+**为什么 world 迁移要带回归门禁**：ref 号、`seed`、`--diff` 基线都依赖注入脚本在主世界里的执行顺序；迁移后必须逐字节比对 fixture 输出。
+
+## 3. 观望清单（含重新评估的触发条件）
+
+| 项 | 为什么观望 | 什么时候回来看 |
+|---|---|---|
+| saved flows（录制回放） | 规范仍 experimental，月内改 7–8 处；我们还没有「重复任务」证据 | observe v2 落地，且出现 ≥3 条真实重复任务 |
+| Poppy（Personal Agent Protocol） | 生态极早期（协议仓 250★ 量级） | ≥3 个真实站点发布 `poppy.json` |
+| WebMCP 声明式 / continuations | explainer 12-16 / 12-18 连更，API 仍在改 | index.bs 进 CR 或 Chrome 去掉 flag |
+| attach 走浏览器扩展 | 可绕开权限弹窗，但要用户装扩展 | 0.5.0 落地后若「弹窗批准」成为主要摩擦 |
+| 多引擎（lightpanda / BiDi） | 我们的差异是「真 Chromium 指纹 + 注入式 snapshot」 | 同任务下便宜引擎能做到快 3× 且 snapshot 语义可用 |
+| network mock / route | 会提前背上「agent 能伪造响应」的安全议题 | observe v2 有基线，且先定义闸门 |
+
+## 4. 发布门禁（Release checklist）
+
+- [ ] `cargo fmt --check` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo test --workspace`
+- [ ] `tests/stress.sh` 全过（当前 93 项）
+- [ ] 本版本每项能力的验收判据逐条跑过（§1.2 / §2 对应节），数字记进 `reports/`
+- [ ] 版本号 bump（Cargo.toml / tauri.conf.json / installer.iss / README 安装包名）+ CHANGELOG 定稿
+- [ ] `installer/build.ps1 -All` 出 full + lite；`installer/sign.ps1` 签名
+- [ ] `.22` 上重打 zip（带内核）+ 拉回；`sha256sum` 生成 `dist/SHA256SUMS.txt`
+- [ ] `gh release create vX` 上传 6 个资产；`gh release view` 核对齐全
+- [ ] 本机装新 exe（`~/bin/reticle.exe` + `Programs\reticle`），`reticle --version` 对
+- [ ] 次日日检确认 `state.json.last_tag` 已更新
+
+## 5. 依赖与内核节奏
+
+**依赖（月度）**
+- `cargo update --dry-run` 看可更新数；`cargo tree -d` 看重复版本。
+- 去重目标：`tokio-tungstenite` 0.24 → 0.29/0.30（树里现在两份）；`rusqlite` 0.31 → 0.44、`jsonschema` 0.33 → 0.67 单独排期（API 多次重构）。
+- 近 40 条 RustSec 公告逐条比对：**当前无一条命中我们的依赖**；每月复查一次。
+
+**内核（季度 / 触发式）**
+- 触发条件：宿主 Chrome 大版本差 ≥2、或 Chromium 出高危安全版本、或 `stress.sh` 在宿主新内核上失败。
+- 重编流程见 `docs/build-chromium.md`；构建在 `.22`（1 号电脑）上跑，约 5.5 小时。
+
+## 6. 与维护计划的关系
+
+- **本文件 = 升级（做什么、什么时候做、怎么算做完）**；
+- `docs/MAINTENANCE.md` = 维护与维修（每天/每月/每季度查什么、坏了怎么修）。
+- 日检只读：发现需要升级/维修的，写进 `state.json.pending_actions`，按本文件排期；不在巡检里改代码。

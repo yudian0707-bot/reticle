@@ -7,7 +7,7 @@ tmp/
 scratch/
 
 # tauri-build 自动生成的 schema（构建产物，不入库）
-crates/ab-gui/gen/
+crates/reticle-gui/gen/
 
 # 本地打包产物（发布走 GitHub Releases，不入库）
 dist/

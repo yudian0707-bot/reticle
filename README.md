@@ -279,6 +279,9 @@ skills/          agent Skill definition
 
 - [`docs/protocol.md`](docs/protocol.md) — tool contract: CLI + MCP + exit codes + approval semantics
 - [`docs/compare-ego-lite.md`](docs/compare-ego-lite.md) — comparison with ego(lite)
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — update / upgrade plan (0.4.0, 0.5.0, watchlist, release gate)
+- [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md) — maintenance & repair runbook (daily/monthly/quarterly)
+- [`docs/build-chromium.md`](docs/build-chromium.md) — how the bundled Chromium kernel is built
 - [`CHANGELOG.md`](CHANGELOG.md)
 
 ## License

@@ -14,6 +14,8 @@
 
 ## 2. 每天执行清单（cron 每次照这个跑）
 
+> 旧称「每周执行清单」；2026-12-21 起节奏改为每天，内容不变。
+
 ### A. 日常维护（只读检查）
 1. `git -C D:\本地项目\agent-browser status --short` 有未提交改动 → 记 ⚠️（可能是上次改到一半）。
 2. `git log --oneline -5` + `git tag -l`：最新 commit 是否都有 tag；`Cargo.toml` 的 version 与最新 tag 是否一致（不一致记 ⚠️）。
@@ -57,7 +59,7 @@
 |---|---|---|
 | 每天 09:30 | 上面 A+B（只读巡检）+ 报告 + state | cron `reticle 日检` |
 | 每月 1 号（或手动） | `cargo update` + 重跑 CI + 若宿主 Chrome 变了跑一次 stress.sh | 我手动 |
-| 发版前 | 全量：cargo test + clippy + stress.sh 85 条 + 安装包装/卸 + 冒烟 | 我手动 |
+| 发版前 | 全量：cargo test + clippy + stress.sh 93 条 + 安装包装/卸 + 冒烟 | 我手动 |
 | 每季度 | 评估是否重编 Chromium 内核（`docs/build-chromium.md`） | 我 + 你拍板 |
 
 ## 5. 升级维护原则
@@ -67,3 +69,44 @@
 - **契约优先**：`docs/protocol.md` 是唯一契约；改 CLI flag / `--json` shape / MCP 工具 schema 必须同步改 doc + 测试。
 - **内核双轨**：宿主 Chrome 变了先跑 `stress.sh` 看兼容；不兼容再动 `reticle-core::cdp`。
 - **技术债**：`agent/mod.rs` 里与 `cmd.rs` 重复的旧 `guard_after` 路径（待删）、`docs/ref-egolite.md` 800 行调研挪 `docs/notes/`。
+
+
+## 6. 月度 / 季度执行清单
+
+> 日检只读；下面这些「要动东西」的检查按节奏手动或由月检 cron 做。
+> 「做什么」按 `docs/ROADMAP.md` 排期，本文件只描述检查项。
+
+### 月度（每月 1 号）
+
+1. `cargo update --dry-run` 记录可更新数；`cargo tree -d` 记录重复版本
+   （当前目标：`tokio-tungstenite` 树里只剩一份）。
+2. 依赖升级只做「patch 级 + CI 绿」的；minor 升级单独开分支并跑 `tests/stress.sh`。
+3. 对照 `docs/ROADMAP.md` §5：`rusqlite` 0.31→0.44、`jsonschema` 0.33→0.67 是否该排期。
+4. 宿主 Chrome 目录名 vs 内核版本（`docs/build-chromium.md`）：差 ≥2 个大版本 →
+   写 `state.json.pending_actions`「重编内核」。
+5. 写 `~/.config/alma/reticle-maint/monthly-YYYY-MM.md`：可更新数、重复依赖、Chrome/内核版本、建议动作。
+
+### 季度
+
+1. 按 `docs/build-chromium.md` §0 的触发条件评估是否重编内核。
+2. 复查 `docs/ROADMAP.md` §3 观望清单的「重新评估触发条件」是否已满足。
+3. 跑一次干净机器安装包全流程：装 → 用自带内核开 example.com → 卸。
+
+## 7. 维修手册（症状 → 处理）
+
+| 症状 | 先查 | 处理 |
+|---|---|---|
+| CI 红 | `gh run view <id> --log-failed` 第一段 error | 本地复现 → 修 → 补一条 stress 断言 |
+| Release 资产缺失 / hash 不符 | `gh release view --json assets` + `dist/SHA256SUMS.txt` | 重新上传缺的资产，不覆盖同版本其它资产 |
+| 安装包报 14001 | `kernel\` 里是否缺 `*.manifest` | 见 `docs/build-chromium.md` §8 |
+| `Sandbox cannot access executable` | `kernel\` 的 `S-1-15-2-1` ACL | `icacls kernel /grant *S-1-15-2-1:(OI)(CI)(RX) /T /Q` |
+| 内核起不来（exit 3） | `reticle doctor`、端口占用、profile 锁 | `space close --purge` 重开；或换 `--space` 换端口段 |
+| `space reap` 杀错 attach 的浏览器 | `SpaceState.mode` | 0.5.0 前不提供 attach；见 `docs/ROADMAP.md` §2 |
+| MCP 宿主里工具连不上 | `claude mcp list` / `reticle mcp --list` | 用绝对 exe 路径重配，宿主重启后再生效 |
+| 巡检连续 ⚠️ | `state.json.pending_actions` | 连续 3 天未处理标 🔴，按 ROADMAP 排期 |
+
+## 8. 相关文档
+
+- `docs/ROADMAP.md` —— 升级路线（0.4.0 / 0.5.0 / 观望项 / 发布门禁）
+- `docs/build-chromium.md` —— 自编内核配方与验收（本文件 §2 B.10 引用）
+- `docs/protocol.md` —— CLI / MCP 契约（改行为必须同步）
