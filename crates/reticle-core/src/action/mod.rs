@@ -634,6 +634,34 @@ pub async fn click(
     })
 }
 
+/// 只做「危险动作」判定，**不点击**（MCP 的 MRTR 第一轮用）。
+///
+/// 与 [`click`] 共用同一份探针：元素不可见 / 被遮挡 / 不存在时照样报错（语义与点击一致），
+/// 省得「审批问了一个点不了的元素」。返回 `(danger, danger_reason)`。
+pub async fn probe_danger(
+    client: &CdpClient,
+    target: &Target,
+    expect_doc: Option<&str>,
+) -> Result<(bool, String)> {
+    let probe = client
+        .evaluate_isolated(&with_target(CLICK_PROBE_JS, target, expect_doc))
+        .await?;
+    if probe.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&probe, "click", target));
+    }
+    Ok((
+        probe
+            .get("danger")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        probe
+            .get("danger_reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    ))
+}
+
 /// 危险动作闸门：probe 已经带了 `danger` / `danger_reason`，这里按 `approval` 决定
 /// 放行 / 拒绝（退出码 5）/ 交 GUI 审批（60 s 超时按拒绝）。返回 `(danger, 原因)`。
 ///

@@ -212,8 +212,13 @@ fn raw_tools() -> Vec<Value> {
 pub const PROTOCOL_LATEST: &str = "2026-07-28";
 /// 支持的版本（新的在前）；老客户端按自己那份协商。
 pub const SUPPORTED_VERSIONS: [&str; 3] = ["2026-07-28", "2025-11-25", "2024-11-05"];
-/// 暴露给宿主的 skill resource。
+/// 暴露给宿主的 skill resource（0.4.0 的旧 URI，继续可读）。
 pub const SKILL_URI: &str = "reticle://skill/SKILL.md";
+/// SEP-2640（Skills over MCP）要求的 manifest URI：`skill://<skill-path>/SKILL.md`。
+/// 最后一段（`reticle`）必须等于 SKILL.md frontmatter 里的 `name`。
+pub const SKILL_MANIFEST_URI: &str = "skill://reticle/SKILL.md";
+/// Skills 扩展 id（`capabilities.extensions` 里的键）。
+pub const SKILLS_EXTENSION_ID: &str = "io.modelcontextprotocol/skills";
 
 const INSTRUCTIONS: &str = "reticle 是给 AI agent 用的浏览器外壳：open 打开页面，snapshot 拿带 ref 的紧凑结构，click/type 等动作按 ref 执行；每个 Space 是独立的内核进程与 profile。";
 
@@ -235,6 +240,9 @@ pub fn capabilities() -> Value {
         "tools": {"listChanged": false},
         "resources": {"subscribe": false, "listChanged": false},
         "prompts": {"listChanged": false},
+        // SEP-2640：声明 skills 扩展（值必须是 settings 对象；声明了就必须实现
+        // skills/list + skills/get，且必须同时声明 resources）。
+        "extensions": {SKILLS_EXTENSION_ID: {}},
     })
 }
 
@@ -276,33 +284,147 @@ fn annotate(mut tool: Value) -> Value {
 
 /// 全部工具定义（带 2026-07-28 注解）。
 pub fn tools() -> Vec<Value> {
-    raw_tools().into_iter().map(annotate).collect()
+    let mut out: Vec<Value> = raw_tools().into_iter().map(annotate).collect();
+    // conformance 夹具默认不注册（生产工具表仍是 20 个）。
+    if crate::mcp_mrtr::fixtures_enabled() {
+        out.extend(crate::mcp_mrtr::fixture_tools());
+    }
+    out
 }
 
-/// 对外暴露的 resources（当前只有 agent skill）。
+/// `prompts/list` 的返回（默认空；夹具开关打开时带一个 conformance 提示词）。
+pub fn prompts() -> Vec<Value> {
+    if crate::mcp_mrtr::fixtures_enabled() {
+        return crate::mcp_mrtr::fixture_prompts();
+    }
+    Vec::new()
+}
+
+/// 对外暴露的 resources（agent skill：SEP-2640 的 `skill://` + 0.4.0 的旧 URI）。
 pub fn resources() -> Vec<Value> {
-    vec![json!({
-        "uri": SKILL_URI,
-        "name": "reticle skill",
-        "title": "reticle agent skill",
-        "description": "怎么用 reticle 的 CLI / MCP 工具（与仓库 skills/reticle/SKILL.md 一致）",
-        "mimeType": "text/markdown",
-        "size": SKILL_TEXT.len(),
-        "annotations": {"audience": ["assistant"], "priority": 0.8},
-    })]
+    let front = skill_frontmatter();
+    let name = front
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("reticle");
+    let description = front
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    vec![
+        json!({
+            "uri": SKILL_MANIFEST_URI,
+            "name": name,
+            "title": "reticle agent skill",
+            "description": description,
+            "mimeType": "text/markdown",
+            "size": SKILL_TEXT.len(),
+            "annotations": {"audience": ["assistant"], "priority": 0.8},
+        }),
+        // 0.4.0 的旧 URI：继续可读（老宿主缓存过它），也不再新增依赖。
+        json!({
+            "uri": SKILL_URI,
+            "name": "reticle skill (legacy)",
+            "title": "reticle agent skill",
+            "description": "怎么用 reticle 的 CLI / MCP 工具（与仓库 skills/reticle/SKILL.md 一致）",
+            "mimeType": "text/markdown",
+            "size": SKILL_TEXT.len(),
+            "annotations": {"audience": ["assistant"], "priority": 0.8},
+        }),
+    ]
 }
 
 /// `resources/read` 的结果；不认识的 URI 返回 None。
 pub fn read_resource(uri: &str) -> Option<Value> {
-    if uri != SKILL_URI {
+    if uri != SKILL_URI && uri != SKILL_MANIFEST_URI {
         return None;
     }
     Some(json!({
         "contents": [{
-            "uri": SKILL_URI,
+            "uri": uri,
             "mimeType": "text/markdown",
             "text": SKILL_TEXT,
         }],
+        "resultType": "complete",
+        "cacheScope": "public",
+        "ttlMs": 60_000,
+    }))
+}
+
+/// 解析 SKILL.md 的 YAML frontmatter（我们只有一个 skill、字段都是标量）。
+///
+/// 手解析是为了不引入 serde_yaml；解析结果必须与 YAML 逐字一致（conformance 会
+/// 把 `skills/list` 的 frontmatter 与 `resources/read` 拿到的 SKILL.md 解析结果深比较）。
+fn skill_frontmatter() -> Value {
+    let mut map = serde_json::Map::new();
+    let mut in_front = false;
+    for line in SKILL_TEXT.lines() {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            if in_front {
+                break;
+            }
+            in_front = true;
+            continue;
+        }
+        if !in_front {
+            continue;
+        }
+        if let Some((key, value)) = trimmed.split_once(':') {
+            let mut value = value.trim().to_string();
+            let quoted = value.len() >= 2
+                && ((value.starts_with('"') && value.ends_with('"'))
+                    || (value.starts_with('\'') && value.ends_with('\'')));
+            if quoted {
+                value = value[1..value.len() - 1].to_string();
+            }
+            map.insert(key.trim().to_string(), Value::String(value));
+        }
+    }
+    Value::Object(map)
+}
+
+/// sha256 的 64 位小写十六进制（SEP-2640 的 digest 格式）。
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// 单个 skill 的 manifest：`uri` + `frontmatter` + `resources`（每文件恰好一次）。
+fn skill_entry() -> Value {
+    json!({
+        "uri": SKILL_MANIFEST_URI,
+        "frontmatter": skill_frontmatter(),
+        "resources": [{
+            "uri": SKILL_MANIFEST_URI,
+            "digest": format!("sha256:{}", sha256_hex(SKILL_TEXT.as_bytes())),
+            "size": SKILL_TEXT.len(),
+        }],
+    })
+}
+
+/// `skills/list`（SEP-2640）：分页 + 可缓存结果。
+pub fn skills_list_result() -> Value {
+    json!({
+        "skills": [skill_entry()],
+        "resultType": "complete",
+        "cacheScope": "public",
+        "ttlMs": 60_000,
+    })
+}
+
+/// `skills/get`（SEP-2640）：只认 SKILL.md 的 manifest URI，其它返回 None（调用方回 -32602）。
+pub fn skills_get_result(uri: &str) -> Option<Value> {
+    if uri != SKILL_MANIFEST_URI {
+        return None;
+    }
+    Some(json!({
+        "skill": skill_entry(),
         "resultType": "complete",
         "cacheScope": "public",
         "ttlMs": 60_000,
@@ -474,12 +596,40 @@ pub async fn serve(space: String, launch: LaunchOptions, policy: Policy) -> Resu
             "prompts/list" => rpc_ok(
                 id,
                 json!({
-                    "prompts": [],
+                    "prompts": prompts(),
                     "resultType": "complete",
                     "cacheScope": "public",
                     "ttlMs": 60_000,
                 }),
             ),
+            "prompts/get" => {
+                let params = request.get("params").cloned().unwrap_or(Value::Null);
+                match crate::mcp_mrtr::fixture_prompt_get(&params, &id) {
+                    Some(response) => response,
+                    None => rpc_error(
+                        id,
+                        -32602,
+                        format!(
+                            "未知 prompt: {}",
+                            params
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                        ),
+                    ),
+                }
+            }
+            "skills/list" => rpc_ok(id, skills_list_result()),
+            "skills/get" => {
+                let uri = request
+                    .pointer("/params/uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                match skills_get_result(uri) {
+                    Some(result) => rpc_ok(id, result),
+                    None => rpc_error(id, -32602, format!("未知 skill: {uri}")),
+                }
+            }
             "resources/templates/list" => rpc_ok(
                 id,
                 json!({
@@ -504,7 +654,7 @@ async fn write_line<W: AsyncWriteExt + Unpin>(out: &mut W, value: &Value) -> Res
     Ok(())
 }
 
-fn rpc_ok(id: Value, result: Value) -> Value {
+pub(crate) fn rpc_ok(id: Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": with_server_meta(result)})
 }
 
@@ -524,11 +674,11 @@ fn with_server_meta(mut result: Value) -> Value {
     result
 }
 
-fn rpc_error(id: Value, code: i64, message: String) -> Value {
+pub(crate) fn rpc_error(id: Value, code: i64, message: String) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn tool_error(err: &AbError) -> Value {
+pub(crate) fn tool_error(err: &AbError) -> Value {
     let body = json!({
         "ok": false,
         "error": err.to_string(),
@@ -597,6 +747,79 @@ fn approval_of(args: &Value) -> Approval {
     }
 }
 
+/// click / dblclick 的审批闸门（MRTR）结果。
+enum Gated {
+    /// 这一轮不执行动作：直接把这条完整的 JSON-RPC 响应发出去
+    /// （第一轮 `input_required`，或审批被拒的 blocked 结果）。
+    Respond(Value),
+    /// 放行：调用方用 `Approval::Auto` 真正执行。
+    Execute,
+}
+
+/// 危险动作的 MRTR 闸门。
+///
+/// - 不危险：直接放行（不用审批）；
+/// - 第一轮（没有 `inputResponses`）：客户端声明了 elicitation 就回 `input_required`
+///   + HMAC `requestState`；没声明就按「未批准」回 blocked（退出码 5，不发它不支持的请求）；
+/// - 第二轮：必须原样回显 `requestState`，验签 + 有效期 + 动作一致；`approve:true` 才放行。
+async fn gate_action(
+    id: &Value,
+    params: &Value,
+    tool: &str,
+    target: &str,
+    ctx: &agent::Ctx,
+) -> Result<Gated> {
+    let (danger, reason) = agent::click_danger(ctx, target).await?;
+    if !danger {
+        return Ok(Gated::Execute);
+    }
+    if let Some(responses) = params.get("inputResponses") {
+        let Some(state) = params.get("requestState").and_then(Value::as_str) else {
+            return Ok(Gated::Respond(rpc_error(
+                id.clone(),
+                -32602,
+                "缺少 requestState（审批状态必须原样回显）".to_string(),
+            )));
+        };
+        if let Err(e) = crate::mcp_mrtr::verify_click_state(state, tool, target) {
+            return Ok(Gated::Respond(rpc_error(
+                id.clone(),
+                -32602,
+                format!("requestState 校验失败: {e}"),
+            )));
+        }
+        if crate::mcp_mrtr::approval_accepted(responses, "approval") {
+            return Ok(Gated::Execute);
+        }
+        let denied =
+            crate::mcp_mrtr::approval_denied(&format!("{tool} {target} 未获批准（{reason}）"));
+        return Ok(Gated::Respond(rpc_ok(id.clone(), denied)));
+    }
+    let caps = crate::mcp_mrtr::client_capabilities(params);
+    if !crate::mcp_mrtr::has_capability(&caps, "elicitation") {
+        // 客户端不会 elicitation：不发它不支持的请求，退回「未批准」语义。
+        let denied =
+            crate::mcp_mrtr::approval_denied(&format!("{tool} {target} 需要批准（{reason}）"));
+        return Ok(Gated::Respond(rpc_ok(id.clone(), denied)));
+    }
+    let state = match crate::mcp_mrtr::new_click_state(tool, target) {
+        Ok(state) => state,
+        Err(e) => {
+            return Ok(Gated::Respond(rpc_error(
+                id.clone(),
+                -32603,
+                format!("生成 requestState 失败: {e}"),
+            )))
+        }
+    };
+    let message = format!("reticle: {tool} {target} 需要批准（{reason}）");
+    let result = crate::mcp_mrtr::input_required_with_state(
+        &json!({"approval": crate::mcp_mrtr::approval_request(&message)}),
+        &state,
+    );
+    Ok(Gated::Respond(rpc_ok(id.clone(), result)))
+}
+
 async fn call_tool(
     default_space: &str,
     launch: &LaunchOptions,
@@ -614,6 +837,12 @@ async fn call_tool(
         .unwrap_or_else(|| json!({}));
     if !args.is_object() {
         return rpc_error(id, -32602, "arguments 必须是 JSON 对象".to_string());
+    }
+    // 官方 conformance 夹具（默认不注册；只有 RETICLE_MCP_TEST_FIXTURES=1 才走到）
+    if crate::mcp_mrtr::fixtures_enabled() {
+        if let Some(response) = crate::mcp_mrtr::fixture_call(name, params, &id) {
+            return response;
+        }
     }
     let space = arg_str(&args, "space").unwrap_or(default_space).to_string();
     let ctx = agent::Ctx::new(space, launch.clone(), policy.clone());
@@ -645,7 +874,19 @@ async fn call_tool(
         }
         "click" => match arg_str(&args, "target") {
             Some(target) => {
-                agent::click(&ctx, target, arg_bool(&args, "diff"), approval_of(&args)).await
+                let diff = arg_bool(&args, "diff");
+                let approval = approval_of(&args);
+                if approval == Approval::Auto {
+                    agent::click(&ctx, target, diff, Approval::Auto).await
+                } else {
+                    match gate_action(&id, params, "click", target, &ctx).await {
+                        Ok(Gated::Execute) => {
+                            agent::click(&ctx, target, diff, Approval::Auto).await
+                        }
+                        Ok(Gated::Respond(response)) => return response,
+                        Err(e) => Err(e),
+                    }
+                }
             }
             None => Err(AbError::BadArg("click 缺少 target".to_string())),
         },
@@ -734,15 +975,35 @@ async fn call_tool(
         },
         "dblclick" => match arg_str(&args, "target") {
             Some(target) => {
-                agent::exec_op(
-                    &ctx,
-                    CmdOp::DblClick {
-                        target: target.to_string(),
-                        diff: arg_bool(&args, "diff"),
-                    },
-                    approval_of(&args),
-                )
-                .await
+                let approval = approval_of(&args);
+                if approval == Approval::Auto {
+                    agent::exec_op(
+                        &ctx,
+                        CmdOp::DblClick {
+                            target: target.to_string(),
+                            diff: arg_bool(&args, "diff"),
+                        },
+                        Approval::Auto,
+                    )
+                    .await
+                } else {
+                    let diff = arg_bool(&args, "diff");
+                    match gate_action(&id, params, "dblclick", target, &ctx).await {
+                        Ok(Gated::Execute) => {
+                            agent::exec_op(
+                                &ctx,
+                                CmdOp::DblClick {
+                                    target: target.to_string(),
+                                    diff,
+                                },
+                                Approval::Auto,
+                            )
+                            .await
+                        }
+                        Ok(Gated::Respond(response)) => return response,
+                        Err(e) => Err(e),
+                    }
+                }
             }
             None => Err(AbError::BadArg("dblclick 缺少 target".to_string())),
         },
@@ -1081,12 +1342,44 @@ async fn http_mcp(
         "prompts/list" => rpc_ok(
             id,
             json!({
-                "prompts": [],
+                "prompts": prompts(),
                 "resultType": "complete",
                 "cacheScope": "public",
                 "ttlMs": 60_000,
             }),
         ),
+        "prompts/get" => {
+            let params = request.get("params").cloned().unwrap_or(Value::Null);
+            match crate::mcp_mrtr::fixture_prompt_get(&params, &id) {
+                Some(response) => return json_ok(response),
+                None => {
+                    return json_error(
+                        StatusCode::BAD_REQUEST,
+                        id,
+                        -32602,
+                        "未知 prompt".to_string(),
+                    )
+                }
+            }
+        }
+        "skills/list" => rpc_ok(id, skills_list_result()),
+        "skills/get" => {
+            let uri = request
+                .pointer("/params/uri")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match skills_get_result(uri) {
+                Some(result) => rpc_ok(id, result),
+                None => {
+                    return json_error(
+                        StatusCode::BAD_REQUEST,
+                        id,
+                        -32602,
+                        format!("未知 skill: {uri}"),
+                    )
+                }
+            }
+        }
         "resources/templates/list" => rpc_ok(
             id,
             json!({
@@ -1271,15 +1564,40 @@ mod protocol_tests {
 
     #[test]
     fn resources_expose_the_skill() {
-        assert_eq!(resources().len(), 1);
-        let read = read_resource(SKILL_URI).expect("skill resource 应该能读");
-        assert_eq!(read["resultType"], json!("complete"));
-        assert_eq!(read["contents"][0]["mimeType"], json!("text/markdown"));
-        assert!(read["contents"][0]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("reticle"));
+        // SEP-2640 的 skill:// manifest + 0.4.0 的旧 URI 各一条。
+        assert_eq!(resources().len(), 2);
+        for uri in [SKILL_URI, SKILL_MANIFEST_URI] {
+            let read = read_resource(uri).expect("skill resource 应该能读");
+            assert_eq!(read["resultType"], json!("complete"));
+            assert_eq!(read["contents"][0]["mimeType"], json!("text/markdown"));
+            assert!(read["contents"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("reticle"));
+        }
         assert!(read_resource("reticle://nope").is_none());
+    }
+
+    #[test]
+    fn skills_list_and_get_follow_sep2640() {
+        let list = skills_list_result();
+        assert_eq!(list["resultType"], json!("complete"));
+        assert!(list["ttlMs"].as_u64().unwrap_or(0) > 0);
+        let skill = &list["skills"][0];
+        assert_eq!(skill["uri"], json!(SKILL_MANIFEST_URI));
+        assert_eq!(skill["frontmatter"]["name"], json!("reticle"));
+        let digest = skill["resources"][0]["digest"].as_str().unwrap_or_default();
+        assert!(digest.starts_with("sha256:"), "{digest}");
+        assert_eq!(digest.len(), "sha256:".len() + 64);
+        assert_eq!(
+            skill["resources"][0]["size"].as_u64().unwrap_or(0),
+            SKILL_TEXT.len() as u64
+        );
+
+        let got = skills_get_result(SKILL_MANIFEST_URI).expect("manifest 应该能 get");
+        assert_eq!(got["skill"]["uri"], json!(SKILL_MANIFEST_URI));
+        assert!(got.get("nextCursor").is_none());
+        assert!(skills_get_result("skill://nope/SKILL.md").is_none());
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 mod cli;
 mod mcp;
+mod mcp_mrtr;
 mod remote;
 mod testserver;
 

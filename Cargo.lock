@@ -2981,11 +2981,14 @@ name = "reticle-cli"
 version = "0.4.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "clap",
+ "getrandom 0.3.4",
  "jsonschema",
  "reticle-api",
  "reticle-core",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
 ]

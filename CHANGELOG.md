@@ -49,6 +49,27 @@ All notable changes to this project are documented here.
 - `tests/isolated-world.sh` — 13 项新行为门禁（主世界看不到引擎 / 投毒页免疫 / seed 跨文档 /
   动作照常 / highlight 零注入）；`tests/iw-golden.sh` — 8 张 fixture 对 v0.4.0 金标逐字节对拍 16 项。
 
+### Added — MRTR 审批 + Skills over MCP（MCP `2026-07-28`）
+
+- **MRTR（SEP-2322）**：`click` / `dblclick` 命中危险动作、且客户端在
+  `params._meta.io.modelcontextprotocol/clientCapabilities` 里声明了 `elicitation` 时：
+  第 1 轮返回 `resultType:"input_required"` + `inputRequests.approval`（`elicitation/create`
+  表单）+ HMAC `requestState`（`<RETICLE_HOME>/approval.key`，TTL 120 秒）；客户端带
+  `inputResponses.approval` + 原样 `requestState`、用新的 JSON-RPC id 重试 → 执行。
+  `decline`/`cancel` → 不执行且回 blocked（`exit_code:5`）；篡改/过期/换 target 重放 → `-32602`。
+  客户端没声明 `elicitation` → 不发 inputRequests，直接 blocked（老客户端语义不变）；
+  `approve:true` 仍可一次性跳过审批。
+- **Skills over MCP（SEP-2640）**：capabilities 声明 `resources` +
+  `extensions["io.modelcontextprotocol/skills"]`；新增 `skills/list`（分页 + 可缓存）与
+  `skills/get`（未知 URI → `-32602`）；manifest 为 `skill://reticle/SKILL.md`，`frontmatter` 与
+  SKILL.md 逐字一致，`resources` 带 `sha256:` digest 与 size（改 SKILL.md 重新构建后跟着变）。
+  `resources/list` / `resources/read` 同时支持 `skill://` 与 0.4.0 的 `reticle://skill/SKILL.md`。
+- **conformance 夹具**：`RETICLE_MCP_TEST_FIXTURES=1` 时注册 8 个 `test_input_required_result_*`
+  工具 + 1 个 `test_input_required_result_prompt`（默认工具表仍是 20 个）。
+- `tests/mcp-mrtr.sh` — 40 项冒烟（MRTR 两轮 / 篡改 / 拒绝 / 兼容路径 / skills digest /
+  夹具 / 工具表计数）。官方 conformance：98 passed / 15 failed（0.4.0 基线 77/25；
+  14 个 `input-required-result-*` 全绿；skills enumeration 32/32、manifest 6/6）。
+
 ## 0.4.0 — 2026-12-23
 
 ### Added

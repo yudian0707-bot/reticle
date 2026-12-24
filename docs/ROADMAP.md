@@ -56,7 +56,7 @@
 |---|---|---|---|
 | 1 | **attach 用户自己的浏览器**（`connect <port|url|ws>` / `--cdp` / `--auto-connect`；Space 标 `mode=attached`）✅ 已交付（`reports/0.5.0-attach.md`，`tests/attach.sh` 93 项） | 中（5–7 天） | `connect 9222` 后全命令通；`space reap --once` 对 attach 输出 `skip_attached` 且进程存活；`tab_locked` / `tab_gone` 可复现 |
 | 2 | **反检测收口**（高亮走 `Overlay.highlightNode`；`injected.js` / `stealth.js` 搬 isolated world）✅ 已实现（2026-12-23：`tests/iw-golden.sh` 16/16、`tests/isolated-world.sh` 13/13、`reticle highlight`；sannysoft / nowsecure 由 evaluator 复核） | Overlay 小（1–2 天）/ world 中–大（5–8 天） | `Object.keys(window).filter(k=>k.startsWith("__ab"))` 返回 `[]`；既有 fixture 的 `ref` 号逐字节一致；sannysoft / nowsecure 全绿 |
-| 3 | **MRTR 审批 + Skills over MCP** | 中（4–6 天） | 危险动作返回 `resultType: input_required`，补 `inputResponses` 重试可执行、不补仍退出码 5；`resources/list` 有 skill 且 digest 随版本变 |
+| 3 | **MRTR 审批 + Skills over MCP** ✅ 已实现（2026-12-24：`tests/mcp-mrtr.sh` 40 项；官方 conformance 98 passed / 15 failed——14 个 `input-required-result-*` 全绿、skills enumeration 32/32 + manifest 6/6；剩余 15 项都是参考实现 fixture / subscriptions / progress，与 0.4.0 同源） | 中（4–6 天） | 危险动作返回 `resultType: input_required`，补 `inputResponses` 重试可执行、不补仍退出码 5；`resources/list` 有 skill 且 digest 随版本变 |
 
 **为什么 attach 不塞 0.4.0**：Chrome 144+ 对远程调试会弹权限确认（≤20s，超时不叠弹窗），加上 `--pin-tab` 的 `tab_gone` / `tab_locked` 竞态；而且我们现在的 `space reap` 按 pid `taskkill /T /F`，attach 下会**杀错用户的浏览器**——这是不可逆失败模式，必须单独一个版本做真机取证。
 

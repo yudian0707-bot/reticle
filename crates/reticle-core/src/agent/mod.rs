@@ -170,6 +170,20 @@ pub async fn click(ctx: &Ctx, raw_target: &str, diff: bool, approve: Approval) -
     }))
 }
 
+/// `click` / `dblclick` 的危险动作预检（**不点击**；MCP 的 MRTR 第一轮用）。
+pub async fn click_danger(ctx: &Ctx, raw_target: &str) -> Result<(bool, String)> {
+    let target = action::Target::parse(raw_target)?;
+    let mut session = ctx.session().await?;
+    let out = action::probe_danger(
+        &session.client,
+        &target,
+        session.state.snapshot_doc_id.as_deref(),
+    )
+    .await?;
+    session.touch()?;
+    Ok(out)
+}
+
 /// `type`。
 pub async fn type_text(ctx: &Ctx, raw_target: &str, text: &str, diff: bool) -> Result<Value> {
     let target = action::Target::parse(raw_target)?;

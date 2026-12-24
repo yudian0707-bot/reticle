@@ -202,8 +202,30 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 - **工具注解**：`tools/list` 的 20 个工具都带 `annotations`（`readOnlyHint` / `destructiveHint` /
   `idempotentHint` / `openWorldHint`）与 `outputSchema`；`tools/call` 结果带
   `resultType: "complete"` 与 `structuredContent`（与文本内容同源）。
-- **resources**：暴露 `reticle://skill/SKILL.md`（`text/markdown`）；`resources/list` /
-  `resources/read` 都带 `cacheScope` + `ttlMs`。
+- **resources**：暴露 `skill://reticle/SKILL.md`（SEP-2640 manifest）与 0.4.0 的旧
+  `reticle://skill/SKILL.md`（都 `text/markdown`）；`resources/list` / `resources/read` 都带
+  `cacheScope` + `ttlMs`。
+- **Skills over MCP（SEP-2640，Beta）**：`server/discover` 的 capabilities 同时声明
+  `resources` 与 `extensions["io.modelcontextprotocol/skills"]`；实现 `skills/list`（分页 + 可缓存）
+  与 `skills/get`（未知 URI → `-32602`）。条目 `uri=skill://reticle/SKILL.md`，`frontmatter` 与
+  SKILL.md 的 YAML 逐字一致，`resources` 列全文件并带 `digest="sha256:<64 位小写 hex>"` /
+  `size`（改 SKILL.md 重新构建后 digest 跟着变）。
+- **MRTR 审批（SEP-2322）**：`click` / `dblclick` 命中危险动作、且客户端在
+  `params._meta.io.modelcontextprotocol/clientCapabilities` 里声明了 `elicitation` 时：
+  - 第 1 轮 → `resultType:"input_required"` + `inputRequests.approval`
+    （`elicitation/create` 表单 `{approve:boolean}`）+ HMAC `requestState`
+    （`{v:1,tool,target,exp}`，key 在 `<RETICLE_HOME>/approval.key`，TTL 120 秒）；
+  - 客户端用**新的 JSON-RPC id** 重试，`params` 带 `inputResponses.approval`
+    （`{action:"accept",content:{approve:true}}`）与原样 `requestState` → 执行；
+    `decline` / `cancel` → 不执行，回 blocked（`isError:true`、`exit_code:5`）；
+  - 验签失败 / 过期 / 换了 target 重放 → `-32602`，不执行；
+  - 客户端没声明 `elicitation`（含老客户端）→ 不发 inputRequests，直接回 blocked（退出码 5 语义不变）；
+  - `approve:true` 仍可一次性跳过审批（CLI `--approve` 的等价物）。
+- **conformance 夹具**：`RETICLE_MCP_TEST_FIXTURES=1` 时额外注册 8 个
+  `test_input_required_result_*` 工具 + 1 个 `test_input_required_result_prompt`（只给官方套件用；
+  默认工具表仍是 20 个）。
+- 验收脚本：`bash tests/mcp-http.sh`（14 项）与 `bash tests/mcp-mrtr.sh`（40 项：MRTR 两轮 /
+  篡改 / 拒绝 / skills digest / 夹具 / 工具表计数）。
 - **Streamable HTTP**：`reticle mcp --http --port 8788 --token <t>` → `POST http://127.0.0.1:8788/mcp`（只绑本机）。
   - 必须带 `Authorization: Bearer <t>`（缺失/错误 → 401）、`MCP-Protocol-Version`、`Mcp-Method`；
     `tools/call` / `resources/read` 还要 `Mcp-Name`。头与 body 不一致 → 400 + `-32020 HeaderMismatch`。
