@@ -36,6 +36,9 @@ else
 fi
 
 TOTAL=0; FAILED=0; FAILED_LIST=""
+LOGDIR="$(mktemp -d 2>/dev/null || echo /tmp/reticle-gate.$$)"
+mkdir -p "$LOGDIR"
+echo "gate: logs in $LOGDIR"
 for s in $SUITES; do
   f="$HERE/$s.sh"
   if [ ! -f "$f" ]; then echo "SKIP  $s (no script)"; continue; fi
@@ -43,15 +46,15 @@ for s in $SUITES; do
   echo ""
   echo "======== $s"
   START=$(date +%s)
-  RETICLE_BIN="$BIN" bash "$f" > "$HERE/.gate-$s.log" 2>&1
+  RETICLE_BIN="$BIN" bash "$f" > "$LOGDIR/$s.log" 2>&1
   RC=$?
   END=$(date +%s)
-  TAIL="$(tail -1 "$HERE/.gate-$s.log")"
+  TAIL="$(tail -1 "$LOGDIR/$s.log")"
   echo "  $TAIL  [${RC} rc, $((END - START))s]"
   if [ "$RC" != 0 ]; then
     FAILED=$((FAILED + 1)); FAILED_LIST="$FAILED_LIST $s"
-    echo "  --- last 15 lines ---"
-    tail -15 "$HERE/.gate-$s.log"
+    echo "  --- last 15 lines ($LOGDIR/$s.log) ---"
+    tail -15 "$LOGDIR/$s.log"
   fi
 done
 echo ""
