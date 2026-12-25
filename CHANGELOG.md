@@ -25,11 +25,19 @@ All notable changes to this project are documented here.
 - `webmcp invoke` 补安全闸门：工具名/参数命中危险词（付款/删除…）需 `--approve true`（否则退出码 5）；配置 allowlist 时工具来源 origin 也要在白名单里。
 - `tests/webmcp.sh` 5 → **11** 项（新形态 list/invoke/字符串结果、危险词拒绝与放行）。
 
-### Partial — A 支线（MCP 连接池 / 去双实现 / serve dialog）
+### Changed — MCP 连接池 / 去双实现 / serve dialog（A 支线，已交付）
 
-已修（`ee68c4d`）：MCP `spaces` 补齐 `mode / attached / pinned / idle_ms / uptime / idle`（对齐 CLI `space list --json`）；`click --json` 带上 `danger` / `danger_reason`；MCP `approve:"gui"` 真正透传 `Approval::Gui`（不再被当拒绝）；`exec_op` 去掉 `cmd::exec` 之外多余的 `guard_after`（省一次 `location.href` 往返）。
-
-**仍未做**：`SessionPool` 抽到 `reticle-core` 供 serve / MCP stdio / MCP http 共用；MCP stdio 并发化 + `notifications/cancelled`；删 `agent/mod.rs` 双实现（iframe refs 分发也在其中）；serve `dialog` 不抢 Space 互斥锁。
+- **`reticle_core::space::SessionPool`**：按 Space 缓存一条已 attach 的 CDP 长连接（空闲 TTL `RETICLE_SERVE_TTL_SECS`，默认 300s；stale 自愈；并发首开只留一条连接）。`reticle serve`、`reticle mcp`（stdio）、`reticle mcp --http` 三端共用同一份实现。
+- **MCP stdio 并发化**：每个请求 `tokio::spawn`，响应经同一把 stdout 锁串行写出；`notifications/cancelled` 会 abort 在途任务并回 `-32800`。一条 5s 的 `wait_for` 不再阻塞同会话的 `spaces`/`tabs`。
+- **删掉 `agent/mod.rs` 的 12 个重复工具实现**（约 390 行）：MCP 全部改走 `SessionPool` + `cmd::exec`，与 CLI `--json` / serve 共用同一份代码。顺带修掉 5 处漂移：MCP `spaces` 补齐 `mode/attached/pinned/idle_ms/uptime/idle`；iframe/OOPIF 的 `ref` 能正确分发到 `snapshot → click/type`；MCP `approve:"gui"` 真正走 GUI 审批；`click --json` 带 `danger/danger_reason`；去掉 `exec_op` 重复的 `guard_after`。
+- **对话框快通道**：`CdpClient` / `CdpTransport` 改为可克隆（共享同一条 WS、`isolated_ctx`、`ready_timed_out`）；serve 的 `CachedSession` 另持一份 client，`Op::Dialog` 不抢会话互斥锁，直接发 `Page.handleJavaScriptDialog`。弹框卡住渲染进程时，`dialog accept` 仍能在毫秒级返回。
+- **危险预检进 frame**：新增 `action::probe_danger_in_frame` + `cmd::danger_of` 的 frame 分发 —— MCP 的 MRTR 第一轮现在也能处理 iframe/OOPIF 里的 `ref`。
+- **新增 `tests/mcp-latency.sh`**（8 项硬指标，全部实测）：
+  - 同一 stdio 会话 20 次 `title` p50 **0.1 ms**、20 次 `evaluate` p50 **≈1.4 ms**（会话池复用连接）；
+  - 并发 `wait_for(3s)` 时 `spaces` **≈2 ms** 返回；`notifications/cancelled` 立即回 `-32800`；
+  - MCP `snapshot` + `click` 命中 srcdoc iframe 与 OOPIF 内的 `ref`；
+  - serve 下页面弹 `confirm()` 时 `dialog accept` **≈3 ms** 返回（不被会话锁阻塞）。
+- 老 HTTP 端点 `/open`、`/title`、`/url` 也改为走同一个池（不再每次新开会话），`/health` 报 `cached_spaces` 来自池。
 
 ## 0.5.0 — 2026-12-24
 

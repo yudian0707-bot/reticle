@@ -8,11 +8,9 @@
 //!
 //! 发现文件：`<RETICLE_HOME>/serve.json`，CLI 读它拿端口 / token / pid。
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
 use axum::extract::{Path as AxumPath, Query, Request, State};
 use axum::http::{header, StatusCode};
@@ -26,21 +24,9 @@ use reticle_core::agent::Policy;
 use reticle_core::error::AbError;
 use reticle_core::kernel::LaunchOptions;
 use reticle_core::paths;
-use reticle_core::space::Session;
+use reticle_core::space::SessionPool;
 use serde::Deserialize;
 use serde_json::{json, Value};
-
-/// 空闲多久释放某个 Space 的缓存连接（秒）；`RETICLE_SERVE_TTL_SECS` 可覆盖。
-const DEFAULT_SERVE_TTL_SECS: u64 = 300;
-
-fn serve_ttl() -> Duration {
-    let secs = std::env::var("RETICLE_SERVE_TTL_SECS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|v| *v > 0)
-        .unwrap_or(DEFAULT_SERVE_TTL_SECS);
-    Duration::from_secs(secs)
-}
 
 /// 服务配置。
 #[derive(Debug, Clone)]
@@ -63,25 +49,12 @@ impl Default for ServeConfig {
     }
 }
 
-/// 一个 Space 的缓存会话。`last_used` 用毫秒时间戳（原子），TTL 扫描读它。
-struct CachedSession {
-    sess: Arc<tokio::sync::Mutex<Session>>,
-    last_used_ms: Arc<AtomicU64>,
-}
-
-impl CachedSession {
-    fn touch(&self) {
-        self.last_used_ms.store(paths::now_ms(), Ordering::Relaxed);
-    }
-}
-
 #[derive(Clone)]
 struct ApiState {
     token: Option<String>,
     started_at: Instant,
-    launch: LaunchOptions,
-    sessions: Arc<Mutex<HashMap<String, CachedSession>>>,
-    ttl: Duration,
+    /// serve / MCP stdio / MCP http 共用的同一份实现（reticle_core::space::SessionPool）。
+    pool: Arc<SessionPool>,
 }
 
 /// 发现文件内容（CLI 读取）。
@@ -112,12 +85,12 @@ fn write_info(info: &ServeInfo) -> reticle_core::Result<()> {
 
 /// 启动 HTTP 服务（阻塞直到进程退出或出错）。
 pub async fn serve(cfg: ServeConfig) -> reticle_core::Result<()> {
+    let pool = SessionPool::new(cfg.launch.clone());
+    pool.spawn_sweeper();
     let state = ApiState {
         token: cfg.token.clone(),
         started_at: Instant::now(),
-        launch: cfg.launch.clone(),
-        sessions: Arc::new(Mutex::new(HashMap::new())),
-        ttl: serve_ttl(),
+        pool,
     };
     let app = router(state.clone());
     let addr = SocketAddr::from(([127, 0, 0, 1], cfg.port));
@@ -140,8 +113,6 @@ pub async fn serve(cfg: ServeConfig) -> reticle_core::Result<()> {
         tracing::warn!(error = %e, "写 serve.json 失败：CLI 将不会走快速通道");
     }
 
-    spawn_ttl_sweeper(state.clone());
-
     tracing::info!(
         %bound,
         auth = if cfg.token.is_some() { "token" } else { "none" },
@@ -154,33 +125,6 @@ pub async fn serve(cfg: ServeConfig) -> reticle_core::Result<()> {
     // 正常退出时把发现文件清掉（崩溃退出靠 pid 存活校验兜底）。
     let _ = std::fs::remove_file(info_path());
     result
-}
-
-/// 后台清扫：空闲超过 TTL 的 Space 释放 CDP 连接（内核进程不动，交给 reaper）。
-fn spawn_ttl_sweeper(state: ApiState) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(5));
-        loop {
-            tick.tick().await;
-            let now = paths::now_ms();
-            let ttl_ms = state.ttl.as_millis() as u64;
-            let mut map = match state.sessions.lock() {
-                Ok(m) => m,
-                Err(e) => e.into_inner(),
-            };
-            let stale: Vec<String> = map
-                .iter()
-                .filter(|(_, c)| {
-                    now.saturating_sub(c.last_used_ms.load(Ordering::Relaxed)) >= ttl_ms
-                })
-                .map(|(k, _)| k.clone())
-                .collect();
-            for name in &stale {
-                map.remove(name);
-                tracing::info!(space = %name, ttl_s = state.ttl.as_secs(), "缓存会话空闲超时，已释放 CDP 连接");
-            }
-        }
-    });
 }
 
 /// 构造路由。
@@ -243,7 +187,7 @@ fn error_response(err: AbError) -> Response {
 }
 
 async fn health(State(state): State<ApiState>) -> Json<Value> {
-    let cached = state.sessions.lock().map(|m| m.len()).unwrap_or_default();
+    let cached = state.pool.count();
     Json(json!({
         "ok": true,
         "version": reticle_core::VERSION,
@@ -353,7 +297,7 @@ async fn cmd_route(
     if let Err(e) = cmd::precheck(&policy, &body.op) {
         return fail(e);
     }
-    let reply = match run_cached(&state, &space, &policy, approval, body.op).await {
+    let reply = match state.pool.exec(&space, &policy, approval, body.op).await {
         Ok(r) => r,
         Err(e) => return fail(e),
     };
@@ -387,98 +331,9 @@ async fn cmd_route(
     .into_response()
 }
 
-/// 取（必要时新建）缓存会话并执行命令；CDP/内核层报错时丢弃缓存重开一次
-/// （内核可能被 TTL reaper 关掉了，旧连接是死链）。
-async fn run_cached(
-    state: &ApiState,
-    space: &str,
-    policy: &Policy,
-    approval: Approval,
-    op: Op,
-) -> reticle_core::Result<cmd::Reply> {
-    // dialog 的特殊情况：缓存会话在就用它（它早就 enable 过 Page，浏览器才把弹框交给它）；
-    // 没有缓存会话时**不要为 dialog 新建** —— 弹框开着时 `Session::open` 里的
-    // `Page.enable` 会卡满 20 s，轻量通道反而几十毫秒给出明确错误。
-    if matches!(op, Op::Dialog { .. }) && !has_cached(state, space) {
-        return cmd::exec_dialog_light(space, &op).await;
-    }
-    let sideless = !op.has_side_effect();
-    let name = op.name();
-    let entry = session_for(state, space).await?;
-    let mut guard = entry.sess.lock().await;
-    match cmd::exec(&mut guard, space, policy, approval, op.clone()).await {
-        Ok(reply) => Ok(reply),
-        Err(e) if sideless && is_stale(&e) => {
-            tracing::warn!(space = %space, cmd = %name, error = %e, "缓存连接失效，重开一次");
-            drop(guard);
-            invalidate(state, space);
-            let entry = session_for(state, space).await?;
-            let mut guard = entry.sess.lock().await;
-            cmd::exec(&mut guard, space, policy, approval, op).await
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// 这个 Space 现在有没有缓存会话（**只看**，不新建；dialog 用它决定走哪条路）。
-fn has_cached(state: &ApiState, space: &str) -> bool {
-    match state.sessions.lock() {
-        Ok(map) => map.contains_key(space),
-        Err(e) => e.into_inner().contains_key(space),
-    }
-}
-
-fn is_stale(err: &AbError) -> bool {
-    matches!(err, AbError::Cdp(_) | AbError::Kernel(_) | AbError::Io(_))
-}
-
-fn invalidate(state: &ApiState, space: &str) {
-    if let Ok(mut map) = state.sessions.lock() {
-        map.remove(space);
-    }
-}
-
-async fn session_for(state: &ApiState, space: &str) -> reticle_core::Result<CachedSession> {
-    if let Ok(map) = state.sessions.lock() {
-        if let Some(entry) = map.get(space) {
-            entry.touch();
-            return Ok(CachedSession {
-                sess: entry.sess.clone(),
-                last_used_ms: entry.last_used_ms.clone(),
-            });
-        }
-    }
-    let session = Session::open(space, &state.launch).await?;
-    let fresh = CachedSession {
-        sess: Arc::new(tokio::sync::Mutex::new(session)),
-        last_used_ms: Arc::new(AtomicU64::new(paths::now_ms())),
-    };
-    let mut map = match state.sessions.lock() {
-        Ok(m) => m,
-        Err(e) => e.into_inner(),
-    };
-    // 并发首开：别人先塞进去就用别人的，别留两条 CDP 连接。
-    if let Some(entry) = map.get(space) {
-        entry.touch();
-        return Ok(CachedSession {
-            sess: entry.sess.clone(),
-            last_used_ms: entry.last_used_ms.clone(),
-        });
-    }
-    map.insert(space.to_string(), fresh);
-    Ok(read_entry(&map[space]))
-}
-
-fn read_entry(entry: &CachedSession) -> CachedSession {
-    CachedSession {
-        sess: entry.sess.clone(),
-        last_used_ms: entry.last_used_ms.clone(),
-    }
-}
-
 /// `space close` 之后把缓存连接放掉（尽力而为，失败不影响 CLI）。
 async fn space_close(State(state): State<ApiState>, Json(body): Json<CloseRequest>) -> Response {
-    invalidate(&state, &body.space);
+    state.pool.invalidate(&body.space);
     tracing::info!(target: "ab.serve", evt = "space_close", space = %body.space, "已释放缓存会话");
     Json(json!({"ok": true, "space": body.space})).into_response()
 }
@@ -492,18 +347,20 @@ async fn open(State(state): State<ApiState>, Json(body): Json<OpenRequest>) -> R
 }
 
 async fn open_impl(state: &ApiState, space: &str, url: &str) -> reticle_core::Result<Value> {
-    let session = Session::open(space, &state.launch).await?;
-    let target = reticle_core::url::normalise(url);
-    session.client.navigate(&target).await?;
-    let title = session.client.current_title().await.unwrap_or_default();
-    let final_url = session.client.current_url().await.unwrap_or_default();
-    Ok(json!({
-        "ok": true,
-        "space": space,
-        "url": final_url,
-        "title": title,
-        "kernel": { "pid": session.kernel.pid, "port": session.kernel.port, "reused": session.kernel.reused },
-    }))
+    // 也走缓存池：与 `/cmd/open` 共用同一条 CDP 连接，不再另开一条。
+    let policy = Policy::new(Vec::<String>::new());
+    let reply = state
+        .pool
+        .exec(
+            space,
+            &policy,
+            Approval::Deny,
+            Op::Open {
+                url: reticle_core::url::normalise(url),
+            },
+        )
+        .await?;
+    Ok(reply.json)
 }
 
 async fn title(State(state): State<ApiState>, Query(q): Query<SpaceQuery>) -> Response {
@@ -527,14 +384,10 @@ async fn query_page(
     space: &str,
     want_title: bool,
 ) -> reticle_core::Result<Value> {
-    let session = Session::open(space, &state.launch).await?;
-    let page_url = session.client.current_url().await.unwrap_or_default();
-    let page_title = session.client.current_title().await.unwrap_or_default();
-    Ok(if want_title {
-        json!({ "ok": true, "space": space, "url": page_url, "title": page_title })
-    } else {
-        json!({ "ok": true, "space": space, "url": page_url })
-    })
+    let policy = Policy::new(Vec::<String>::new());
+    let op = if want_title { Op::Title } else { Op::Url };
+    let reply = state.pool.exec(space, &policy, Approval::Deny, op).await?;
+    Ok(reply.json)
 }
 
 /// 与 CLI 保持一致的最小 URL 归一化：补协议、把本地路径变成 file URL。

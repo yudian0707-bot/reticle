@@ -662,6 +662,35 @@ pub async fn probe_danger(
     ))
 }
 
+/// 子 frame 里的危险预检（`ref` 属于 iframe/OOPIF 时用）。
+///
+/// 语义与 [`probe_danger`] 一致，只是 probe 在那个 frame 的 isolated world 里跑：
+/// 主世界的 `with_target` 找不到子 frame 的 ref，预检会误报「元素未找到」，
+/// 进而让 MCP 的 MRTR 第一轮直接失败。
+pub async fn probe_danger_in_frame(
+    client: &CdpClient,
+    frame_id: &str,
+    target: &Target,
+) -> Result<(bool, String)> {
+    use crate::snapshot::frames;
+    let probe =
+        frames::eval_in_frame(client, frame_id, &with_target(CLICK_PROBE_JS, target, None)).await?;
+    if probe.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&probe, "click", target));
+    }
+    Ok((
+        probe
+            .get("danger")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        probe
+            .get("danger_reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    ))
+}
+
 /// 危险动作闸门：probe 已经带了 `danger` / `danger_reason`，这里按 `approval` 决定
 /// 放行 / 拒绝（退出码 5）/ 交 GUI 审批（60 s 超时按拒绝）。返回 `(danger, 原因)`。
 ///

@@ -69,11 +69,16 @@ type Responder = oneshot::Sender<std::result::Result<Value, String>>;
 type PendingMap = Arc<Mutex<HashMap<u64, Responder>>>;
 
 /// 一条 CDP WebSocket 连接。
+///
+/// `Clone` 共享同一条 WS（pending / outgoing / events / next_id 都是 Arc）——
+/// serve / MCP 的会话池用它把「同一个连接」借给 dialog 快通道，
+/// 不必再为一次 `Page.handleJavaScriptDialog` 重连。
+#[derive(Clone)]
 pub struct CdpTransport {
     outgoing: mpsc::UnboundedSender<Message>,
     pending: PendingMap,
     events: broadcast::Sender<Value>,
-    next_id: AtomicU64,
+    next_id: Arc<AtomicU64>,
 }
 
 impl CdpTransport {
@@ -173,7 +178,7 @@ impl CdpTransport {
                 outgoing: out_tx,
                 pending,
                 events,
-                next_id: AtomicU64::new(1),
+                next_id: Arc::new(AtomicU64::new(1)),
             },
             issued_token,
         ))

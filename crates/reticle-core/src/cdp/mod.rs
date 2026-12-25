@@ -70,6 +70,10 @@ fn is_context_gone(message: &str) -> bool {
 }
 
 /// 一个已 attach 到某个 page target 的 CDP 会话。
+///
+/// `Clone` 只复制句柄：WebSocket 连接、isolated world 缓存与 `ready_timed_out`
+/// 都是共享的（Arc）。对话流 / 设备池用它把同一条连接借给「弹框快通道」。
+#[derive(Clone)]
 pub struct CdpClient {
     transport: CdpTransport,
     session_id: String,
@@ -77,9 +81,9 @@ pub struct CdpClient {
     ws_url: String,
     /// 引擎 isolated world 的缓存：`(frameId, executionContextId)`。
     /// 文档导航后 contextId 失效，`evaluate_isolated` 捕获到对应错误时清掉重建。
-    isolated_ctx: std::sync::Mutex<Option<(String, i64)>>,
+    isolated_ctx: std::sync::Arc<std::sync::Mutex<Option<(String, i64)>>>,
     /// 最近一次导航里 `wait_ready` 是否超时（给 `open` 报告透出 `ready_timed_out`）。
-    ready_timed_out: AtomicBool,
+    ready_timed_out: std::sync::Arc<AtomicBool>,
 }
 
 impl CdpClient {
@@ -91,8 +95,8 @@ impl CdpClient {
             session_id: String::new(),
             target_id: String::new(),
             ws_url: ws_url.to_string(),
-            isolated_ctx: std::sync::Mutex::new(None),
-            ready_timed_out: AtomicBool::new(false),
+            isolated_ctx: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            ready_timed_out: std::sync::Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -122,8 +126,8 @@ impl CdpClient {
                 session_id: String::new(),
                 target_id: String::new(),
                 ws_url: ws_url.to_string(),
-                isolated_ctx: std::sync::Mutex::new(None),
-                ready_timed_out: AtomicBool::new(false),
+                isolated_ctx: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ready_timed_out: std::sync::Arc::new(AtomicBool::new(false)),
             },
             issued,
         ))

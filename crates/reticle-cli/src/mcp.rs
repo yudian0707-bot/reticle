@@ -11,6 +11,7 @@
 //! （hover/dblclick/drag/select/upload/dialog/fetch/script）走
 //! [`reticle_core::agent::exec_op`]，与 CLI 的 `--json` 逐字段相同。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::State as AxumState;
@@ -18,15 +19,17 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
+use base64::Engine as _;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use reticle_core::action::Approval;
+use reticle_core::agent::cmd;
 use reticle_core::agent::cmd::Op as CmdOp;
-use reticle_core::agent::{self, Policy};
+use reticle_core::agent::Policy;
 use reticle_core::error::{AbError, Result};
 use reticle_core::kernel::LaunchOptions;
-use reticle_core::snapshot::Scope;
+use reticle_core::space::SessionPool;
 
 /// 全部工具的名字（验收按这个集合比对）。
 pub const TOOL_NAMES: [&str; 20] = [
@@ -514,13 +517,54 @@ pub fn validate_tools() -> Result<u8> {
     }
 }
 
-/// 启动 stdio MCP server，直到 stdin 关闭。
-pub async fn serve(space: String, launch: LaunchOptions, policy: Policy) -> Result<u8> {
-    let mut reader = BufReader::new(tokio::io::stdin());
-    let mut stdout = tokio::io::stdout();
-    let mut line = String::new();
-    tracing::info!(space = %space, "MCP server 就绪（stdio）");
+/// MCP server 的运行态：默认 Space + 安全策略 + 会话池。
+///
+/// serve（stdio）/ `mcp --http` 共用同一份执行路径：`SessionPool` + `cmd::exec`。
+pub(crate) struct McpState {
+    space: String,
+    policy: Policy,
+    pool: Arc<SessionPool>,
+}
 
+impl McpState {
+    fn new(space: String, launch: LaunchOptions, policy: Policy) -> Arc<Self> {
+        let pool = SessionPool::new(launch);
+        pool.spawn_sweeper();
+        Arc::new(Self {
+            space,
+            policy,
+            pool,
+        })
+    }
+}
+
+/// JSON-RPC id → 稳定字符串键（数字/字符串都能被 `notifications/cancelled` 对上）。
+fn id_key(id: &Value) -> String {
+    match id {
+        Value::String(s) => format!("s:{s}"),
+        Value::Number(n) => format!("n:{n}"),
+        other => format!("j:{other}"),
+    }
+}
+
+async fn write_json(out: &Arc<tokio::sync::Mutex<tokio::io::Stdout>>, value: &Value) -> Result<()> {
+    let mut guard = out.lock().await;
+    write_line(&mut *guard, value).await
+}
+
+/// 启动 stdio MCP server，直到 stdin 关闭。
+///
+/// 并发模型：每个带 id 的请求 `tokio::spawn` 一个任务，响应经同一把 stdout 锁
+/// 串行写出；`notifications/cancelled` 会 abort 对应任务并回 `-32800`。
+pub async fn serve(space: String, launch: LaunchOptions, policy: Policy) -> Result<u8> {
+    let state = McpState::new(space, launch, policy);
+    tracing::info!(space = %state.space, "MCP server 就绪（stdio）");
+    let out: Arc<tokio::sync::Mutex<tokio::io::Stdout>> =
+        Arc::new(tokio::sync::Mutex::new(tokio::io::stdout()));
+    let inflight: Arc<tokio::sync::Mutex<HashMap<String, tokio::task::AbortHandle>>> =
+        Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let mut reader = BufReader::new(tokio::io::stdin());
+    let mut line = String::new();
     loop {
         line.clear();
         let read = reader.read_line(&mut line).await?;
@@ -535,115 +579,162 @@ pub async fn serve(space: String, launch: LaunchOptions, policy: Policy) -> Resu
         let request: Value = match serde_json::from_str(text) {
             Ok(v) => v,
             Err(e) => {
-                let resp = rpc_error(Value::Null, -32700, format!("JSON 解析失败: {e}"));
-                write_line(&mut stdout, &resp).await?;
+                write_json(
+                    &out,
+                    &rpc_error(Value::Null, -32700, format!("JSON 解析失败: {e}")),
+                )
+                .await?;
                 continue;
             }
         };
-        let id = request.get("id").cloned();
-        let method = request.get("method").and_then(Value::as_str).unwrap_or("");
-        // 通知没有 id，不需要回包。
-        let Some(id) = id else {
+        let method = request
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        // 通知：cancelled 要能中止在途请求（其它通知静默）。
+        let Some(id) = request.get("id").cloned() else {
+            if method == "notifications/cancelled" {
+                if let Some(rid) = request.pointer("/params/requestId").cloned() {
+                    let handle = inflight.lock().await.remove(&id_key(&rid));
+                    if let Some(handle) = handle {
+                        handle.abort();
+                        write_json(
+                            &out,
+                            &rpc_error(rid, -32800, "request cancelled".to_string()),
+                        )
+                        .await?;
+                    }
+                }
+            }
             continue;
         };
-        let response = match method {
-            "initialize" => {
-                let requested = request
-                    .pointer("/params/protocolVersion")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                rpc_ok(
-                    id,
-                    json!({
-                        "protocolVersion": negotiate(requested),
-                        "capabilities": capabilities(),
-                        "serverInfo": {"name": "reticle", "version": reticle_core::VERSION},
-                        "instructions": INSTRUCTIONS,
-                        "resultType": "complete",
-                    }),
-                )
-            }
-            "server/discover" => rpc_ok(id, discover_result()),
-            "ping" => rpc_ok(id, json!({"resultType": "complete"})),
-            "tools/list" => rpc_ok(
-                id,
-                json!({
-                    "tools": tools(),
-                    "resultType": "complete",
-                    "cacheScope": "public",
-                    "ttlMs": 60_000,
-                }),
-            ),
-            "resources/list" => rpc_ok(
-                id,
-                json!({
-                    "resources": resources(),
-                    "resultType": "complete",
-                    "cacheScope": "public",
-                    "ttlMs": 60_000,
-                }),
-            ),
-            "resources/read" => {
-                let uri = request
-                    .pointer("/params/uri")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                match read_resource(uri) {
-                    Some(result) => rpc_ok(id, result),
-                    None => rpc_error(id, -32002, format!("未知 resource: {uri}")),
-                }
-            }
-            "prompts/list" => rpc_ok(
-                id,
-                json!({
-                    "prompts": prompts(),
-                    "resultType": "complete",
-                    "cacheScope": "public",
-                    "ttlMs": 60_000,
-                }),
-            ),
-            "prompts/get" => {
-                let params = request.get("params").cloned().unwrap_or(Value::Null);
-                match crate::mcp_mrtr::fixture_prompt_get(&params, &id) {
-                    Some(response) => response,
-                    None => rpc_error(
-                        id,
-                        -32602,
-                        format!(
-                            "未知 prompt: {}",
-                            params
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                        ),
-                    ),
-                }
-            }
-            "skills/list" => rpc_ok(id, skills_list_result()),
-            "skills/get" => {
-                let uri = request
-                    .pointer("/params/uri")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                match skills_get_result(uri) {
-                    Some(result) => rpc_ok(id, result),
-                    None => rpc_error(id, -32602, format!("未知 skill: {uri}")),
-                }
-            }
-            "resources/templates/list" => rpc_ok(
-                id,
-                json!({
-                    "resourceTemplates": [],
-                    "resultType": "complete",
-                    "cacheScope": "public",
-                    "ttlMs": 60_000,
-                }),
-            ),
-            "tools/call" => call_tool(&space, &launch, &policy, request.get("params"), id).await,
-            other => rpc_error(id, -32601, format!("未知方法: {other}")),
-        };
-        write_line(&mut stdout, &response).await?;
+
+        // 不需要会话的快方法：就地返回。
+        if let Some(response) = fast_response(&method, &request, &id) {
+            write_json(&out, &response).await?;
+            continue;
+        }
+
+        // tools/call：并发执行；同 Space 的互斥由 SessionPool 的会话锁保证。
+        let st = state.clone();
+        let out2 = out.clone();
+        let inflight2 = inflight.clone();
+        let params = request.get("params").cloned();
+        let key = id_key(&id);
+        let handle = tokio::spawn(async move {
+            let response = call_tool(&st, params.as_ref(), id.clone()).await;
+            let _ = write_json(&out2, &response).await;
+            inflight2.lock().await.remove(&id_key(&id));
+        });
+        inflight.lock().await.insert(key, handle.abort_handle());
     }
+}
+
+/// 不碰浏览器的协议方法（initialize / 列表 / 资源 / skills）。
+fn fast_response(method: &str, request: &Value, id: &Value) -> Option<Value> {
+    // tools/call 要走会话池（异步 + 可取消），不在这里就地处理。
+    if method == "tools/call" {
+        return None;
+    }
+    let id = id.clone();
+    let response = match method {
+        "initialize" => {
+            let requested = request
+                .pointer("/params/protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            rpc_ok(
+                id,
+                json!({
+                    "protocolVersion": negotiate(requested),
+                    "capabilities": capabilities(),
+                    "serverInfo": {"name": "reticle", "version": reticle_core::VERSION},
+                    "instructions": INSTRUCTIONS,
+                    "resultType": "complete",
+                }),
+            )
+        }
+        "server/discover" => rpc_ok(id, discover_result()),
+        "ping" => rpc_ok(id, json!({"resultType": "complete"})),
+        "tools/list" => rpc_ok(
+            id,
+            json!({
+                "tools": tools(),
+                "resultType": "complete",
+                "cacheScope": "public",
+                "ttlMs": 60_000,
+            }),
+        ),
+        "resources/list" => rpc_ok(
+            id,
+            json!({
+                "resources": resources(),
+                "resultType": "complete",
+                "cacheScope": "public",
+                "ttlMs": 60_000,
+            }),
+        ),
+        "resources/read" => {
+            let uri = request
+                .pointer("/params/uri")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match read_resource(uri) {
+                Some(result) => rpc_ok(id, result),
+                None => rpc_error(id, -32002, format!("未知 resource: {uri}")),
+            }
+        }
+        "prompts/list" => rpc_ok(
+            id,
+            json!({
+                "prompts": prompts(),
+                "resultType": "complete",
+                "cacheScope": "public",
+                "ttlMs": 60_000,
+            }),
+        ),
+        "prompts/get" => {
+            let params = request.get("params").cloned().unwrap_or(Value::Null);
+            match crate::mcp_mrtr::fixture_prompt_get(&params, &id) {
+                Some(response) => response,
+                None => rpc_error(
+                    id,
+                    -32602,
+                    format!(
+                        "未知 prompt: {}",
+                        params
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                    ),
+                ),
+            }
+        }
+        "skills/list" => rpc_ok(id, skills_list_result()),
+        "skills/get" => {
+            let uri = request
+                .pointer("/params/uri")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match skills_get_result(uri) {
+                Some(result) => rpc_ok(id, result),
+                None => rpc_error(id, -32602, format!("未知 skill: {uri}")),
+            }
+        }
+        "resources/templates/list" => rpc_ok(
+            id,
+            json!({
+                "resourceTemplates": [],
+                "resultType": "complete",
+                "cacheScope": "public",
+                "ttlMs": 60_000,
+            }),
+        ),
+        other => rpc_error(id, -32601, format!("未知方法: {other}")),
+    };
+    Some(response)
 }
 
 async fn write_line<W: AsyncWriteExt + Unpin>(out: &mut W, value: &Value) -> Result<()> {
@@ -758,18 +849,22 @@ enum Gated {
 
 /// 危险动作的 MRTR 闸门。
 ///
-/// - 不危险：直接放行（不用审批）；
-/// - 第一轮（没有 `inputResponses`）：客户端声明了 elicitation 就回 `input_required`
-///   + HMAC `requestState`；没声明就按「未批准」回 blocked（退出码 5，不发它不支持的请求）；
-/// - 第二轮：必须原样回显 `requestState`，验签 + 有效期 + 动作一致；`approve:true` 才放行。
+/// 语义与 0.5.0 一致：危险动作 + 客户端声明 `elicitation` → 第一轮 `input_required`；
+/// 带 `inputResponses` + 原样 `requestState` 且校验通过 → 执行；否则 blocked。
+/// 与旧实现的区别：危险预检走**会话池里已有的那条连接**，不再为一次预检新开会话。
 async fn gate_action(
+    st: &McpState,
+    space: &str,
     id: &Value,
     params: &Value,
     tool: &str,
     target: &str,
-    ctx: &agent::Ctx,
 ) -> Result<Gated> {
-    let (danger, reason) = agent::click_danger(ctx, target).await?;
+    let entry = st.pool.get(space).await?;
+    let (danger, reason) = {
+        let guard = entry.sess.lock().await;
+        cmd::danger_of(&guard, target).await?
+    };
     if !danger {
         return Ok(Gated::Execute);
     }
@@ -820,13 +915,8 @@ async fn gate_action(
     Ok(Gated::Respond(rpc_ok(id.clone(), result)))
 }
 
-async fn call_tool(
-    default_space: &str,
-    launch: &LaunchOptions,
-    policy: &Policy,
-    params: Option<&Value>,
-    id: Value,
-) -> Value {
+/// MCP `tools/call`：全部工具经 `SessionPool` + `cmd::exec` 执行。
+async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) -> Value {
     let Some(params) = params else {
         return rpc_error(id, -32602, "tools/call 缺少 params".to_string());
     };
@@ -844,287 +934,40 @@ async fn call_tool(
             return response;
         }
     }
-    let space = arg_str(&args, "space").unwrap_or(default_space).to_string();
-    let ctx = agent::Ctx::new(space, launch.clone(), policy.clone());
+    let space = arg_str(&args, "space").unwrap_or(&st.space).to_string();
+    let policy = st.policy.clone();
+    let approval = approval_of(&args);
+
+    // click / dblclick：Deny 时先过 MRTR/危险闸门；Auto/Gui 直接交给 cmd 层。
+    let mut effective = approval;
+    if matches!(name, "click" | "dblclick") && approval == Approval::Deny {
+        let Some(target) = arg_str(&args, "target") else {
+            return rpc_ok(
+                id,
+                tool_error(&AbError::BadArg(format!("{name} 缺少 target"))),
+            );
+        };
+        match gate_action(st, &space, &id, params, name, target).await {
+            Ok(Gated::Execute) => effective = Approval::Auto,
+            Ok(Gated::Respond(response)) => return response,
+            Err(e) => return rpc_ok(id, tool_error(&e)),
+        }
+    }
 
     let result: Result<Value> = match name {
-        "open" => match arg_str(&args, "url") {
-            Some(url) => agent::open(&ctx, url).await,
-            None => Err(AbError::BadArg("open 缺少 url".to_string())),
-        },
-        "snapshot" => {
-            let format = arg_str(&args, "format").unwrap_or("text");
-            let scope = match Scope::parse(arg_str(&args, "scope").unwrap_or("page")) {
-                Ok(scope) => scope,
-                Err(e) => return rpc_ok(id, tool_error(&e)),
-            };
-            match agent::snapshot(&ctx, scope, arg_bool(&args, "diff")).await {
-                Ok(out) => {
-                    if format.eq_ignore_ascii_case("json") {
-                        // 与 CLI `snapshot --format json` 返回同一个对象（逐字段一致）。
-                        Ok(out.json)
-                    } else {
-                        Ok(
-                            json!({"ok": true, "space": ctx.space, "text": out.text, "url": out.url}),
-                        )
-                    }
-                }
-                Err(e) => Err(e),
-            }
-        }
-        "click" => match arg_str(&args, "target") {
-            Some(target) => {
-                let diff = arg_bool(&args, "diff");
-                let approval = approval_of(&args);
-                // Auto 与 Gui 都直接交给 cmd 层：Gui 会去等 GUI 审批弹窗（Approval::Gui），
-                // 只有 Deny 才走 MRTR/拒绝闸门（v0.5.0 审计漂移 #3：Gui 曾被当成拒绝）。
-                if approval != Approval::Deny {
-                    agent::click(&ctx, target, diff, approval).await
-                } else {
-                    match gate_action(&id, params, "click", target, &ctx).await {
-                        Ok(Gated::Execute) => {
-                            agent::click(&ctx, target, diff, Approval::Auto).await
-                        }
-                        Ok(Gated::Respond(response)) => return response,
-                        Err(e) => Err(e),
-                    }
-                }
-            }
-            None => Err(AbError::BadArg("click 缺少 target".to_string())),
-        },
-        "type" => match (arg_str(&args, "target"), arg_str(&args, "text")) {
-            (Some(target), Some(text)) => {
-                agent::type_text(&ctx, target, text, arg_bool(&args, "diff")).await
-            }
-            _ => Err(AbError::BadArg("type 需要 target 与 text".to_string())),
-        },
-        "press" => match arg_str(&args, "key") {
-            Some(key) => agent::press(&ctx, key, arg_bool(&args, "diff")).await,
-            None => Err(AbError::BadArg("press 缺少 key".to_string())),
-        },
-        "scroll" => match arg_str(&args, "direction") {
-            Some(direction) => agent::scroll(&ctx, direction, arg_bool(&args, "diff")).await,
-            None => Err(AbError::BadArg("scroll 缺少 direction".to_string())),
-        },
-        "wait_for" => {
-            let fn_expr = arg_str(&args, "fn").or_else(|| arg_str(&args, "fn_expr"));
-            let target = match (
-                arg_str(&args, "selector"),
-                arg_str(&args, "text"),
-                fn_expr,
-                arg_str(&args, "url"),
-            ) {
-                (Some(sel), None, None, None) => agent::WaitTarget::Selector(sel.to_string()),
-                (None, Some(text), None, None) => agent::WaitTarget::Text(text.to_string()),
-                (None, None, Some(expr), None) => agent::WaitTarget::Function(expr.to_string()),
-                (None, None, None, Some(substr)) => agent::WaitTarget::Url(substr.to_string()),
-                _ => {
-                    return rpc_ok(
-                        id,
-                        tool_error(&AbError::BadArg(
-                            "wait_for 需要 selector / text / fn / url 四选一".to_string(),
-                        )),
-                    )
-                }
-            };
-            let timeout = args
-                .get("timeout_ms")
-                .and_then(Value::as_u64)
-                .unwrap_or(10_000);
-            agent::wait_for(&ctx, &target, std::time::Duration::from_millis(timeout)).await
-        }
-        "screenshot" => {
-            let out = arg_str(&args, "out").map(std::path::PathBuf::from);
-            match agent::screenshot(&ctx, out.as_deref()).await {
-                Ok(shot) => Ok(json!({
-                    "ok": true,
-                    "space": ctx.space,
-                    "path": shot.path.display().to_string(),
-                    "bytes": shot.bytes,
-                    "_image": shot.base64,
-                })),
-                Err(e) => Err(e),
-            }
-        }
-        "evaluate" => match arg_str(&args, "expression") {
-            Some(expression) => agent::evaluate(&ctx, expression).await,
-            None => Err(AbError::BadArg("evaluate 缺少 expression".to_string())),
-        },
-        "tabs" => agent::tabs(&ctx).await,
-        "spaces" => agent::spaces(&ctx).await,
-        "cdp_raw" => match arg_str(&args, "method") {
-            Some(method) => {
-                let page = !matches!(arg_str(&args, "session"), Some("browser"));
-                let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
-                agent::cdp_raw(&ctx, method, params, page).await
-            }
-            None => Err(AbError::BadArg("cdp_raw 缺少 method".to_string())),
-        },
-        // S9：新动作与 script 都走 exec_op —— 与 CLI `--json` 逐字段同形。
-        "hover" => match arg_str(&args, "target") {
-            Some(target) => {
-                agent::exec_op(
-                    &ctx,
-                    CmdOp::Hover {
-                        target: target.to_string(),
-                        diff: arg_bool(&args, "diff"),
-                    },
-                    Approval::Deny,
-                )
+        // 全机 Space 概览：不需要目标 Space 存活，也不该占一条会话。
+        "spaces" => Ok(reticle_core::space::spaces_overview().await),
+        "snapshot" => snapshot_tool(st, &space, &policy, effective, &args).await,
+        "screenshot" => screenshot_tool(st, &space, &args).await,
+        _ => match op_from_tool(name, &args) {
+            Ok(Some(op)) => st
+                .pool
+                .exec(&space, &policy, effective, op)
                 .await
-            }
-            None => Err(AbError::BadArg("hover 缺少 target".to_string())),
+                .map(|reply| reply.json),
+            Ok(None) => Err(AbError::BadArg(format!("未知工具: {name}"))),
+            Err(e) => Err(e),
         },
-        "dblclick" => match arg_str(&args, "target") {
-            Some(target) => {
-                let approval = approval_of(&args);
-                if approval != Approval::Deny {
-                    agent::exec_op(
-                        &ctx,
-                        CmdOp::DblClick {
-                            target: target.to_string(),
-                            diff: arg_bool(&args, "diff"),
-                        },
-                        approval,
-                    )
-                    .await
-                } else {
-                    let diff = arg_bool(&args, "diff");
-                    match gate_action(&id, params, "dblclick", target, &ctx).await {
-                        Ok(Gated::Execute) => {
-                            agent::exec_op(
-                                &ctx,
-                                CmdOp::DblClick {
-                                    target: target.to_string(),
-                                    diff,
-                                },
-                                Approval::Auto,
-                            )
-                            .await
-                        }
-                        Ok(Gated::Respond(response)) => return response,
-                        Err(e) => Err(e),
-                    }
-                }
-            }
-            None => Err(AbError::BadArg("dblclick 缺少 target".to_string())),
-        },
-        "drag" => match (arg_str(&args, "from"), arg_str(&args, "to")) {
-            (Some(from), Some(to)) => {
-                agent::exec_op(
-                    &ctx,
-                    CmdOp::Drag {
-                        from: from.to_string(),
-                        to: to.to_string(),
-                        diff: arg_bool(&args, "diff"),
-                    },
-                    Approval::Deny,
-                )
-                .await
-            }
-            _ => Err(AbError::BadArg("drag 需要 from 与 to".to_string())),
-        },
-        "select" => match (arg_str(&args, "target"), arg_str_loose(&args, "value")) {
-            (Some(target), Some(value)) => {
-                agent::exec_op(
-                    &ctx,
-                    CmdOp::Select {
-                        target: target.to_string(),
-                        value,
-                        diff: arg_bool(&args, "diff"),
-                    },
-                    Approval::Deny,
-                )
-                .await
-            }
-            _ => Err(AbError::BadArg("select 需要 target 与 value".to_string())),
-        },
-        "upload" => match arg_str(&args, "target") {
-            Some(target) => {
-                let files = arg_str_list(&args, "files");
-                if files.is_empty() {
-                    Err(AbError::BadArg(
-                        "upload 需要 files（文件路径数组，至少一个）".to_string(),
-                    ))
-                } else {
-                    agent::exec_op(
-                        &ctx,
-                        CmdOp::Upload {
-                            target: target.to_string(),
-                            files,
-                            diff: arg_bool(&args, "diff"),
-                        },
-                        Approval::Deny,
-                    )
-                    .await
-                }
-            }
-            None => Err(AbError::BadArg("upload 缺少 target".to_string())),
-        },
-        "dialog" => match arg_str(&args, "action") {
-            Some(action) => {
-                agent::exec_op(
-                    &ctx,
-                    CmdOp::Dialog {
-                        action: action.to_string(),
-                    },
-                    Approval::Deny,
-                )
-                .await
-            }
-            None => Err(AbError::BadArg(
-                "dialog 缺少 action（accept / dismiss）".to_string(),
-            )),
-        },
-        "fetch" => match arg_str(&args, "url") {
-            Some(url) => {
-                agent::exec_op(
-                    &ctx,
-                    CmdOp::Fetch {
-                        url: url.to_string(),
-                        method: arg_str(&args, "method").unwrap_or("GET").to_string(),
-                        body: arg_str_loose(&args, "body"),
-                        headers: arg_str_list(&args, "headers"),
-                    },
-                    Approval::Deny,
-                )
-                .await
-            }
-            None => Err(AbError::BadArg("fetch 缺少 url".to_string())),
-        },
-        "script" => match args.get("ops") {
-            Some(Value::Array(_)) | Some(Value::Object(_)) => {
-                // 单个 op 对象也收（省一层方括号），与 CLI 的解析口径一致。
-                let items: Vec<Value> = match args.get("ops") {
-                    Some(Value::Array(items)) => items.clone(),
-                    Some(other) => vec![other.clone()],
-                    None => Vec::new(),
-                };
-                let mut ops: Vec<CmdOp> = Vec::with_capacity(items.len());
-                let mut failure: Option<AbError> = None;
-                for (index, item) in items.into_iter().enumerate() {
-                    match serde_json::from_value::<CmdOp>(item) {
-                        Ok(op) => ops.push(op),
-                        Err(e) => {
-                            failure = Some(AbError::BadArg(format!(
-                                "script 第 {} 条 op 解析失败: {e}",
-                                index + 1
-                            )));
-                            break;
-                        }
-                    }
-                }
-                match failure {
-                    Some(e) => Err(e),
-                    // script 的 approve 对里面每条 op 都生效（MCP 里没有别的地方能逐条批准）。
-                    None => agent::exec_op(&ctx, CmdOp::Script { ops }, approval_of(&args)).await,
-                }
-            }
-            _ => Err(AbError::BadArg(
-                "script 需要 ops：op 对象数组（形如 [{\"op\":\"title\"}]）".to_string(),
-            )),
-        },
-        other => Err(AbError::BadArg(format!("未知工具: {other}"))),
     };
 
     match result {
@@ -1153,15 +996,192 @@ async fn call_tool(
     }
 }
 
+/// 取一个必填字符串参数。
+fn req_str(args: &Value, key: &str, tool: &str) -> Result<String> {
+    arg_str(args, key)
+        .map(str::to_string)
+        .ok_or_else(|| AbError::BadArg(format!("{tool} 缺少 {key}")))
+}
+
+/// 工具名 → `cmd::Op`。`None` = 不是 op 型工具（spaces / screenshot 单独处理）。
+fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
+    let diff = arg_bool(args, "diff");
+    let op = match name {
+        "open" => CmdOp::Open {
+            url: req_str(args, "url", "open")?,
+        },
+        "snapshot" => CmdOp::Snapshot {
+            format: arg_str(args, "format").unwrap_or("text").to_string(),
+            scope: arg_str(args, "scope").unwrap_or("page").to_string(),
+            diff,
+        },
+        "click" => CmdOp::Click {
+            target: req_str(args, "target", "click")?,
+            diff,
+        },
+        "type" => CmdOp::Type {
+            target: req_str(args, "target", "type")?,
+            text: req_str(args, "text", "type")?,
+            diff,
+        },
+        "press" => CmdOp::Press {
+            key: req_str(args, "key", "press")?,
+            diff,
+        },
+        "scroll" => CmdOp::Scroll {
+            direction: arg_str(args, "direction").unwrap_or("down").to_string(),
+            diff,
+        },
+        "wait_for" => CmdOp::WaitFor {
+            selector: arg_str(args, "selector").map(str::to_string),
+            text: arg_str(args, "text").map(str::to_string),
+            fn_expr: arg_str(args, "fn")
+                .or_else(|| arg_str(args, "fn_expr"))
+                .map(str::to_string),
+            url: arg_str(args, "url").map(str::to_string),
+            timeout_ms: args
+                .get("timeout_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(10_000),
+        },
+        "evaluate" => CmdOp::Evaluate {
+            expression: req_str(args, "expression", "evaluate")?,
+        },
+        "tabs" => CmdOp::Tabs,
+        "cdp_raw" => CmdOp::CdpRaw {
+            method: req_str(args, "method", "cdp_raw")?,
+            params: args.get("params").cloned().unwrap_or_else(|| json!({})),
+            browser: matches!(arg_str(args, "session"), Some("browser")),
+        },
+        "hover" => CmdOp::Hover {
+            target: req_str(args, "target", "hover")?,
+            diff,
+        },
+        "dblclick" => CmdOp::DblClick {
+            target: req_str(args, "target", "dblclick")?,
+            diff,
+        },
+        "drag" => CmdOp::Drag {
+            from: req_str(args, "from", "drag")?,
+            to: req_str(args, "to", "drag")?,
+            diff,
+        },
+        "select" => CmdOp::Select {
+            target: req_str(args, "target", "select")?,
+            value: arg_str_loose(args, "value")
+                .ok_or_else(|| AbError::BadArg("select 缺少 value".to_string()))?,
+            diff,
+        },
+        "upload" => {
+            let mut files = arg_str_list(args, "files");
+            if files.is_empty() {
+                files = arg_str_list(args, "file");
+            }
+            CmdOp::Upload {
+                target: req_str(args, "target", "upload")?,
+                files,
+                diff,
+            }
+        }
+        "dialog" => CmdOp::Dialog {
+            action: arg_str(args, "action").unwrap_or("accept").to_string(),
+        },
+        "fetch" => CmdOp::Fetch {
+            url: req_str(args, "url", "fetch")?,
+            method: arg_str(args, "method").unwrap_or("GET").to_string(),
+            body: arg_str_loose(args, "body"),
+            headers: arg_str_list(args, "headers"),
+        },
+        "script" => {
+            let items: Vec<Value> = match args.get("ops") {
+                Some(Value::Array(items)) => items.clone(),
+                Some(other) => vec![other.clone()],
+                None => Vec::new(),
+            };
+            if items.is_empty() {
+                return Err(AbError::BadArg(
+                    "script 需要 ops：op 对象数组（形如 [{\"op\":\"title\"}]）".to_string(),
+                ));
+            }
+            let mut ops: Vec<CmdOp> = Vec::with_capacity(items.len());
+            for (index, item) in items.into_iter().enumerate() {
+                match serde_json::from_value::<CmdOp>(item) {
+                    Ok(op) => ops.push(op),
+                    Err(e) => {
+                        return Err(AbError::BadArg(format!(
+                            "script 第 {} 条 op 解析失败: {e}",
+                            index + 1
+                        )))
+                    }
+                }
+            }
+            CmdOp::Script { ops }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(op))
+}
+
+/// `snapshot` 工具：与 CLI `--json` / 文本两种形态保持一致。
+///
+/// `format=json` → 直接回快照 JSON；`format=text`（默认）→ `{ok, space, text, url}`
+/// （文本在 `Reply.raw` 里，不在 `Reply.json`）。
+async fn snapshot_tool(
+    st: &McpState,
+    space: &str,
+    policy: &Policy,
+    approval: Approval,
+    args: &Value,
+) -> Result<Value> {
+    let format = arg_str(args, "format").unwrap_or("text").to_string();
+    let op = CmdOp::Snapshot {
+        format: format.clone(),
+        scope: arg_str(args, "scope").unwrap_or("page").to_string(),
+        diff: arg_bool(args, "diff"),
+    };
+    let reply = st.pool.exec(space, policy, approval, op).await?;
+    if format.eq_ignore_ascii_case("json") {
+        return Ok(reply.json);
+    }
+    let url = reply.json.get("url").cloned().unwrap_or(Value::Null);
+    Ok(json!({
+        "ok": true,
+        "space": space,
+        "text": reply.raw.unwrap_or_default(),
+        "url": url,
+    }))
+}
+
+/// `screenshot` 工具：走同一条会话池连接，再把 PNG 读成 base64 塞进 `_image`。
+async fn screenshot_tool(st: &McpState, space: &str, args: &Value) -> Result<Value> {
+    let op = CmdOp::Screenshot {
+        out: arg_str(args, "out").map(str::to_string),
+    };
+    let reply = st.pool.exec(space, &st.policy, Approval::Deny, op).await?;
+    let path = reply
+        .json
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let encoded = std::fs::read(&path)
+        .ok()
+        .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+    let mut value = reply.json.clone();
+    if let (Some(obj), Some(data)) = (value.as_object_mut(), encoded) {
+        obj.insert("_image".to_string(), json!(data));
+    }
+    Ok(value)
+}
+
 // ---------------------------------------------------------------------------
 // Streamable HTTP 传输（2026-07-28）
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
 struct HttpState {
-    space: String,
-    launch: LaunchOptions,
-    policy: Policy,
+    /// 与 stdio 共用同一份运行态（默认 Space + policy + 会话池）。
+    mcp: Arc<McpState>,
     token: Option<String>,
 }
 
@@ -1177,9 +1197,7 @@ pub async fn serve_http(
     token: Option<String>,
 ) -> Result<u8> {
     let state = Arc::new(HttpState {
-        space,
-        launch,
-        policy,
+        mcp: McpState::new(space, launch, policy),
         token,
     });
     let app = Router::new()
@@ -1391,9 +1409,7 @@ async fn http_mcp(
                 "ttlMs": 60_000,
             }),
         ),
-        "tools/call" => {
-            call_tool(&st.space, &st.launch, &st.policy, request.get("params"), id).await
-        }
+        "tools/call" => call_tool(&st.mcp, request.get("params"), id).await,
         other => {
             return json_error(
                 StatusCode::NOT_FOUND,

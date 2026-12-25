@@ -449,6 +449,52 @@ async fn run_dialog(space: &str, raw_action: &str) -> Result<Reply> {
     Ok(dialog_reply(space, accept))
 }
 
+/// 已有缓存会话时，直接用它与页面的连接发 `Page.handleJavaScriptDialog`。
+///
+/// 与 [`exec_dialog_light`] 的区别：不新建连接（`Page.enable` 早已由缓存会话做过），
+/// 也不抢 `sess` 互斥锁 —— 弹框会把渲染进程卡住，锁可能正被一条长命令握着。
+pub async fn dialog_with_client(
+    client: &crate::cdp::CdpClient,
+    space: &str,
+    raw_action: &str,
+) -> Result<Reply> {
+    let accept = parse_dialog_action(raw_action)?;
+    let verb = if accept { "接受" } else { "取消" };
+    match client
+        .page_call("Page.handleJavaScriptDialog", json!({ "accept": accept }))
+        .await
+    {
+        Ok(_) => Ok(dialog_reply(space, accept)),
+        Err(e) => {
+            let text = e.to_string().to_lowercase();
+            if text.contains("no dialog") || text.contains("not showing") {
+                Err(AbError::Other(format!(
+                    "当前没有打开的 JS 对话框，无法{verb}（对话框得由页面自己触发：alert / confirm / prompt）"
+                )))
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+/// 危险动作预检（不点击）：给 MCP 的 MRTR 第一轮与 click 共用。
+pub async fn danger_of(session: &Session, raw_target: &str) -> Result<(bool, String)> {
+    let target = Target::parse(raw_target)?;
+    // ref 落在 iframe/OOPIF 里：probe 必须进那个 frame 跑（主世界找不到它的 ref）。
+    if let Target::Ref(r) = &target {
+        if let Some(fid) = session.state.frame_refs.get(r) {
+            return action::probe_danger_in_frame(&session.client, fid, &target).await;
+        }
+    }
+    action::probe_danger(
+        &session.client,
+        &target,
+        session.state.snapshot_doc_id.as_deref(),
+    )
+    .await
+}
+
 /// `dialog` 的返回形状（两条路共用：api 成功后的 Reply）。
 fn dialog_reply(space: &str, accept: bool) -> Reply {
     let action = if accept { "accept" } else { "dismiss" };
@@ -1254,19 +1300,15 @@ async fn exec_wait_for(
         let budget = deadline
             .saturating_duration_since(Instant::now())
             .min(Duration::from_secs(1));
-        let evaluated: Option<crate::error::Result<Value>> =
-            match tokio::time::timeout(budget, async {
-                if matches!(&target, super::WaitTarget::Function(_)) {
-                    session.client.evaluate(&expr).await
-                } else {
-                    session.client.evaluate_isolated(&expr).await
-                }
-            })
-            .await
-            {
-                Ok(result) => Some(result),
-                Err(_) => None,
-            };
+        let evaluated: Option<crate::error::Result<Value>> = tokio::time::timeout(budget, async {
+            if matches!(&target, super::WaitTarget::Function(_)) {
+                session.client.evaluate(&expr).await
+            } else {
+                session.client.evaluate_isolated(&expr).await
+            }
+        })
+        .await
+        .ok();
         let found = match evaluated {
             Some(Ok(value)) => value.as_bool().unwrap_or(false),
             Some(Err(e)) => return Err(e),

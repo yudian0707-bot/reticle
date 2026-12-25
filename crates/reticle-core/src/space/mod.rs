@@ -5,6 +5,9 @@
 //! 读 `%LOCALAPPDATA%\reticle\spaces\<name>.json` → 判断内核是否还活着
 //! → 活着就复用 / 死了就自动重启 → 连接 CDP → 干活 → 状态写回 → CLI 退出（浏览器继续跑）。
 
+mod pool;
+pub use pool::{CachedSession, SessionPool};
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -618,5 +621,74 @@ impl Session {
         self.state.last_used_at_ms = paths::now_ms();
         self.state.save()?;
         Ok(())
+    }
+}
+
+/// 全机 Space 概览（`space list --json` 与 MCP `spaces` 工具共用同一份实现）。
+///
+/// 不需要目标 Space 存活：逐条读状态文件，尽力探活（5s 上限），探不到就 `alive=false`。
+pub async fn spaces_overview() -> serde_json::Value {
+    use serde_json::json;
+    let states = SpaceState::list_all();
+    let now = crate::paths::now_ms();
+    let mut rows = Vec::new();
+    for state in states {
+        let alive = if state.ws_url.is_empty() {
+            state.pid != 0 && crate::proc::pid_alive(state.pid)
+        } else {
+            crate::kernel::is_alive(state.port, &state.ws_url).await
+        };
+        let tabs = if alive && !state.ws_url.is_empty() {
+            let probe = async {
+                let client = crate::cdp::CdpClient::connect(&state.ws_url).await.ok()?;
+                client.page_count().await.ok()
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(5), probe)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let uptime_ms = now.saturating_sub(state.created_at_ms);
+        let idle = crate::reaper::idle_ms(&state, now);
+        rows.push(json!({
+            "name": state.name,
+            "mode": state.mode,
+            "attached": state.is_attached(),
+            "pinned": state.pinned,
+            "pid": state.pid,
+            "port": state.port,
+            "alive": alive,
+            "tabs": tabs,
+            "uptime_ms": uptime_ms,
+            "uptime": human_uptime(uptime_ms),
+            "idle_ms": idle,
+            "idle": human_uptime(idle),
+            "kernel": state.kernel_kind,
+            "version": state.kernel_version,
+            "profile": state.user_data_dir,
+        }));
+    }
+    json!({"ok": true, "count": rows.len(), "spaces": rows})
+}
+
+/// 与 CLI `space list` 同口径（`2d3h4m` / `3h4m` / `4m5s` / `5s`）。
+pub fn human_uptime(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (d, h, m, s) = (
+        secs / 86_400,
+        (secs % 86_400) / 3600,
+        (secs % 3600) / 60,
+        secs % 60,
+    );
+    if d > 0 {
+        format!("{d}d{h}h{m}m")
+    } else if h > 0 {
+        format!("{h}h{m}m")
+    } else if m > 0 {
+        format!("{m}m{s}s")
+    } else {
+        format!("{s}s")
     }
 }
