@@ -1522,12 +1522,7 @@ fn network_cmd(
         items.retain(|e| e.get("seq").and_then(Value::as_u64) == Some(id));
     }
     if failed_only {
-        items.retain(|e| {
-            e.get("error").is_some()
-                || e.get("status")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|s| s >= 400)
-        });
+        items.retain(network_is_failed);
     }
     let total = items.len();
     if count_only {
@@ -2700,4 +2695,42 @@ fn now_unix() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// `network --failed` 的判定：被取消的请求（`canceled:true`）不算失败，
+/// 哪怕记录里还带着 `error`（导航 / window.stop() / AbortController 都会取消）。
+fn network_is_failed(e: &Value) -> bool {
+    if e.get("canceled").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    e.get("error").is_some()
+        || e.get("status")
+            .and_then(Value::as_u64)
+            .is_some_and(|s| s >= 400)
+}
+
+#[cfg(test)]
+mod network_filter_tests {
+    use super::network_is_failed;
+    use serde_json::json;
+
+    #[test]
+    fn canceled_request_is_not_failed_even_with_error() {
+        let e = json!({"url": "http://x/slow", "error": "net::ERR_ABORTED", "canceled": true});
+        assert!(!network_is_failed(&e));
+    }
+
+    #[test]
+    fn real_errors_and_4xx_still_failed() {
+        assert!(network_is_failed(&json!({"error": "net::ERR_NAME_NOT_RESOLVED"})));
+        assert!(network_is_failed(&json!({"status": 500})));
+        assert!(network_is_failed(&json!({"status": 404})));
+        assert!(!network_is_failed(&json!({"status": 200})));
+    }
+
+    #[test]
+    fn canceled_false_with_error_still_failed() {
+        let e = json!({"error": "net::ERR_CONNECTION_REFUSED", "canceled": false});
+        assert!(network_is_failed(&e));
+    }
 }

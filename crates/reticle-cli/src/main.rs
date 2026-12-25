@@ -34,7 +34,7 @@ fn main() -> ExitCode {
             }
     );
     if !is_serve {
-        reticle_core::watchdog::arm(watchdog_limit(), json);
+        reticle_core::watchdog::arm(watchdog_limit(&parsed), json);
     }
 
     // `space reap` 是纯同步的阻塞扫描（文件 + taskkill + thread::sleep），不碰 CDP；
@@ -99,13 +99,23 @@ fn main() -> ExitCode {
     std::process::exit(i32::try_from(code).unwrap_or(1));
 }
 
-/// 命令硬上限：默认 [`reticle_core::watchdog::DEFAULT_LIMIT_SECS`]，可用
-/// `RETICLE_TIMEOUT_SECS` 覆盖（0 或非法值按默认处理）。
-fn watchdog_limit() -> Duration {
-    let secs = std::env::var("RETICLE_TIMEOUT_SECS")
+/// 命令硬上限：`max(120s, 命令预算 + 15s)`。
+///
+/// 命令预算取 `RETICLE_TIMEOUT_SECS`（未设/非法按默认 120s）与该命令自带的
+/// `--timeout-ms`（如 `wait-for`）里较大的那个；再加 15s 余量，保证看门狗
+/// 永远晚于命令自己的预算 —— 不会出现「CLI 先被看门狗杀掉、serve/内核侧
+/// 的命令还在继续带副作用执行」。
+fn watchdog_limit(parsed: &cli::Cli) -> Duration {
+    let env_secs = std::env::var("RETICLE_TIMEOUT_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|v| *v > 0)
         .unwrap_or(reticle_core::watchdog::DEFAULT_LIMIT_SECS);
-    Duration::from_secs(secs)
+    let cmd_ms = match &parsed.cmd {
+        cli::Command::WaitFor { timeout_ms, .. } => *timeout_ms,
+        _ => 0,
+    };
+    let budget_ms = env_secs.saturating_mul(1000).max(cmd_ms);
+    let floor = Duration::from_secs(reticle_core::watchdog::DEFAULT_LIMIT_SECS);
+    (Duration::from_millis(budget_ms) + Duration::from_secs(15)).max(floor)
 }

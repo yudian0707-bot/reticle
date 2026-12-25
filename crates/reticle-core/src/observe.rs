@@ -194,7 +194,12 @@ impl Observer {
                     if let Some(obj) = pending.as_object_mut() {
                         obj.remove("start");
                         obj.insert("kind".to_string(), json!("network"));
-                        obj.insert("error".to_string(), json!(error));
+                        // canceled=true 是中断（导航 / window.stop() / 主动 abort）造成的，
+                        // 不是失败：只记 canceled 标记，不写 error —— 否则 `network --failed`
+                        // 会把被取消的请求当成失败请求。
+                        if !canceled {
+                            obj.insert("error".to_string(), json!(error));
+                        }
                         obj.insert("canceled".to_string(), json!(canceled));
                     }
                     self.push_record(pending);
