@@ -62,7 +62,7 @@
 
 **为什么 world 迁移要带回归门禁**：ref 号、`seed`、`--diff` 基线都依赖注入脚本在主世界里的执行顺序；迁移后必须逐字节比对 fixture 输出。
 
-## 2.5 0.5.1 —— 止血与贯通（🚧 2026-12-26 进行中）
+## 2.5 0.5.1 —— 止血与贯通（✅ 2026-12-26 交付，tag 待打）
 
 计划全文：`docs/plans/2026-12-26-v0.5.1-0.7.md`。四条支线（A/B/C/D）并行，按「先合 B/C/D，最后合 A」的顺序收口。
 
@@ -71,9 +71,9 @@
 | **B** isolated world 封口 | 7 处引擎内部求值迁 `evaluate_isolated`；`stealth.js` 死代码删除；`wait_for` 保活 + 单次求值超时；`navigate` 只重试瞬时错误；`ready_timed_out` 透出 | ✅ 已合并（`tests/iw-golden` 16/16、`isolated-world` 13/13、`isolated-world-poison` 13/13；`reports/0.5.1-stealth-audit.md`） |
 | **C** WebMCP 双形态 | `toolManager` / `Tool.execute` / `source.origin` 兼容；危险词与 allowlist 闸门 | ✅ 已合并（`tests/webmcp.sh` 11 项） |
 | **D** 稳健性 | iframe 按 `frameId` 精绑 + OOPIF detach；`network --failed` 排除 canceled；`SpaceLock` 异步并入 `OPEN_TIMEOUT`；CLI watchdog 预算对齐 | ✅ 已合并（`tests/frames.sh` 12 项；`network_is_failed` 单测 3 项） |
-| **A** MCP 连接池 / 去双实现 / serve dialog | `SessionPool` 三端共用；MCP stdio 并发化 + `notifications/cancelled`；删 `agent/mod.rs` 双实现并修 5 处漂移；serve `dialog` 不抢 Space 锁 | 🚧 待做 |
+| **A** MCP 连接池 / 去双实现 / serve dialog | `reticle_core::space::SessionPool` 三端共用；MCP stdio `tokio::spawn` + stdout 串行 + `notifications/cancelled` → `-32800`；删 `agent/mod.rs` 12 个重复工具（~390 行）并修 5 处漂移（iframe refs / spaces 字段 / `approve:"gui"` / click danger / 重复 guard）；`CdpClient` 可克隆共享 WS，serve `dialog` 不抢会话锁 | ✅ 已合并（`tests/mcp-latency.sh` 8 项：title p50 0.1ms、evaluate p50 1.4ms、spaces 2ms、cancel 0ms、iframe+OOPIF click、dialog 3ms） |
 
-新增 `tests/gate.sh`：一条命令跑完全部验收（版本断言 + 自动纳入新增 `tests/*.sh`）；`.gitattributes` 锁死 `tests/golden` 不做 CRLF 转换。
+新增 `tests/gate.sh`：一条命令跑完全部验收（版本断言 + 自动纳入新增 `tests/*.sh`），当前 **11/11 suites 全绿**（stress / attach / iw-golden / isolated-world / mcp-mrtr / mcp-http / observe / webmcp / frames / isolated-world-poison / mcp-latency，约 2.5 分钟）；`.gitattributes` 锁死 `tests/golden` 不做 CRLF 转换。
 
 ## 3. 观望清单（含重新评估的触发条件）
 

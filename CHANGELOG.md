@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## 0.5.1 — 2026-12-26（进行中）
+## 0.5.1 — 2026-12-26
 
 ### Fixed — 稳健性（D 支线，已合并）
 

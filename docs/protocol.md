@@ -91,7 +91,8 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 - `{}` → `{"ok":true,"space","count","tabs":[{"id","url","title","current"}]}`
 
 ### `spaces`
-- CLI：`spaces`（等价 `space list`）→ `{"ok":true,"count","spaces":[{"name","mode","attached","pinned","pid","port","alive","tabs","uptime_ms","idle_ms","kernel","version","profile"}]}`
+- CLI：`spaces`（等价 `space list`）→ `{"ok":true,"count","spaces":[{"name","mode","attached","pinned","pid","port","alive","tabs","uptime_ms","uptime","idle_ms","idle","kernel","version","profile"}]}`
+  （`uptime` / `idle` 是人类可读版，与 CLI `space list` 同口径；MCP 的 `spaces` 工具与本行同构）
   （`mode` = `owned` | `attached`；attached 的语义见 §5.5）
 
 ### `cdp_raw`
@@ -224,8 +225,19 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 - **conformance 夹具**：`RETICLE_MCP_TEST_FIXTURES=1` 时额外注册 8 个
   `test_input_required_result_*` 工具 + 1 个 `test_input_required_result_prompt`（只给官方套件用；
   默认工具表仍是 20 个）。
-- 验收脚本：`bash tests/mcp-http.sh`（14 项）与 `bash tests/mcp-mrtr.sh`（40 项：MRTR 两轮 /
-  篡改 / 拒绝 / skills digest / 夹具 / 工具表计数）。
+- **连接池**：serve / `mcp`（stdio）/ `mcp --http` 共用 `reticle_core::space::SessionPool` —— 每个 Space
+  一条缓存 CDP 长连接（`RETICLE_SERVE_TTL_SECS`，默认 300s，只放连接不杀内核；CDP/内核错误时
+  无副作用命令自动丢缓存重开一次）。stdio 里连续 `title` / `evaluate` 不再重连，p50 从 ~200ms 降到
+  **≈0.1–2ms**。
+- **stdio 并发与取消**：每个请求 `tokio::spawn`，响应经同一把 stdout 锁串行写出；长时间命令
+  （`wait_for`）不再阻塞同会话的 `spaces` / `tabs`。`notifications/cancelled`（`params.requestId`）
+  会 abort 在途任务并回 `-32800`。
+- **对话框**：`dialog` 命中缓存会话时**不抢会话互斥锁**，直接用共享的同一条 WS 发
+  `Page.handleJavaScriptDialog` —— 页面弹 `confirm()` 卡住渲染进程时，`dialog accept` 仍毫秒级返回。
+- **`approve:"gui"`**：MCP 的 `approve:"gui"` 会透传 `Approval::Gui`（交给 GUI 弹窗），不再被当成拒绝。
+- 验收脚本：`bash tests/mcp-http.sh`（14 项）、`bash tests/mcp-mrtr.sh`（40 项：MRTR 两轮 /
+  篡改 / 拒绝 / skills digest / 夹具 / 工具表计数）与 `bash tests/mcp-latency.sh`（8 项：会话池
+  p50 / 并发 `wait_for` + `spaces` / `notifications/cancelled` / iframe+OOPIF ref / serve dialog 快通道）。
 - **Streamable HTTP**：`reticle mcp --http --port 8788 --token <t>` → `POST http://127.0.0.1:8788/mcp`（只绑本机）。
   - 必须带 `Authorization: Bearer <t>`（缺失/错误 → 401）、`MCP-Protocol-Version`、`Mcp-Method`；
     `tools/call` / `resources/read` 还要 `Mcp-Name`。头与 body 不一致 → 400 + `-32020 HeaderMismatch`。
