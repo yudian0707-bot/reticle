@@ -4,110 +4,69 @@
 <meta charset="utf-8">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 1080px; height: 1350px; overflow: hidden; background: #0A0C10; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; background: #000; }
   .poster {
-    position: relative; width: 1080px; height: 1350px; overflow: hidden;
-    display: flex; flex-direction: column;
-    padding: 64px 76px 66px;
-    background:
-      radial-gradient(820px 640px at 14% 4%, rgba(120,160,210,.16), rgba(120,160,210,0) 60%),
-      radial-gradient(700px 620px at 96% 96%, rgba(215,160,82,.13), rgba(215,160,82,0) 60%),
-      linear-gradient(165deg, #11151B 0%, #0B0E12 55%, #090B0F 100%);
-    color: #F1EFE9;
-    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    position: relative; width: 1080px; height: 1350px; overflow: hidden; background: #000;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 58px 76px 70px;
+    color: #F4F1EA; font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   }
-  .dots {
-    position: absolute; inset: 0; pointer-events: none; opacity: .45;
-    background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.3px);
-    background-size: 28px 28px;
-    -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 75%);
-            mask-image: linear-gradient(180deg, #000 0%, transparent 75%);
-  }
-  .grain {
-    position: absolute; inset: 0; pointer-events: none; opacity: .5; mix-blend-mode: soft-light;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.10 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
-  }
-  .meta { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: baseline; }
-  .meta .k { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .42em; color: #BFD6EC; }
-  .meta .v { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .14em; color: #AEB9C5; }
+  .bg { position: absolute; inset: 0; background: url("bg/bg-rings.png") 50% 50% / cover no-repeat; }
+  .scrim-top { position: absolute; left: 0; right: 0; top: 0; height: 600px;
+    background: linear-gradient(180deg, rgba(0,0,0,.97) 0%, rgba(0,0,0,.9) 42%, rgba(0,0,0,0) 100%); }
+  .scrim-bot { position: absolute; left: 0; right: 0; bottom: 0; height: 430px;
+    background: linear-gradient(0deg, rgba(0,0,0,.97) 0%, rgba(0,0,0,.78) 40%, rgba(0,0,0,0) 100%); }
+  .grain { position: absolute; inset: 0; pointer-events: none; opacity: .5; mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.10 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
 
-  .bgret { position: absolute; right: -210px; top: 430px; width: 540px; height: 540px; opacity: .09; pointer-events: none; z-index: 0; }
-  .body { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; justify-content: center; }
+  .head { position: relative; z-index: 2; }
+  .meta { display: flex; justify-content: space-between; align-items: baseline; }
+  .meta .l { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .42em; color: #BFD6EC; }
+  .meta .r { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .14em; color: #A9B4C0; }
+
+  .top { position: relative; z-index: 2; }
   h2 {
-    font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: 112px; line-height: 1.0;
-    letter-spacing: -0.025em; color: #F3F1EB;
+    margin-top: 26px; font-family: Georgia, "Times New Roman", serif; font-weight: 400;
+    font-size: 96px; line-height: 1.04; letter-spacing: -0.025em; color: #F6F2E9;
+    text-shadow: 0 2px 30px rgba(0,0,0,.8);
   }
-  h2 em { font-style: italic; color: #D7A052; }
-  .cnline { margin-top: 24px; font-size: 31px; letter-spacing: .01em; color: #A6B0BB; }
+  h2 em { font-style: italic; color: #E0A94E; }
 
-  .term {
-    margin-top: 48px; position: relative; overflow: hidden;
-    border: 1px solid rgba(255,255,255,.10); border-radius: 20px;
-    background: linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.015));
-    box-shadow: 0 30px 80px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06);
-    padding: 34px 44px 34px;
-    font-family: Consolas, "Courier New", monospace;
-  }
-  .term .bar { display: flex; gap: 8px; margin-bottom: 22px; }
-  .term .bar i { width: 12px; height: 12px; border-radius: 50%; background: rgba(255,255,255,.14); }
-  .term .bar i:first-child { background: rgba(143,179,217,.8); }
-  .cmd { font-size: 40px; color: #E9E6DE; line-height: 1.4; white-space: pre; }
-  .cmd .p { color: #D7A052; }
+  .bot { position: relative; z-index: 2; }
+  .cmd { font-family: Consolas, "Courier New", monospace; font-size: 42px; color: #EFECE4; white-space: nowrap; }
+  .cmd .p { color: #E0A94E; }
   .cmd .a { color: #8FB3D9; }
-  .cursor { display: inline-block; width: 14px; height: 40px; background: #D7A052; margin-left: 10px; vertical-align: -6px; }
-  .out { margin-top: 14px; padding-left: 2px; font-size: 20px; line-height: 1.6; color: #B4BFCA; white-space: nowrap; }
-  .out b { color: #E2E8EE; font-weight: 400; }
-
-  .rows { margin-top: 38px; }
-  .row { padding: 24px 4px; border-top: 1px solid rgba(255,255,255,.09); }
-  .row:last-child { border-bottom: 1px solid rgba(255,255,255,.09); }
-  .row .tag { font-family: Consolas, "Courier New", monospace; font-size: 26px; color: #D7A052; letter-spacing: .01em; }
-  .row .txt { margin-top: 8px; font-size: 23px; color: #B4BDC7; letter-spacing: .02em; }
-
-  .foot { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding-top: 22px; }
-  .foot .line { flex: 1; height: 1px; margin-right: 26px; background: linear-gradient(90deg, rgba(255,255,255,.18), rgba(255,255,255,0)); }
-  .wm { font-family: Georgia, "Times New Roman", serif; font-size: 30px; color: #DDDAE2; letter-spacing: -.01em; }
-  .wm .dot { color: #D7A052; }
+  .cursor { display: inline-block; width: 14px; height: 42px; background: #E0A94E; margin-left: 12px; vertical-align: -7px; }
+  .rule { height: 1px; margin: 24px 0 20px; background: linear-gradient(90deg, rgba(255,255,255,.30), rgba(255,255,255,0)); }
+  .facts { display: flex; gap: 34px; font-family: Consolas, "Courier New", monospace; font-size: 20px; color: #C9D2DC; white-space: nowrap; }
+  .facts b { color: #E7B45C; font-weight: 400; }
 </style>
 </head>
 <body>
 <div class="poster">
-  <div class="dots"></div>
+  <div class="bg"></div>
+  <div class="scrim-top"></div>
+  <div class="scrim-bot"></div>
   <div class="grain"></div>
-  <svg class="bgret" viewBox="0 0 400 400" aria-hidden="true">
-    <g fill="none" stroke="#C9C7C0">
-      <circle cx="200" cy="200" r="182" stroke-width="1" opacity="0.5"/>
-      <circle cx="200" cy="200" r="132" stroke-width="1" opacity="0.6"/>
-      <circle cx="200" cy="200" r="86" stroke-width="1.5" opacity="0.7"/>
-      <path d="M200 2 V70 M200 330 V398 M2 200 H70 M330 200 H398" stroke-width="1.4" opacity="0.7" stroke-linecap="round"/>
-    </g>
-  </svg>
 
-  <div class="meta">
-    <span class="k">ATTACH</span>
-    <span class="v">RETICLE 0.5.0</span>
-  </div>
-
-  <div class="body">
-    <h2>Your browser.<br><em>Your logins.</em></h2>
-    <div class="cnline">Take over the browser you’re already signed into.</div>
-
-    <div class="term">
-      <div class="bar"><i></i><i></i><i></i></div>
-      <div class="cmd"><span class="p">$</span> reticle <span class="a">connect</span> 9222<span class="cursor"></span></div>
-      <div class="out">{"attached":true,"mode":"<b>attached</b>","tabs":1,"pinned":false}</div>
+  <div class="head">
+    <div class="meta">
+      <span class="l">ATTACH</span>
+      <span class="r">RETICLE 0.5.0</span>
     </div>
-
-    <div class="rows">
-      <div class="row"><div class="tag">space reap → skip_attached</div><div class="txt">The reaper never kills your browser.</div></div>
-      <div class="row"><div class="tag">--pin-tab → tab_gone / tab_locked</div><div class="txt">Closed or taken? You get a real error code.</div></div>
-      <div class="row"><div class="tag">no relaunch, no re-login</div><div class="txt">Logins, extensions, open tabs — untouched.</div></div>
+    <div class="top">
+      <h2>Your browser.<br><em>Your logins.</em></h2>
     </div>
   </div>
 
-  <div class="foot">
-    <div class="line"></div>
-    <div class="wm">reticle<span class="dot">.</span></div>
+  <div class="bot">
+    <div class="cmd"><span class="p">$</span> reticle <span class="a">connect</span> 9222<span class="cursor"></span></div>
+    <div class="rule"></div>
+    <div class="facts">
+      <span>reap → <b>skip_attached</b></span>
+      <span>pin-tab → <b>tab_gone</b> / <b>tab_locked</b></span>
+      <span><b>no relaunch</b></span>
+    </div>
   </div>
 </div>
 </body>
