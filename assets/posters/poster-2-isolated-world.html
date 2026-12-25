@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; background: #0A0C10; }
+  .poster {
+    position: relative; width: 1080px; height: 1350px; overflow: hidden;
+    display: flex; flex-direction: column;
+    padding: 64px 76px 58px;
+    background:
+      radial-gradient(760px 620px at 84% 10%, rgba(215,160,82,.14), rgba(215,160,82,0) 62%),
+      radial-gradient(1000px 800px at 0% 100%, rgba(70,110,160,.12), rgba(70,110,160,0) 60%),
+      linear-gradient(170deg, #12161C 0%, #0B0E12 55%, #090B0F 100%);
+    color: #F1EFE9;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  }
+  .dots {
+    position: absolute; inset: 0; pointer-events: none; opacity: .5;
+    background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.3px);
+    background-size: 28px 28px;
+    -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 70%);
+            mask-image: linear-gradient(180deg, #000 0%, transparent 70%);
+  }
+  .grain {
+    position: absolute; inset: 0; pointer-events: none; opacity: .5; mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.10 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .meta { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: baseline; }
+  .meta .k { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .42em; color: #D7A052; }
+  .meta .v { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .14em; color: #AEB9C5; }
+  .meta .v .cn { letter-spacing: .08em; }
+
+  .body { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; justify-content: center; }
+  h2 {
+    font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: 120px; line-height: 1.04;
+    letter-spacing: -0.025em; color: #F3F1EB;
+  }
+  h2 em { font-style: italic; color: #D7A052; }
+  .cnline { margin-top: 28px; font-size: 27px; letter-spacing: .16em; color: #9AA4AF; }
+
+  .code {
+    margin-top: 50px; position: relative; width: 812px;
+    border: 1px solid rgba(255,255,255,.10); border-radius: 20px;
+    background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.015));
+    box-shadow: 0 30px 80px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06);
+    padding: 38px 44px 40px;
+    font-family: Consolas, "Courier New", monospace;
+  }
+  .code .bar { display: flex; gap: 8px; margin-bottom: 26px; }
+  .code .bar i { width: 12px; height: 12px; border-radius: 50%; background: rgba(255,255,255,.26); }
+  .code .bar i:first-child { background: rgba(215,160,82,.75); }
+  .ln { font-size: 33px; line-height: 1.66; color: #DDE3E9; white-space: pre; }
+  .ln .k { color: #8FB3D9; }
+  .ln .s { color: #C9B27C; }
+  .ln .c { color: #8C97A4; }
+  .answer { display: flex; align-items: center; gap: 16px; margin-top: 18px; padding-top: 20px; border-top: 1px dashed rgba(255,255,255,.12); }
+  .answer .arrow { font-size: 40px; line-height: 1; color: #8A96A3; }
+  .answer .big { font-size: 104px; line-height: .78; height: 84px; display: inline-flex; align-items: center; color: #D7A052; text-shadow: 0 0 44px rgba(215,160,82,.35); }
+  .answer .ok { font-family: "Segoe UI", sans-serif; font-size: 21px; line-height: 1; letter-spacing: .16em; color: #8592A0; margin-left: 4px; }
+
+  .desc { margin-top: 40px; font-size: 26px; line-height: 1.72; color: #AEB7C1; letter-spacing: .01em; }
+  .desc b { color: #F1EFE9; font-weight: 600; }
+
+  .foot { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding-top: 22px; }
+  .foot .line { flex: 1; height: 1px; margin-right: 26px; background: linear-gradient(90deg, rgba(255,255,255,.18), rgba(255,255,255,0)); }
+  .wm { font-family: Georgia, "Times New Roman", serif; font-size: 30px; color: #DDDAE2; letter-spacing: -.01em; }
+  .wm .dot { color: #D7A052; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <div class="dots"></div>
+  <div class="grain"></div>
+
+  <div class="meta">
+    <span class="k">0.5.0 — ISOLATED WORLD</span>
+    <span class="v">RETICLE<span class="cn"> · 准星</span></span>
+  </div>
+
+  <div class="body">
+    <h2>Invisible<br><em>to the page.</em></h2>
+    <div class="cnline">页面看不见，也污染不了的快照引擎</div>
+
+    <div class="code">
+      <div class="bar"><i></i><i></i><i></i></div>
+<div class="ln"><span class="c">// in the page’s own world</span></div>
+<div class="ln"><span class="k">Object</span>.keys(window)</div>
+<div class="ln">  .filter(k =&gt; k.startsWith(<span class="s">"__ab"</span>))</div>
+      <div class="answer">
+        <span class="arrow">→</span>
+        <span class="big">[]</span>
+        <span class="ok">ZERO LEAK</span>
+      </div>
+    </div>
+
+    <div class="desc">快照引擎与动作探针，全部住在命名 <b>isolated world</b> 里。<br>页面脚本既读不到它们，也伪造不了。</div>
+  </div>
+
+  <div class="foot">
+    <div class="line"></div>
+    <div class="wm">reticle<span class="dot">.</span></div>
+  </div>
+</div>
+</body>
+</html>

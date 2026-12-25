@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; background: #0A0C10; }
+  .poster {
+    position: relative; width: 1080px; height: 1350px; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 64px 76px 68px;
+    background:
+      radial-gradient(920px 760px at 50% 31%, rgba(215,160,82,.17), rgba(215,160,82,0) 62%),
+      radial-gradient(1200px 700px at 50% 108%, rgba(96,130,180,.10), rgba(96,130,180,0) 60%),
+      linear-gradient(180deg, #12161C 0%, #0B0E12 52%, #090B0F 100%);
+    color: #F1EFE9;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  }
+  .dots {
+    position: absolute; inset: 0; pointer-events: none; opacity: .55;
+    background-image: radial-gradient(rgba(255,255,255,.075) 1px, transparent 1.3px);
+    background-size: 28px 28px;
+    -webkit-mask-image: radial-gradient(760px 620px at 50% 38%, #000 0%, transparent 78%);
+            mask-image: radial-gradient(760px 620px at 50% 38%, #000 0%, transparent 78%);
+  }
+  .grain {
+    position: absolute; inset: 0; pointer-events: none; opacity: .5; mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.10 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .frame { position: absolute; inset: 26px; border: 1px solid rgba(255,255,255,.07); pointer-events: none; }
+  .frame::before, .frame::after, .corner { content: ""; position: absolute; width: 18px; height: 18px; border-color: rgba(215,160,82,.65); border-style: solid; }
+  .frame::before { left: -1px; top: -1px; border-width: 1px 0 0 1px; }
+  .frame::after { right: -1px; top: -1px; border-width: 1px 1px 0 0; }
+  .corner { position: absolute; }
+  .corner.bl { left: -1px; bottom: -1px; border-width: 0 0 1px 1px; }
+  .corner.br { right: -1px; bottom: -1px; border-width: 0 1px 1px 0; }
+
+  .meta { position: relative; z-index: 2; width: 100%; display: flex; justify-content: space-between; align-items: baseline; }
+  .meta .left { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .42em; color: #98A3AE; }
+  .meta .left .cn { letter-spacing: .08em; color: #98A3AE; }
+  .meta .right { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .14em; color: #85909C; }
+
+  .hero { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; margin-top: 4px; }
+  .reticle { width: 352px; height: 352px; display: block; margin-bottom: 26px; filter: drop-shadow(0 0 46px rgba(215,160,82,.22)); }
+  h1.word {
+    font-family: Georgia, "Times New Roman", serif; font-weight: 400;
+    font-size: 206px; line-height: .92; letter-spacing: -0.035em; color: #F3F1EB;
+    text-shadow: 0 2px 40px rgba(0,0,0,.55);
+    transform: translateX(24px);
+  }
+  h1.word .dot { color: #D7A052; }
+  .tagline { margin-top: 30px; font-family: Georgia, "Times New Roman", serif; font-style: italic; font-size: 40px; color: #D3CCBC; letter-spacing: .01em; }
+  .cn { margin-top: 24px; font-size: 25px; letter-spacing: .16em; color: #9AA5B1; }
+
+  .foot { position: relative; z-index: 2; width: 100%; }
+  .rule { height: 1px; background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.16), rgba(255,255,255,0)); margin-bottom: 28px; }
+  .chips { display: flex; justify-content: center; gap: 16px; }
+  .chip {
+    font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .3em; text-indent: .3em;
+    color: #D5D0C2; padding: 10px 24px; border: 1px solid rgba(255,255,255,.22); border-radius: 999px;
+    background: rgba(255,255,255,.03);
+  }
+  .chip.amber { color: #E7BC7A; border-color: rgba(215,160,82,.55); }
+  .url { margin-top: 24px; text-align: center; font-family: Consolas, "Courier New", monospace; font-size: 15px; letter-spacing: .08em; color: #7C8794; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <div class="dots"></div>
+  <div class="grain"></div>
+  <div class="frame"><span class="corner bl"></span><span class="corner br"></span></div>
+
+  <div class="meta">
+    <span class="left">RETICLE<span class="cn"> — 准星</span></span>
+    <span class="right">v0.5.0 · MIT · Windows x64</span>
+  </div>
+
+  <div class="hero">
+    <svg class="reticle" viewBox="0 0 400 400" aria-hidden="true">
+      <g fill="none" stroke="#C9C7C0">
+        <circle cx="200" cy="200" r="182" stroke-width="1" opacity="0.20"/>
+        <circle cx="200" cy="200" r="132" stroke-width="1" opacity="0.30"/>
+        <circle cx="200" cy="200" r="86" stroke-width="1.6" opacity="0.52"/>
+        <path d="M200 2 V70 M200 330 V398 M2 200 H70 M330 200 H398" stroke-width="1.4" opacity="0.55" stroke-linecap="round"/>
+        <path d="M72 72 L108 108 M328 72 L292 108 M72 328 L108 292 M328 328 L292 292" stroke-width="1.2" opacity="0.32" stroke-linecap="round"/>
+        <circle cx="200" cy="200" r="17" fill="#D7A052" stroke="none"/>
+      </g>
+    </svg>
+    <h1 class="word">reticle<span class="dot">.</span></h1>
+    <div class="tagline">The browser an agent can aim.</div>
+    <div class="cn">给 AI agent 的浏览器外壳</div>
+  </div>
+
+  <div class="foot">
+    <div class="rule"></div>
+    <div class="chips">
+      <span class="chip">CLI</span>
+      <span class="chip amber">MCP</span>
+      <span class="chip">GUI</span>
+    </div>
+    <div class="url">github.com/yudian0707-bot/reticle</div>
+  </div>
+</div>
+</body>
+</html>

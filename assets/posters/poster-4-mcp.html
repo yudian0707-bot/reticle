@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; background: #F2EEE4; }
+  .poster {
+    position: relative; width: 1080px; height: 1350px; overflow: hidden;
+    display: flex; flex-direction: column;
+    padding: 64px 80px 58px;
+    background:
+      radial-gradient(760px 560px at 100% 0%, rgba(192,138,54,.16), rgba(192,138,54,0) 62%),
+      radial-gradient(800px 620px at 0% 100%, rgba(20,23,26,.06), rgba(20,23,26,0) 60%),
+      linear-gradient(180deg, #F5F1E8 0%, #EFEADD 100%);
+    color: #14171A;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  }
+  .dots {
+    position: absolute; inset: 0; pointer-events: none; opacity: .6;
+    background-image: radial-gradient(rgba(20,23,26,.15) 1px, transparent 1.3px);
+    background-size: 28px 28px;
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 45%, transparent 100%);
+            mask-image: linear-gradient(180deg, transparent 0%, #000 45%, transparent 100%);
+  }
+  .grain {
+    position: absolute; inset: 0; pointer-events: none; opacity: .35; mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.1  0 0 0 0 0.09  0 0 0 0 0.07  0 0 0 0.07 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .meta { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: baseline; }
+  .meta .k { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .42em; color: #8E5F18; }
+  .meta .v { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .14em; color: #6E6657; }
+
+  .body { position: relative; z-index: 2; flex: 1; display: flex; flex-direction: column; justify-content: center; }
+  h2 {
+    font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: 112px; line-height: 1.06;
+    letter-spacing: -0.03em; color: #14171A;
+  }
+  h2 em { font-style: italic; color: #A8701E; }
+  .cnline { margin-top: 26px; font-size: 27px; letter-spacing: .1em; color: #4F4A41; }
+
+  .grid {
+    margin-top: 46px; display: grid; grid-template-columns: repeat(4, 1fr);
+    border-top: 1px solid rgba(20,23,26,.35);
+  }
+  .cell {
+    border-bottom: 1px solid rgba(20,23,26,.14);
+    padding: 17px 8px 19px 0; display: flex; align-items: baseline; gap: 12px;
+  }
+  .cell .n { font-family: Consolas, "Courier New", monospace; font-size: 15px; color: #8E5F18; letter-spacing: .04em; }
+  .cell .t { font-family: Consolas, "Courier New", monospace; font-size: 27px; color: #1B1F24; letter-spacing: -.01em; }
+
+  .cmd {
+    margin-top: 54px; padding: 22px 26px; border: 1px solid rgba(20,23,26,.26); border-radius: 14px;
+    background: rgba(255,255,255,.5); font-family: Consolas, "Courier New", monospace; color: #2A2F36;
+  }
+  .cmd .c1 { font-size: 25px; line-height: 1.3; }
+  .cmd .p { color: #A8701E; }
+  .cmd .c2 { margin-top: 10px; font-size: 19px; line-height: 1.4; color: #5E584E; white-space: nowrap; }
+
+  .foot { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding-top: 22px; }
+  .wm { font-family: Georgia, "Times New Roman", serif; font-size: 30px; color: #1B1F24; letter-spacing: -.01em; }
+  .wm .dot { color: #A8701E; }
+  .url { font-family: Consolas, "Courier New", monospace; font-size: 15px; letter-spacing: .06em; color: #6E6657; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <div class="dots"></div>
+  <div class="grain"></div>
+
+  <div class="meta">
+    <span class="k">MCP · 2026-07-28</span>
+    <span class="v">RETICLE · 准星</span>
+  </div>
+
+  <div class="body">
+    <h2>Twenty tools.<br><em>One browser.</em></h2>
+    <div class="cnline">MCP 原生 · 20 个带注解工具 · 一条命令接入</div>
+
+    <div class="grid">
+      <div class="cell"><span class="n">01</span><span class="t">open</span></div>
+      <div class="cell"><span class="n">02</span><span class="t">snapshot</span></div>
+      <div class="cell"><span class="n">03</span><span class="t">click</span></div>
+      <div class="cell"><span class="n">04</span><span class="t">type</span></div>
+      <div class="cell"><span class="n">05</span><span class="t">press</span></div>
+      <div class="cell"><span class="n">06</span><span class="t">scroll</span></div>
+      <div class="cell"><span class="n">07</span><span class="t">wait_for</span></div>
+      <div class="cell"><span class="n">08</span><span class="t">screenshot</span></div>
+      <div class="cell"><span class="n">09</span><span class="t">evaluate</span></div>
+      <div class="cell"><span class="n">10</span><span class="t">tabs</span></div>
+      <div class="cell"><span class="n">11</span><span class="t">spaces</span></div>
+      <div class="cell"><span class="n">12</span><span class="t">cdp_raw</span></div>
+      <div class="cell"><span class="n">13</span><span class="t">hover</span></div>
+      <div class="cell"><span class="n">14</span><span class="t">dblclick</span></div>
+      <div class="cell"><span class="n">15</span><span class="t">drag</span></div>
+      <div class="cell"><span class="n">16</span><span class="t">select</span></div>
+      <div class="cell"><span class="n">17</span><span class="t">upload</span></div>
+      <div class="cell"><span class="n">18</span><span class="t">dialog</span></div>
+      <div class="cell"><span class="n">19</span><span class="t">fetch</span></div>
+      <div class="cell"><span class="n">20</span><span class="t">script</span></div>
+    </div>
+
+    <div class="cmd">
+      <div class="c1"><span class="p">$</span> claude mcp add reticle -- reticle mcp --space work</div>
+      <div class="c2">{"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}</div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <div class="wm">reticle<span class="dot">.</span></div>
+    <div class="url">github.com/yudian0707-bot/reticle</div>
+  </div>
+</div>
+</body>
+</html>
