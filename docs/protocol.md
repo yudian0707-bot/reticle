@@ -107,6 +107,20 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 - `open` / `click` 触发新弹出标签页时返回 `new_tabs: [{id,url,title}]`（不自动切换）。
 - 返回统一为 `{"ok":true,"space","action","target","current","count","tabs":[…]}`。
 
+### `flow`（0.7.0，轻录放）
+
+- 录制：任意命令加全局 `--record <file.json>`（`open/click/type/press/scroll/select/wait-for` 会追加一步；
+  其它命令忽略）。目标的稳定链（`targets`）录制时由注入脚本的 `window.__ab.describeTarget` 生成：
+  `data-testid` > `#id` > `role+name` > `text=` > placeholder/aria-label > CSS 路径。
+- 校验：`reticle flow validate <file.json>` → `{ok, file, steps, vars}`（结构 + 每步可构造 + 变量清单）。
+- 回放：`reticle flow run <file.json> [--var k=v]… [--approve [true|gui]] [--strict-observe]`
+  - 启动前检查 `${var}`：缺变量直接 **exit 2**；
+  - 每步按 `targets` 依次尝试，全不命中停在该步 **exit 4**（报步号与原因，不猜替身）；
+  - 危险动作走既有闸门/allowlist（拒绝 **exit 5**）；
+  - `--strict-observe`：步骤触发未预期 5xx / console 错误 / 页面异常即失败停机（exit 1）；
+  - `--json` 返回 `actions: [{step, op, target}]`（实际选中的 target，可做结构对比）。
+- `--record` 会强制直连执行（serve 侧没有 flow 概念）。
+
 ### `spaces`
 - CLI：`spaces`（等价 `space list`）→ `{"ok":true,"count","spaces":[{"name","mode","attached","pinned","pid","port","alive","tabs","uptime_ms","uptime","idle_ms","idle","kernel","version","profile"}]}`
   （`uptime` / `idle` 是人类可读版，与 CLI `space list` 同口径；MCP 的 `spaces` 工具与本行同构）

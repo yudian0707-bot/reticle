@@ -1179,6 +1179,169 @@
     }
   }
 
+
+  // 录制用：把一个目标（ref/CSS/role=…）翻译成「稳定候选链」（0.7.0）。
+  // 顺序：data-testid/… > #id > role+name > text= > placeholder/aria-label > CSS 路径。
+  function describeTarget(spec, expect) {
+    const normName = (s) => String(s == null ? '' : s).replace(/[\s\u00a0\u200b-\u200f]+/g, ' ').trim();
+    const esc = (v) => (window.CSS && window.CSS.escape ? window.CSS.escape(String(v)) : String(v).replace(/[^a-zA-Z0-9_-]/g, '\$&'));
+    const attrEsc = (v) => String(v).replace(/"/g, '\\"');
+    const r = resolveTarget(spec, expect);
+    if (!r || !r.ok) return { ok: false, reason: (r && r.reason) || 'not-found', hint: (r && r.hint) || '' };
+    const el = r.el;
+    const out = [];
+    const add = (s) => { if (s && out.indexOf(s) < 0) out.push(s); };
+    const attr = (n) => (el.getAttribute ? el.getAttribute(n) : null);
+    for (const a of ['data-testid', 'data-test', 'data-cy', 'data-qa']) {
+      const v = attr(a);
+      if (v) add('[' + a + '="' + attrEsc(v) + '"]');
+    }
+    if (el.id) add('#' + esc(el.id));
+    const role = String(attr('role') || implicitRole(el) || '').toLowerCase();
+    const name = normName(accessibleName(el));
+    if (role && name) add('role=' + role + '[name=' + JSON.stringify(name.slice(0, 60)) + ']');
+    const text = normName(el.innerText || '');
+    if (text && text.length <= 60 && text.indexOf('\n') < 0) add('text=' + text);
+    const ph = attr('placeholder');
+    if (ph) add(el.tagName.toLowerCase() + '[placeholder="' + attrEsc(ph) + '"]');
+    const al = attr('aria-label');
+    if (al) add(el.tagName.toLowerCase() + '[aria-label="' + attrEsc(al) + '"]');
+    let node = el;
+    const parts = [];
+    while (node && node.nodeType === 1 && parts.length < 6 && node !== document.body) {
+      let part = node.tagName.toLowerCase();
+      if (node.id) { parts.unshift('#' + esc(node.id)); break; }
+      const parent = node.parentElement;
+      if (parent) {
+        const idx = Array.prototype.indexOf.call(parent.children, node) + 1;
+        part += ':nth-of-type(' + idx + ')';
+      }
+      parts.unshift(part);
+      node = node.parentElement;
+    }
+    if (parts.length) add(parts.join(' > '));
+    return { ok: true, tag: el.tagName, name, targets: out };
+  }
+
+
+  // 点击探针（0.7.0 从 action 的 CLICK_PROBE_JS 搬进来）：一次求值完成
+  // 可见性 / enabled / 真实命中 / 危险词识别，返回点击坐标与诊断。
+  function probeClick(spec, expect) {
+    let el = null;
+    const __t = resolveTarget(spec, expect);
+    if (!__t || !__t.ok) {
+      return { ok: false, reason: (__t && __t.reason) || 'not-found', hint: (__t && __t.hint) || '' };
+    }
+    el = __t.el;
+
+  if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
+  const tag = String(el.tagName || '');
+  const type = String(el.type || '').toLowerCase();
+  const name = String(el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 60);
+  // 危险动作识别（与 --approve 闸门配套）：
+  //   * 付款/删除类词：只看元素名字（含 value/aria-label），无条件危险；
+  //   * submit/confirm/save 类词：只有「会提交表单的控件」+ 名字里带这些词才算危险。
+  // 注意不要拿 `type="submit"` 参与正则 —— 否则所有登录表单都会被当成危险动作，
+  // 闸门就失去意义了。
+  const nameText = (name + ' ' + tag).toLowerCase();
+  const highRisk = /pay|purchase|checkout|buy|delete|remove|支付|付款|购买|下单|删除|移除/i.test(nameText);
+  const midRisk = /submit|send|confirm|save|提交|确认|保存|发送/i.test(name);
+  const submitsForm = !!el.form && (tag === 'INPUT' ? type === 'submit' : (tag === 'BUTTON' && type === 'submit'));
+  const danger = highRisk || (submitsForm && midRisk);
+  const reason = highRisk ? '付款/删除类操作' : (danger ? '会提交表单' : '');
+
+  const disabled = el.disabled === true
+    || String(el.getAttribute('aria-disabled') || '').toLowerCase() === 'true'
+    || (typeof el.closest === 'function' && !!el.closest('[inert]'));
+
+  try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
+  const r = el.getBoundingClientRect();
+  const vw = window.innerWidth || 0;
+  const vh = window.innerHeight || 0;
+
+  let cs = null;
+  try { cs = window.getComputedStyle(el); } catch (e) {}
+  const invisible = !cs
+    || cs.display === 'none'
+    || cs.visibility === 'hidden'
+    || cs.visibility === 'collapse'
+    || r.width < 1
+    || r.height < 1;
+  if (invisible) {
+    return {
+      ok: false,
+      reason: 'not-visible',
+      hint: '元素不可见或无尺寸（display:none / visibility:hidden / 宽高 < 1）: ' + tag,
+      tag, name, disabled, danger, danger_reason: reason
+    };
+  }
+
+  const hitAt = (px, py) => {
+    let h = null;
+    try { h = document.elementFromPoint(px, py); } catch (e) { return null; }
+    for (let i = 0; i < 8 && h && h.shadowRoot; i++) {
+      let inner = null;
+      try { inner = h.shadowRoot.elementFromPoint(px, py); } catch (e) { inner = null; }
+      if (!inner || inner === h) break;
+      h = inner;
+    }
+    return h;
+  };
+  const isHit = (h) => !!h && (h === el || el.contains(h));
+  const describe = (h) => {
+    if (!h) return '(视口外)';
+    const t = String(h.tagName || '(unknown)').toLowerCase();
+    const id = h.id ? '#' + h.id : '';
+    let cls = '';
+    try {
+      if (typeof h.className === 'string' && h.className.trim()) {
+        cls = '.' + h.className.trim().split(/\s+/).slice(0, 2).join('.');
+      }
+    } catch (e) {}
+    return t + id + cls;
+  };
+
+  // 候选点：中心优先，再 25%/75%/10%/90% 的九宫格（大元素被固定头/浮动条盖住一角时仍可点）。
+  const FRACS = [0.5, 0.25, 0.75, 0.1, 0.9];
+  let px = 0;
+  let py = 0;
+  let found = false;
+  for (let yi = 0; yi < FRACS.length && !found; yi++) {
+    for (let xi = 0; xi < FRACS.length && !found; xi++) {
+      const cx = r.left + r.width * FRACS[xi];
+      const cy = r.top + r.height * FRACS[yi];
+      if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) continue;
+      if (isHit(hitAt(cx, cy))) { px = cx; py = cy; found = true; }
+    }
+  }
+  if (!found) {
+    const cx = Math.max(0, Math.min(vw - 1, r.left + r.width / 2));
+    const cy = Math.max(0, Math.min(vh - 1, r.top + r.height / 2));
+    const blocker = hitAt(cx, cy);
+    const inView = r.right > 0 && r.bottom > 0 && r.left < vw && r.top < vh;
+    return {
+      ok: false,
+      reason: 'obscured',
+      hint: inView
+        ? ('没有可命中的点：中心被 ' + describe(blocker) + ' 盖住或拦截（换个可点区域/关掉遮挡后重试）')
+        : '元素整体在视口外（滚动后仍不可见）',
+      blocked_by: describe(blocker),
+      tag, name, disabled, danger, danger_reason: reason
+    };
+  }
+  return {
+    ok: true,
+    x: px,
+    y: py,
+    w: r.width,
+    h: r.height,
+    tag: tag,
+    name: name,
+    disabled: disabled,
+    danger: danger,
+    danger_reason: reason
+  };
+  }
   function refOf(el) {
     if (!el || el.nodeType !== 1) return 0;
     return refFor(el);
@@ -1202,6 +1365,8 @@
     v: V,
     refOf,
     resolveTarget,
+    describeTarget,
+    probeClick,
     renderMerged,
     get epoch() {
       return state.epoch;

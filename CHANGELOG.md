@@ -71,6 +71,52 @@ All notable changes to this project are documented here.
 - `mcp --list` 末尾附 2 行接入指引；错误输出折平嵌套前缀并附「下一步建议」；`install.ps1` 结尾自动跑 `doctor`。
 - 两版 README 加回折叠版「常见排查速查表」。
 
+## Unreleased — 0.7.0（轻录放 · 工程拆解 · 质量与 Canary）
+
+### Added — `reticle flow` 轻录放
+
+- 全局 `--record <file.json>`：`open/click/type/press/scroll/select/wait-for` 执行成功后自动追加一步；
+  瞬时 `ref` 会翻译成**稳定候选链** `targets`（`data-testid` > `#id` > `role+name` > `text=` >
+  placeholder/aria-label > CSS 路径），支持 `${var}` 模板变量。
+- `reticle flow validate <file>`：结构 + 每步可构造 + 列出变量（缺变量提前报）。
+- `reticle flow run <file> [--var k=v]… [--approve] [--strict-observe]`：按 `targets` 依次降级定位，
+  全不命中就停在该步报原因（exit 4，绝不猜替身）；危险动作走既有安全闸门（exit 5）；
+  `--strict-observe` 下步骤触发网络失败/console 错误/页面异常即失败停机；`--json` 输出每步实际选中的 target。
+- `--record` 强制直连执行（serve 侧不认识 flow 文件）。
+
+### Changed — 工程拆解与卫生
+
+- 巨文件按模块边界拆分（行为不变，全部既有测试与金标通过）：
+  - `action/mod.rs` → `action/probes.rs`（目标解析 / 探针调用 / 录制描述）；
+  - `agent/cmd.rs` → `agent/cmd/{wait,script,tab}.rs`；
+  - `mcp.rs` → `mcp/schema.rs`（工具表 / schema / 打印 / 校验）；
+  - `cli.rs` → `cli/{doctor,flow,space,observe,webmcp,connect,cookies,profile}.rs`。
+- **点击探针彻底收口**：`CLICK_PROBE_JS` 搬进注入脚本的 `window.__ab.probeClick`，
+  单次 click 的探针载荷 4.3KB → **~230B**（帧内点击仍用内联兜底）。
+- 仓库脱敏：`docs/MAINTENANCE.md` / `docs/build-chromium.md` 的内网 IP/账号改为
+  `<build-host>` / `<build-user>` 占位 + `RETICLE_BUILD_HOST` / `RETICLE_BUILD_USER` 环境变量；
+  `scripts/deploy-22.sh` / `accept-22.sh` 的 `HOST` 默认值也走这两个变量。
+- 清理未跟踪的 `tmp/` 与 `scratch/**.pyc`。
+- 修复 `reticle-weekly-maintenance` 技能写 `state.json` 的根因（改为 `json.loads` → 改对象 →
+  `json.dumps`，不再手写 JSON 文本被 Windows 路径反斜杠破坏）。
+- 新增 `scripts/release-upload.sh`（本地直传 / `--via-host` 经直连出口机 `gh release upload`，
+  上传后核对每个资产的 size 与 sha256 digest）。
+- 依赖：`cargo update` 升掉全部 patch/minor（tokio 1.55、thiserror 2.0.24、uuid 1.30、web-sys 0.3.108…），
+  `cargo tree -d` 剩余的重复版本均为 tauri 生态传递依赖（base64 0.22/0.23 等），记入 `docs/ROADMAP.md` §5。
+
+### Added — 测试 / CI / Canary
+
+- 单测：`remote.rs` 的 `parse_response`/`decode_chunked`（正常 / chunked / 大小写与多余头 / 缺头 / 坏状态行 / 截断）、
+  `SessionPool` 空池语义与 stale 判定、api 的 op 名 ↔ serde tag ↔ `/cmd/<op>` 一致性、
+  `mcp --validate` 进 `cargo test`。
+- 所有 `tests/*.sh` 都有 `trap cleanup EXIT`（补 `stress.sh` / `gate.sh`）；gate 结束清掉测试残留 headless 内核。
+- `scripts/conformance.sh` 固化官方 MCP conformance 0.2.0 复跑（`--spec-version 2026-07-28 --force`），
+  `docs/MAINTENANCE.md` 写入手工等价命令。
+- CI 增加 `cargo build --release` + `reticle mcp --validate` + 无头烟雾四套
+  （`iw-golden` / `mcp-http` / `mcp-mrtr` / `cli`，用 runner 自带 Chrome/Edge）。
+- 新增 `scripts/canary.sh`：15 个免登录公开站点跑 open→snapshot→scroll→observe，
+  输出 `reports/canary-latest.md`（节点数、折叠减重率、console/网络错、耗时分位）。
+
 ## 0.5.1 — 2026-12-26
 
 ### Fixed — 稳健性（D 支线，已合并）

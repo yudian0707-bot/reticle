@@ -192,3 +192,59 @@ fn decode_chunked(body: &[u8]) -> std::io::Result<String> {
     }
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_chunked, parse_response};
+
+    #[test]
+    fn parse_content_length() {
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 7\r\n\r\n{\"a\":1}";
+        let (status, body) = parse_response(raw).expect("应能解析");
+        assert_eq!(status, 200);
+        assert_eq!(body, "{\"a\":1}");
+    }
+
+    #[test]
+    fn parse_chunked_multiple_chunks() {
+        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nhello \r\n5\r\nworld\r\n0\r\n\r\n";
+        let (status, body) = parse_response(raw).expect("应能解析 chunked");
+        assert_eq!(status, 200);
+        assert_eq!(body, "hello world");
+    }
+
+    #[test]
+    fn parse_lowercase_and_extra_headers() {
+        let raw =
+            b"HTTP/1.1 503 Service Unavailable\r\ncontent-length:   2\r\nx-note: a: b\r\n\r\nno";
+        let (status, body) = parse_response(raw).expect("大小写/多余头不应影响解析");
+        assert_eq!(status, 503);
+        assert_eq!(body, "no");
+    }
+
+    #[test]
+    fn parse_missing_header_terminator_is_error() {
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n";
+        assert!(parse_response(raw).is_err());
+    }
+
+    #[test]
+    fn parse_bad_status_line_is_error() {
+        let raw = b"NOT-HTTP\r\nContent-Length: 0\r\n\r\n";
+        assert!(parse_response(raw).is_err());
+    }
+
+    #[test]
+    fn truncated_body_returns_partial_not_panic() {
+        // Content-Length 说 10，实际只有 3：按现有语义返回能读到的部分（不 panic）。
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc";
+        let (_, body) = parse_response(raw).expect("截断不应报错");
+        assert_eq!(body, "abc");
+    }
+
+    #[test]
+    fn decode_chunked_ignores_extensions_and_trailers() {
+        let body = b"5;ext=1\r\nhello\r\n0\r\nX-Trailer: v\r\n\r\n";
+        assert_eq!(decode_chunked(body).unwrap(), "hello");
+    }
+}

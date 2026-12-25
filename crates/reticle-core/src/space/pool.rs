@@ -215,3 +215,28 @@ impl SessionPool {
 fn is_stale(err: &AbError) -> bool {
     matches!(err, AbError::Cdp(_) | AbError::Kernel(_) | AbError::Io(_))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_pool_semantics() {
+        let pool = SessionPool::with_ttl(LaunchOptions::default(), Duration::from_secs(5));
+        assert_eq!(pool.count(), 0);
+        assert!(!pool.has("work"));
+        // invalidate 不存在的条目是幂等的（serve 的 /space/close 会无脑调）。
+        pool.invalidate("work");
+        assert_eq!(pool.count(), 0);
+        assert_eq!(pool.ttl(), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn stale_predicate_only_matches_transport_errors() {
+        assert!(is_stale(&AbError::cdp("ws closed")));
+        assert!(is_stale(&AbError::kernel("gone")));
+        assert!(!is_stale(&AbError::ElementNotFound("x".to_string())));
+        assert!(!is_stale(&AbError::Policy("x".to_string())));
+        assert!(!is_stale(&AbError::BadArg("x".to_string())));
+    }
+}

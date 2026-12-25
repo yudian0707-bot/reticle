@@ -47,6 +47,12 @@ done
 
 TOTAL=0; FAILED=0; FAILED_LIST=""
 LOGDIR="$(mktemp -d 2>/dev/null || echo /tmp/reticle-gate.$$)"
+cleanup() {
+  # 只清测试残留：headless + 命令行含 reticle 的 chrome（绝不碰用户浏览器）。
+  powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -eq 'chrome.exe' -and \$_.CommandLine -like '*--headless*' -and \$_.CommandLine -like '*reticle*' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" >/dev/null 2>&1 || true
+  rm -rf "$LOGDIR" 2>/dev/null || true
+}
+trap cleanup EXIT
 mkdir -p "$LOGDIR"
 echo "gate: logs in $LOGDIR"
 for s in $SUITES; do

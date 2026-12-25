@@ -19,7 +19,7 @@ case "$(basename "$ROOT")" in
     ;;
 esac
 
-HOST=${HOST:-user@192.0.2.22}
+HOST=${HOST:-${RETICLE_BUILD_USER:-user}@${RETICLE_BUILD_HOST:-192.0.2.22}}
 REMOTE=${REMOTE:-C:/Users/worker/projects/reticle}
 # WINROOT 默认由 REMOTE 推出（同一条路径的 Windows 写法），这样只覆盖 REMOTE 就够了。
 WINROOT=${WINROOT:-${REMOTE//\//\\}}

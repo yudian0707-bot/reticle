@@ -96,7 +96,7 @@ case "$(basename "$ROOT")" in
     ;;
 esac
 
-HOST=${HOST:-user@192.0.2.22}
+HOST=${HOST:-${RETICLE_BUILD_USER:-user}@${RETICLE_BUILD_HOST:-192.0.2.22}}
 REMOTE=${REMOTE:-C:/Users/worker/projects/reticle}
 WINROOT=${WINROOT:-${REMOTE//\//\\}}
 

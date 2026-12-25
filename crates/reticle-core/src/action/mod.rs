@@ -83,72 +83,6 @@ impl Target {
     }
 }
 
-/// 把目标解析成 JS 里的 `el` 变量；解析失败直接 `return` 错误对象。
-///
-/// ref 走 `window.__ab.resolve()`：它绑定「document + 元素身份」，
-/// 失效时返回 **stale / unknown**，我们据此报错并让调用方重新 snapshot。
-/// 绝不按 role/name 去猜一个「看起来一样」的元素 —— 那是误点的来源
-/// （`docs/ref-egolite.md` 2.7）。
-fn resolve_snippet(target: &Target, expect_doc: Option<&str>) -> String {
-    match target {
-        // `@21` / `ref=21` / `21` 三种写法都接受（seq 见 ref-egolite 的 parseRef）
-        Target::Ref(n) => {
-            let expect = match expect_doc {
-                Some(doc) => format!(
-                    "{{ docId: {} }}",
-                    serde_json::to_string(doc).unwrap_or_else(|_| "null".to_string())
-                ),
-                None => "null".to_string(),
-            };
-            format!(
-            "  let el = null;\n  \
-             const __api = window.__ab;\n  \
-             if (__api && __api.resolve) {{\n    \
-             const __r = __api.resolve({n}, {expect});\n    \
-             if (__r && __r.ok) el = __r.el;\n    \
-             else return {{ ok: false, reason: 'ref-' + (__r ? __r.reason : 'unknown'), hint: (__r && __r.hint) || '请重新执行 snapshot' }};\n  \
-             }} else {{\n    \
-             const __reg = window.__abRefs;\n    \
-             if (__reg && __reg.has({n})) el = __reg.get({n});\n    \
-             if (!el) return {{ ok: false, reason: 'ref-stale', hint: 'stale ref @{n}；页面里还没有 S2 引擎，请重新执行 snapshot' }};\n  \
-             }}"
-            )
-        }
-        Target::Selector(sel) => {
-            let literal = serde_json::to_string(sel).unwrap_or_else(|_| "\"\"".to_string());
-            format!(
-                "  let el = null;\n  \
-                 const __spec = {literal};\n  \
-                 if (__spec.slice(0, 5) === 'role=' || __spec.slice(0, 5) === 'href=' || __spec.slice(0, 5) === 'text=' || __spec.slice(0, 6) === 'xpath=') {{\n    \
-                 try {{ el = __abQuery(__spec); }} catch (e) {{ return {{ ok: false, reason: 'bad-selector', hint: String((e && e.message) || e) }}; }}\n  \
-                 }} else {{\n    \
-                 try {{ el = document.querySelector(__spec); }} catch (e) {{ \
-                 return {{ ok: false, reason: 'bad-selector', hint: String((e && e.message) || e) }}; }}\n  \
-                 }}\n  \
-                 if (!el) return {{ ok: false, reason: 'not-found', hint: '选择器未匹配到元素: ' + __spec }};"
-            )
-        }
-        // `text=登录`：把整个 `text=…` 交给 __abQuery（引号/空白处理都在里面）。
-        Target::Text(text) => locate_by_query(&format!("text={text}"), "text="),
-        // `xpath=//button[1]`
-        Target::XPath(expr) => locate_by_query(&format!("xpath={expr}"), "xpath="),
-    }
-}
-
-/// `text=` / `xpath=` 这类「整串交给 `__abQuery`」的定位片段。
-///
-/// `label` 只用于没命中时的提示（`text=` / `xpath=`），XPath 语法错由 `try` 兜成
-/// `bad-selector`（退出码 2），不做静默吞掉。
-fn locate_by_query(spec: &str, label: &str) -> String {
-    let literal = serde_json::to_string(spec).unwrap_or_else(|_| "\"\"".to_string());
-    format!(
-        "  let el = null;\n  \
-         const __spec = {literal};\n  \
-         try {{ el = __abQuery(__spec); }} catch (e) {{ return {{ ok: false, reason: 'bad-selector', hint: String((e && e.message) || e) }}; }}\n  \
-         if (!el) return {{ ok: false, reason: 'not-found', hint: '{label} 未匹配到元素: ' + __spec }};"
-    )
-}
-
 /// `role=` / `href=` / `text=` / `xpath=` 这几种定位形式（snapshot 里 `loc=` 的简化版）。
 ///
 /// 注入到每个动作脚本前面：
@@ -156,6 +90,9 @@ fn locate_by_query(spec: &str, label: &str) -> String {
 /// - `href=https://…`（属性值或绝对地址相等）；
 /// - `text=登录`（按可见文字，`text="Sign in"` 带引号也收，允许只写文字的一部分）；
 /// - `xpath=//button[1]`（XPath 表达式，命中元素或文本节点——文本节点取宿主元素）。
+mod probes;
+use probes::*;
+pub use probes::{describe_targets, ensure_query_api};
 const QUERY_HELPER_JS: &str = r#"
   const __abQuery = (spec) => {
     if (!spec) return null;
@@ -427,96 +364,6 @@ const SCROLL_JS: &str = r#"(() => {
   return { ok: true, before: before, after: after, max: max, viewport: viewport };
 })()"#;
 
-fn with_target(template: &str, target: &Target, expect_doc: Option<&str>) -> String {
-    // 0.6.0：目标解析搬进 isolated world 的 `window.__ab.resolveTarget`，
-    // 单次动作只传 spec（~100B），不再每次重发 13KB 的 QUERY_HELPER_JS。
-    let spec = match target {
-        Target::Ref(n) => serde_json::to_string(&n.to_string()).unwrap_or_else(|_| "\"\"".into()),
-        Target::Selector(s) => serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()),
-        Target::Text(t) => {
-            serde_json::to_string(&format!("text={t}")).unwrap_or_else(|_| "\"\"".into())
-        }
-        Target::XPath(x) => {
-            serde_json::to_string(&format!("xpath={x}")).unwrap_or_else(|_| "\"\"".into())
-        }
-    };
-    let expect = match expect_doc {
-        Some(doc) => serde_json::to_string(&serde_json::json!({ "docId": doc }))
-            .unwrap_or_else(|_| "null".into()),
-        None => "null".to_string(),
-    };
-    let snippet = format!(
-        "  let el = null;
-  {{
-    const __api = window.__ab;
-             if (!__api || !__api.resolveTarget) return {{ ok: false, reason: 'no-query-api', hint: '查询助手未注入' }};
-             const __t = __api.resolveTarget({spec}, {expect});
-             if (!__t || !__t.ok) return {{ ok: false, reason: (__t && __t.reason) || 'not-found', hint: (__t && __t.hint) || '未匹配到目标' }};
-             el = __t.el;
-  }}"
-    );
-    template.replace("/*TARGET*/", &snippet)
-}
-
-/// 子 frame 用：把 13KB 查询助手内联进去（frame 里不一定有最新引擎，且这里不是热路径）。
-fn with_target_inline(template: &str, target: &Target, expect_doc: Option<&str>) -> String {
-    let snippet = format!("{QUERY_HELPER_JS}{}", resolve_snippet(target, expect_doc));
-    template.replace("/*TARGET*/", &snippet)
-}
-
-/// 确保页面（isolated world）里有 `window.__ab.resolveTarget`；没有就把引擎补注一次。
-pub async fn ensure_query_api(client: &CdpClient) -> Result<()> {
-    let has = client
-        .evaluate_isolated("!!(window.__ab && window.__ab.resolveTarget)")
-        .await?;
-    if has.as_bool() == Some(true) {
-        return Ok(());
-    }
-    client
-        .evaluate_isolated(crate::snapshot::INJECTED_JS)
-        .await?;
-    Ok(())
-}
-
-/// 一次注入里解析**两个**目标（拖拽的 from / to）。
-///
-/// 查询助手只注入一份（`const __abQuery` 重复声明会 SyntaxError），两个 resolve 片段
-/// 各自裹在箭头函数里 —— 片段里的 `return {ok:false,…}` 只会退出那层箭头函数。
-fn with_two_targets(template: &str, from: &Target, to: &Target) -> String {
-    template
-        .replace("/*HELPER*/", QUERY_HELPER_JS)
-        .replace("/*TARGET_FROM*/", &resolve_snippet(from, None))
-        .replace("/*TARGET_TO*/", &resolve_snippet(to, None))
-}
-
-/// 把 JS 返回的 `{ok:false,reason,hint}` 转成对应退出码的错误。
-fn to_error(value: &Value, action: &str, target: &Target) -> AbError {
-    let reason = value
-        .get("reason")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    let hint = value.get("hint").and_then(Value::as_str).unwrap_or("");
-    let detail = format!(
-        "{action} {} 失败: {reason}{}",
-        target.describe(),
-        if hint.is_empty() {
-            String::new()
-        } else {
-            format!(" ({hint})")
-        }
-    );
-    match reason {
-        "ref-missing" | "ref-stale" | "ref-unknown" | "detached" | "not-found" | "obscured"
-        | "not-visible" | "option-not-found" => AbError::ElementNotFound(detail),
-        "bad-selector" => AbError::BadArg(detail),
-        "not-editable" => AbError::BadArg(detail),
-        "not-select" => AbError::BadArg(detail),
-        "not-file-input" => AbError::BadArg(detail),
-        "option-ambiguous" => AbError::BadArg(detail),
-        _ => AbError::Other(detail),
-    }
-}
-
 /// 点击结果。
 #[derive(Debug, Clone)]
 pub struct ClickOutcome {
@@ -638,9 +485,15 @@ pub async fn click(
     space: &str,
 ) -> Result<ClickOutcome> {
     // 引擎在 isolated world：探针（解析 ref / 读 __ab）必须去那个 world 里跑。
-    let probe = client
-        .evaluate_isolated(&with_target(CLICK_PROBE_JS, target, expect_doc))
+    let mut probe = client
+        .evaluate_isolated(&probe_call(target, expect_doc))
         .await?;
+    if probe.get("reason").and_then(Value::as_str) == Some("no-query-api") {
+        ensure_query_api(client).await?;
+        probe = client
+            .evaluate_isolated(&probe_call(target, expect_doc))
+            .await?;
+    }
     if probe.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&probe, "click", target));
     }
@@ -698,7 +551,7 @@ pub async fn probe_danger(
     expect_doc: Option<&str>,
 ) -> Result<(bool, String)> {
     let probe = client
-        .evaluate_isolated(&with_target(CLICK_PROBE_JS, target, expect_doc))
+        .evaluate_isolated(&probe_call(target, expect_doc))
         .await?;
     if probe.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&probe, "click", target));
@@ -933,7 +786,7 @@ pub async fn hover(
 ) -> Result<PointOutcome> {
     // 引擎在 isolated world：探针（解析 ref / 读 __ab）必须去那个 world 里跑。
     let probe = client
-        .evaluate_isolated(&with_target(CLICK_PROBE_JS, target, expect_doc))
+        .evaluate_isolated(&probe_call(target, expect_doc))
         .await?;
     if probe.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&probe, "hover", target));
@@ -1089,7 +942,7 @@ pub async fn dblclick(
 ) -> Result<ClickOutcome> {
     // 引擎在 isolated world：探针（解析 ref / 读 __ab）必须去那个 world 里跑。
     let probe = client
-        .evaluate_isolated(&with_target(CLICK_PROBE_JS, target, expect_doc))
+        .evaluate_isolated(&probe_call(target, expect_doc))
         .await?;
     if probe.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&probe, "dblclick", target));

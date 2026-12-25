@@ -27,7 +27,7 @@
 6. `reticle doctor` 与 `reticle --version`：本机 PATH 里的 exe 还能跑、版本号对。
 7. 宿主 Chrome 版本：读 `C:\Program Files\Google\Chrome\Application\` 目录名（不要跑 `chrome.exe --version`）；
    与 `state.json` 里 `host_chrome` 不同 → 记「宿主 Chrome 变了，下月做兼容冒烟」。
-8. `.22` 构建机：`ssh yudia@192.168.3.22 "powershell -Command \"[math]::Round((Get-PSDrive C).Free/1GB,1)\""`；
+8. 构建机（`<build-user>@<build-host>`，见 §环境变量）：`ssh "$RETICLE_BUILD_USER@$RETICLE_BUILD_HOST" "powershell -Command \"[math]::Round((Get-PSDrive C).Free/1GB,1)\""`；
    < 60GB 空闲 → ⚠️（重编内核前要清盘）；`C:\chromium\src\out\slim\chrome.exe` 是否还在。
 
 ### B. 版本升级（只读 + 记录，不动手升级）
@@ -110,3 +110,17 @@
 - `docs/ROADMAP.md` —— 升级路线（0.4.0 / 0.5.0 / 观望项 / 发布门禁）
 - `docs/build-chromium.md` —— 自编内核配方与验收（本文件 §2 B.10 引用）
 - `docs/protocol.md` —— CLI / MCP 契约（改行为必须同步）
+
+## 官方 MCP conformance（0.2.0）复跑
+
+```bash
+bash scripts/conformance.sh            # 默认 8899，结果写 reports/conformance-latest.txt
+CONF_PORT=8900 bash scripts/conformance.sh
+```
+
+等价手工命令（带夹具与 `--force`）：
+
+```bash
+RETICLE_MCP_TEST_FIXTURES=1 reticle mcp --http --port 8899 &
+npx -y @modelcontextprotocol/conformance@0.2.0 server   --url http://127.0.0.1:8899/mcp --spec-version 2026-07-28 --force
+```

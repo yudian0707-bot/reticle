@@ -13,6 +13,11 @@ AB="${RETICLE_BIN:-reticle}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d 2>/dev/null || echo /tmp/ab-stress.$$)"
 mkdir -p "$WORK"
+cleanup() {
+  "$AB" --space "${SP:-stress}" space close "${SP:-stress}" >/dev/null 2>&1 || true
+  rm -rf "$WORK" 2>/dev/null || true
+}
+trap cleanup EXIT
 cp "$ROOT/tests/fixtures/"*.html "$WORK/" 2>/dev/null
 
 # --- extra fixtures ---------------------------------------------------------

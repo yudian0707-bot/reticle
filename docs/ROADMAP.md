@@ -89,6 +89,14 @@
 | 2.6 CLI 第一英里 & doctor | `--help`/bin_name/about、`--approve` 裸写、默认 stderr warn、doctor 三档 + CDP 探活 + 去重、`space reap` 表格/JSONL、`mcp --list` 指引、错误建议、install.ps1 doctor、README 排查表 | ✅（`tests/cli.sh` 26 项） |
 | 2.1 动作探针 | 目标解析进 `window.__ab.resolveTarget`（13KB → 轻量 spec）；缺引擎自动补注；子 frame 内联兜底 | ✅（`cargo test` 单测 + 全部动作套件回归） |
 
+## 2.8 0.7.0 —— 轻录放 · 工程拆解与卫生 · 质量与 Canary（✅ 2026-12-26 代码收口，tag 待打）
+
+| 块 | 内容 | 状态 |
+|---|---|---|
+| 3.1 `reticle flow` | 全局 `--record`；`flow validate` / `flow run --var … [--approve] [--strict-observe]`；targets 降级数组 + `${var}`；缺变量 exit 2 / 全不命中 exit 4 / 危险动作 exit 5 | ✅（`tests/flow.sh` 19 项；3 次回放动作日志一致） |
+| 3.2 拆解 & 卫生 | `action/probes.rs`、`agent/cmd/{wait,script,tab}.rs`、`mcp/schema.rs`、`cli/{doctor,flow}.rs`；点击探针进 `window.__ab.probeClick`（4.3KB → ~230B）；内网地址改 `RETICLE_BUILD_HOST/USER`；清 `tmp/` `*.pyc`；修 weekly-maintenance 的 JSON 写盘；`scripts/release-upload.sh`；`cargo update` 全 patch 升级 | ✅ |
+| 3.3 测试 / CI / Canary | remote/pool/api/mcp-validate 单测；全部 `tests/*.sh` 带 trap；`scripts/conformance.sh`；CI 加 validate + 四套无头烟雾；`scripts/canary.sh` + 首份基线 `reports/canary-latest.md` | ✅ |
+
 ## 3. 观望清单（含重新评估的触发条件）
 
 | 项 | 为什么观望 | 什么时候回来看 |
@@ -118,6 +126,9 @@
 **依赖（月度）**
 - `cargo update --dry-run` 看可更新数；`cargo tree -d` 看重复版本。
 - 去重目标：`tokio-tungstenite` 0.24 → 0.29/0.30（树里现在两份）；`rusqlite` 0.31 → 0.44、`jsonschema` 0.33 → 0.67 单独排期（API 多次重构）。
+- 2026-12-26 盘点：`cargo update` 已升全部 patch/minor（tokio 1.55 / thiserror 2.0.24 / uuid 1.30 / web-sys 0.3.108 …）；
+  `cargo tree -d` 剩余重复均来自 tauri 生态传递依赖（`base64` 0.22 vs 0.23、`hashbrown`、`getrandom`、`digest` 等），
+  强行对齐会把 tauri 依赖树掀翻，收益低 —— **保持现状，跟随 tauri 上游升级即可**。
 - 近 40 条 RustSec 公告逐条比对：**当前无一条命中我们的依赖**；每月复查一次。
 
 **内核（季度 / 触发式）**

@@ -29,3 +29,19 @@ jobs:
 
       - name: cargo test
         run: cargo test --workspace
+
+      - name: cargo build (release binaries)
+        run: cargo build --release --workspace
+
+      - name: mcp --validate
+        run: ./target/release/reticle.exe mcp --validate
+
+      # 无头烟雾：用 runner 自带的 Chrome/Edge 跑最稳的四套（iw-golden / mcp-http / mcp-mrtr / cli）。
+      # 其余套件（stress/attach/gui/profile-launch…）对交互桌面或长时联网更敏感，留在本地 gate.sh。
+      - name: headless smoke (iw-golden + mcp-http + mcp-mrtr + cli)
+        shell: bash
+        run: |
+          bash tests/iw-golden.sh
+          bash tests/mcp-http.sh
+          bash tests/mcp-mrtr.sh
+          bash tests/cli.sh

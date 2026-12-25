@@ -1,6 +1,6 @@
 # 自编 Chromium 内核（reticle kernel）
 
-本文件记录 **怎么在 1 号电脑（`ssh yudia@192.168.3.22`）上编出 reticle 自带的 Chromium 内核**，
+本文件记录 **怎么在 1 号电脑（`ssh <build-user>@<build-host>`（`$RETICLE_BUILD_USER@$RETICLE_BUILD_HOST`））上编出 reticle 自带的 Chromium 内核**，
 以及产物怎么打包进安装包。日检用它判断「宿主 Chrome 与内核差几个大版本」「该不该重编」。
 
 - 当前内核：**Chromium 162.0.8227.0**（`chrome.exe` 3.9 MB / `chrome.dll` 466 MB / `chrome_renderer.dll` 350 MB）
@@ -11,7 +11,7 @@
 
 | 项 | 值 |
 |---|---|
-| 构建机 | `192.168.3.22`（DESKTOP-ONTMOT1，Ryzen 7 5800H / 16 GB，C 盘需 ≥ 120 GB 空闲） |
+| 构建机 | `<build-host>`（由 `RETICLE_BUILD_HOST` 指定；Ryzen 7 5800H / 16 GB，C 盘需 ≥ 120 GB 空闲） |
 | 源码 | `C:\chromium\src`（depot_tools 在 `C:\chromium\depot_tools`） |
 | 构建目录 | `C:\chromium\src\out\slim` |
 | 产物分发 | `C:\chromium\dist\reticle-win-x64\` → `reticle-win-x64.zip` |

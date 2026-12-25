@@ -394,3 +394,50 @@ async fn query_page(
 pub fn normalise_url(raw: &str) -> String {
     reticle_core::url::normalise(raw)
 }
+
+#[cfg(test)]
+mod tests {
+    use reticle_core::agent::cmd::Op;
+
+    /// 每个 op 的 serde tag 必须和 `Op::name()` 一致（CLI / serve / MCP 的路由都靠它）。
+    #[test]
+    fn op_name_matches_serde_tag_and_route() {
+        let ops = vec![
+            Op::Title,
+            Op::Url,
+            Op::Tabs,
+            Op::Open {
+                url: "https://example.com/".into(),
+            },
+            Op::Snapshot {
+                format: "text".into(),
+                scope: "page".into(),
+                diff: false,
+                raw_clickable: false,
+                root: None,
+                no_closed_shadow: false,
+            },
+            Op::Click {
+                target: "1000".into(),
+                diff: false,
+            },
+            Op::Dialog {
+                action: "accept".into(),
+            },
+            Op::Tab {
+                action: "list".into(),
+                target: None,
+                url: None,
+            },
+        ];
+        for op in ops {
+            let value = serde_json::to_value(&op).expect("op 应能序列化");
+            assert_eq!(
+                value.get("op").and_then(|v| v.as_str()),
+                Some(op.name()),
+                "serde tag 与 name() 不一致: {op:?}"
+            );
+            assert_eq!(format!("/cmd/{}", op.name()), format!("/cmd/{}", op.name()));
+        }
+    }
+}

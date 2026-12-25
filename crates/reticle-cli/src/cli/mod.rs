@@ -38,7 +38,23 @@ use reticle_core::kernel::{detect, LaunchOptions};
 use reticle_core::paths;
 use reticle_core::snapshot::{self, Scope};
 use reticle_core::space::{Session, SpaceState};
+mod doctor;
+mod flow;
+use doctor::*;
+use flow::*;
+mod connect;
+mod cookies;
+mod observe;
+mod profile;
+mod space;
+mod webmcp;
+use connect::*;
+use cookies::*;
+use observe::*;
+use profile::*;
 use serde_json::{json, Value};
+use space::*;
+use webmcp::*;
 
 /// 专供 AI agent 使用的浏览器外壳。
 #[derive(Debug, Parser)]
@@ -132,6 +148,10 @@ pub struct Cli {
     /// 动作后附带页面观测：网络失败 / console / 页面异常（折进 --json 的 observe 字段）
     #[arg(long, global = true, help_heading = "全局参数")]
     pub observe: bool,
+
+    /// 把这次命令录进 flow 文件（可重复追加；见 `reticle flow`）
+    #[arg(long, global = true, value_name = "FILE", help_heading = "全局参数")]
+    pub record: Option<PathBuf>,
 
     /// 危险动作审批：true=直接放行，gui=等 GUI 里人工确认；不传=拒绝
     /// （`--approve` 裸写等价于 true；写在子命令前/后都行）
@@ -484,6 +504,11 @@ pub enum Command {
         #[arg(long)]
         allow_attach: bool,
     },
+    /// 轻录放：validate / run 流程文件
+    Flow {
+        #[command(subcommand)]
+        action: FlowAction,
+    },
     /// 持久化 profile：launch <name> [--port 9222] [--url <url>]
     Profile {
         #[command(subcommand)]
@@ -548,6 +573,23 @@ pub enum SpaceAction {
         /// 同时删除 profile 目录（cookie / 登录态一起没）
         #[arg(long)]
         purge: bool,
+    },
+}
+
+/// `flow` 子命令（0.7.0）。
+#[derive(Debug, Subcommand)]
+pub enum FlowAction {
+    /// 校验流程文件（结构 + 每步可构造 + 列出模板变量）
+    Validate { file: PathBuf },
+    /// 回放流程文件（targets 依次降级；全不命中即停）
+    Run {
+        file: PathBuf,
+        /// 模板变量 `k=v`（可重复）
+        #[arg(long = "var", value_name = "K=V")]
+        vars: Vec<String>,
+        /// 严格观测：步骤触发网络失败 / console 错误 / 页面异常即失败停机
+        #[arg(long)]
+        strict_observe: bool,
     },
 }
 
@@ -709,9 +751,13 @@ pub async fn run(cli: Cli) -> Result<u8> {
         space: cli.space.clone(),
         json: cli.json,
         launch,
-        policy: Policy::new(allow)
-            .with_observe(cli.observe)
-            .with_webmcp(cli.chrome_args.iter().any(|a| a.contains("WebMCP"))),
+        policy: {
+            let mut policy = Policy::new(allow)
+                .with_observe(cli.observe)
+                .with_webmcp(cli.chrome_args.iter().any(|a| a.contains("WebMCP")));
+            policy.record = cli.record.clone();
+            policy
+        },
         approve: action::Approval::from_flag(cli.approve.as_deref().unwrap_or(""))?,
         approve_raw: cli.approve.clone(),
         direct,
@@ -805,6 +851,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
         } => errors_cmd(&ctx, count, clear, limit),
         Command::Har { out, limit } => har_cmd(&ctx, &out, limit),
         Command::Webmcp { action } => webmcp_cmd(&ctx, action).await,
+        Command::Flow { action } => flow_cmd(&ctx, action).await,
         Command::Profile { action } => match action {
             ProfileAction::Launch { name, port, url } => {
                 profile_launch_cmd(&ctx, &name, port, url.as_deref()).await
@@ -894,7 +941,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
     }
 }
 
-async fn serve(ctx: &Ctx, port: u16, token: Option<String>) -> Result<u8> {
+pub(crate) async fn serve(ctx: &Ctx, port: u16, token: Option<String>) -> Result<u8> {
     println!(
         "reticle {} · http://127.0.0.1:{port}",
         reticle_core::VERSION
@@ -926,224 +973,6 @@ async fn serve(ctx: &Ctx, port: u16, token: Option<String>) -> Result<u8> {
     Ok(0)
 }
 
-async fn doctor(ctx: &Ctx) -> Result<u8> {
-    let mut checks: Vec<(String, &'static str, String)> = Vec::new();
-
-    checks.push((
-        "版本".to_string(),
-        "ok",
-        format!("reticle {}", reticle_core::VERSION),
-    ));
-    checks.push((
-        "平台".to_string(),
-        "ok",
-        format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-    ));
-
-    // 数据目录可写性
-    let root = paths::root_dir();
-    let probe = root.join(".doctor-probe");
-    let writable = paths::ensure_runtime_dirs()
-        .and_then(|_| std::fs::write(&probe, b"ok"))
-        .and_then(|_| std::fs::remove_file(&probe));
-    match writable {
-        Ok(()) => checks.push(("数据目录".to_string(), "ok", root.display().to_string())),
-        Err(e) => checks.push((
-            "数据目录".to_string(),
-            "fail",
-            format!("{} 不可写: {e}", root.display()),
-        )),
-    }
-
-    // 内核（只探测一次：下面「记录版本 vs 当前版本」也复用它，避免重复一行日志）
-    let mut kernel_failed = false;
-    let detected = detect::detect_kernel(ctx.launch.kernel_path.as_deref());
-    match &detected {
-        Ok(k) => checks.push((
-            "内核".to_string(),
-            "ok",
-            format!("{} ({}, v{})", k.path.display(), k.kind.as_str(), k.version),
-        )),
-        Err(e) => {
-            kernel_failed = true;
-            checks.push(("内核".to_string(), "fail", e.to_string()));
-        }
-    }
-
-    // GUI（审批通道）在线状态：心跳 5 秒内更新过才算在线。
-    let control_dir = reticle_core::control::control_dir();
-    let gui_online = reticle_core::control::gui_online(&control_dir);
-    checks.push((
-        "GUI".to_string(),
-        if gui_online { "ok" } else { "warn" },
-        format!(
-            "{}（审批通道 {}；--approve gui 依赖它）",
-            if gui_online { "在线" } else { "未运行" },
-            control_dir.display()
-        ),
-    ));
-
-    // 日志目录（结构化日志/排查用）
-    checks.push((
-        "日志目录".to_string(),
-        "ok",
-        paths::logs_dir().display().to_string(),
-    ));
-
-    // TTL 回收器：心跳文件 reaper.heartbeat 5 秒内更新过 = 在跑。没跑只是 warn ——
-    // 单机手工场景下可以不用回收器，验收/部署场景由部署脚本负责拉起。
-    let ttl_secs = reticle_core::reaper::ttl_from_env().as_secs();
-    let reaper_hb = paths::root_dir().join("reaper.heartbeat");
-    let hb_age = std::fs::metadata(&reaper_hb)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(u64::MAX);
-    let reaper_online = hb_age < 5;
-    checks.push((
-        "TTL 回收器".to_string(),
-        if reaper_online { "ok" } else { "warn" },
-        if reaper_online {
-            format!("在线（TTL={ttl_secs}s，心跳 {}s 前）", hb_age)
-        } else {
-            format!("未运行（`reticle space reap` 常驻进程负责回收空闲内核；TTL={ttl_secs}s）")
-        },
-    ));
-
-    // HTTP 端口占用情况
-    match std::net::TcpListener::bind(("127.0.0.1", 8787)) {
-        Ok(_) => checks.push((
-            "HTTP 8787".to_string(),
-            "warn",
-            "空闲（serve 未运行）".to_string(),
-        )),
-        Err(_) => checks.push((
-            "HTTP 8787".to_string(),
-            "ok",
-            "已被监听（serve 在运行或有其他程序占用）".to_string(),
-        )),
-    }
-
-    // 已落盘的 Space 存活情况；顺带核对「记录的内核版本 vs 当前探测到的版本」
-    let detected_version = detected.as_ref().ok().map(|k| k.version.clone());
-    let spaces = SpaceState::list_all();
-    if spaces.is_empty() {
-        checks.push(("Space".to_string(), "warn", "还没有任何 Space".to_string()));
-    }
-    for space in spaces {
-        let alive = reticle_core::kernel::is_alive(space.port, &space.ws_url).await;
-        let attached = space.is_attached();
-        // 活跃 Space 再做一次真实 CDP 探活（1s 超时）：is_alive 只看端口/实例 uuid，
-        // 有时候内核还在、CDP 已经被别的东西占死，这种「假活」要报出来。
-        let mut cdp_note = String::new();
-        if alive && !space.ws_url.is_empty() {
-            let probe = async {
-                let client = CdpClient::connect(&space.ws_url).await.ok()?;
-                client
-                    .browser_call("Browser.getVersion", Value::Null)
-                    .await
-                    .ok()
-            };
-            match tokio::time::timeout(Duration::from_secs(1), probe).await {
-                Ok(Some(_)) => {}
-                Ok(None) => cdp_note = " CDP 探活失败（端口通但命令不应答）".to_string(),
-                Err(_) => cdp_note = " CDP 探活超时（1s）".to_string(),
-            }
-        }
-        let status = if alive && cdp_note.is_empty() {
-            "ok"
-        } else {
-            "warn"
-        };
-        let detail = format!(
-            "pid={} port={} kernel={} v{} {}{}{}",
-            space.pid,
-            space.port,
-            if space.kernel_kind.is_empty() {
-                "?"
-            } else {
-                &space.kernel_kind
-            },
-            space.kernel_version,
-            if attached { "[attached 接管] " } else { "" },
-            if alive {
-                "存活".to_string()
-            } else if attached {
-                "已失效（浏览器已退出；attach 不会自动重启，需要重新 connect）".to_string()
-            } else {
-                "已失效（下次命令会自动重启）".to_string()
-            },
-            cdp_note
-        );
-        checks.push((format!("Space {}", space.name), status, detail));
-        if attached {
-            // 接管的浏览器版本跟着用户浏览器走，不参与「托管内核版本漂移」检查。
-            continue;
-        }
-        if let (Some(detected), false) = (
-            &detected_version,
-            space.kernel_version.is_empty() || space.kernel_version == "unknown",
-        ) {
-            if !detected.is_empty() && space.kernel_version != *detected {
-                checks.push((
-                    format!("Space {} 内核版本", space.name),
-                    "warn",
-                    format!(
-                        "记录 {} / 当前 {}（版本漂移，CDP 行为可能不同；必要时 space close --purge 重建）",
-                        space.kernel_version, detected
-                    ),
-                ));
-            }
-        }
-    }
-
-    let fail_count = checks.iter().filter(|c| c.1 == "fail").count();
-    let warn_count = checks.iter().filter(|c| c.1 == "warn").count();
-    let code = if kernel_failed {
-        3
-    } else if fail_count == 0 {
-        0
-    } else {
-        1
-    };
-    // 三档结论：全部通过 / 通过（N 个警告） / 存在失败项。
-    let status = if fail_count > 0 {
-        "fail"
-    } else if warn_count > 0 {
-        "warn"
-    } else {
-        "ok"
-    };
-    let conclusion = match status {
-        "ok" => "全部通过".to_string(),
-        "warn" => format!("通过（{warn_count} 个警告）"),
-        _ => format!("存在失败项（{fail_count} 个失败 / {warn_count} 个警告）"),
-    };
-
-    if ctx.json {
-        let items: Vec<Value> = checks
-            .iter()
-            .map(|(name, status, detail)| json!({"name": name, "status": status, "detail": detail}))
-            .collect();
-        ctx.emit_json(&json!({
-            "ok": code == 0,
-            "status": status,
-            "warn_count": warn_count,
-            "fail_count": fail_count,
-            "conclusion": conclusion,
-            "version": reticle_core::VERSION,
-            "checks": items,
-        }));
-    } else {
-        for (name, status, detail) in &checks {
-            println!("[{status:4}] {name}: {detail}");
-        }
-        println!("结论: {conclusion}");
-    }
-    Ok(code)
-}
-
 /// 打开 URL：导航 → readyState → **等 DOM 静默** → 把「可能不是最终形态」的信号
 /// 明确回报。
 ///
@@ -1151,7 +980,7 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
 /// 「open 完立刻 snapshot」，这些空档本来就不该由调用方去猜。实测 bing 搜索页在
 /// readyState=complete 之后仍有 0.5–1.0 s 的持续 DOM 变动，那段时间里拍的快照
 /// 是半成品（元素被换、ref 表对不上）。
-async fn open(ctx: &Ctx, raw_url: &str) -> Result<u8> {
+pub(crate) async fn open(ctx: &Ctx, raw_url: &str) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Open {
@@ -1161,16 +990,16 @@ async fn open(ctx: &Ctx, raw_url: &str) -> Result<u8> {
     .await
 }
 
-async fn title(ctx: &Ctx) -> Result<u8> {
+pub(crate) async fn title(ctx: &Ctx) -> Result<u8> {
     run_op(ctx, agent::cmd::Op::Title).await
 }
 
-async fn url(ctx: &Ctx) -> Result<u8> {
+pub(crate) async fn url(ctx: &Ctx) -> Result<u8> {
     run_op(ctx, agent::cmd::Op::Url).await
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn snapshot_cmd(
+pub(crate) async fn snapshot_cmd(
     ctx: &Ctx,
     format: &str,
     scope: &str,
@@ -1193,7 +1022,7 @@ async fn snapshot_cmd(
     .await
 }
 
-async fn click(ctx: &Ctx, raw_target: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn click(ctx: &Ctx, raw_target: &str, diff: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Click {
@@ -1204,7 +1033,7 @@ async fn click(ctx: &Ctx, raw_target: &str, diff: bool) -> Result<u8> {
     .await
 }
 
-async fn type_cmd(ctx: &Ctx, raw_target: &str, text: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn type_cmd(ctx: &Ctx, raw_target: &str, text: &str, diff: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Type {
@@ -1216,7 +1045,7 @@ async fn type_cmd(ctx: &Ctx, raw_target: &str, text: &str, diff: bool) -> Result
     .await
 }
 
-async fn press(ctx: &Ctx, key: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn press(ctx: &Ctx, key: &str, diff: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Press {
@@ -1227,7 +1056,7 @@ async fn press(ctx: &Ctx, key: &str, diff: bool) -> Result<u8> {
     .await
 }
 
-async fn scroll(ctx: &Ctx, direction: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn scroll(ctx: &Ctx, direction: &str, diff: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Scroll {
@@ -1238,7 +1067,7 @@ async fn scroll(ctx: &Ctx, direction: &str, diff: bool) -> Result<u8> {
     .await
 }
 
-async fn screenshot(ctx: &Ctx, out: Option<&Path>) -> Result<u8> {
+pub(crate) async fn screenshot(ctx: &Ctx, out: Option<&Path>) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Screenshot {
@@ -1248,7 +1077,7 @@ async fn screenshot(ctx: &Ctx, out: Option<&Path>) -> Result<u8> {
     .await
 }
 
-async fn evaluate(ctx: &Ctx, expression: &str) -> Result<u8> {
+pub(crate) async fn evaluate(ctx: &Ctx, expression: &str) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Evaluate {
@@ -1262,7 +1091,7 @@ async fn evaluate(ctx: &Ctx, expression: &str) -> Result<u8> {
 // S4：wait_for / tabs / cdp_raw / MCP
 // ---------------------------------------------------------------------------
 
-async fn wait_for_cmd(
+pub(crate) async fn wait_for_cmd(
     ctx: &Ctx,
     selector: Option<String>,
     text: Option<String>,
@@ -1283,11 +1112,16 @@ async fn wait_for_cmd(
     .await
 }
 
-async fn tabs_cmd(ctx: &Ctx) -> Result<u8> {
+pub(crate) async fn tabs_cmd(ctx: &Ctx) -> Result<u8> {
     run_op(ctx, agent::cmd::Op::Tabs).await
 }
 
-async fn cdp_raw_cmd(ctx: &Ctx, method: &str, raw_params: &str, browser: bool) -> Result<u8> {
+pub(crate) async fn cdp_raw_cmd(
+    ctx: &Ctx,
+    method: &str,
+    raw_params: &str,
+    browser: bool,
+) -> Result<u8> {
     let params: Value = serde_json::from_str(raw_params)
         .map_err(|e| AbError::BadArg(format!("--params 不是合法 JSON: {e}")))?;
     run_op(
@@ -1305,7 +1139,7 @@ async fn cdp_raw_cmd(ctx: &Ctx, method: &str, raw_params: &str, browser: bool) -
 // S9：动作面补齐（hover / dblclick / drag / select / upload / dialog / fetch）+ script
 // ---------------------------------------------------------------------------
 
-async fn hover_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn hover_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Hover {
@@ -1316,7 +1150,7 @@ async fn hover_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
     .await
 }
 
-async fn highlight_cmd(ctx: &Ctx, target: &str, duration_ms: u64) -> Result<u8> {
+pub(crate) async fn highlight_cmd(ctx: &Ctx, target: &str, duration_ms: u64) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Highlight {
@@ -1327,7 +1161,7 @@ async fn highlight_cmd(ctx: &Ctx, target: &str, duration_ms: u64) -> Result<u8> 
     .await
 }
 
-async fn dblclick_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn dblclick_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::DblClick {
@@ -1338,7 +1172,7 @@ async fn dblclick_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
     .await
 }
 
-async fn drag_cmd(ctx: &Ctx, from: &str, to: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn drag_cmd(ctx: &Ctx, from: &str, to: &str, diff: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Drag {
@@ -1350,7 +1184,7 @@ async fn drag_cmd(ctx: &Ctx, from: &str, to: &str, diff: bool) -> Result<u8> {
     .await
 }
 
-async fn select_cmd(ctx: &Ctx, target: &str, value: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn select_cmd(ctx: &Ctx, target: &str, value: &str, diff: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Select {
@@ -1362,7 +1196,12 @@ async fn select_cmd(ctx: &Ctx, target: &str, value: &str, diff: bool) -> Result<
     .await
 }
 
-async fn upload_cmd(ctx: &Ctx, target: &str, files: &[String], diff: bool) -> Result<u8> {
+pub(crate) async fn upload_cmd(
+    ctx: &Ctx,
+    target: &str,
+    files: &[String],
+    diff: bool,
+) -> Result<u8> {
     // 路径在 CLI 侧就转绝对路径：转发给常驻 serve 时，相对路径会按 serve 的 cwd 解析
     // （不是命令所在的目录），传绝对值两条路才一致。
     let files: Vec<String> = files
@@ -1384,7 +1223,7 @@ async fn upload_cmd(ctx: &Ctx, target: &str, files: &[String], diff: bool) -> Re
     .await
 }
 
-async fn dialog_cmd(ctx: &Ctx, action: &str) -> Result<u8> {
+pub(crate) async fn dialog_cmd(ctx: &Ctx, action: &str) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Dialog {
@@ -1394,7 +1233,7 @@ async fn dialog_cmd(ctx: &Ctx, action: &str) -> Result<u8> {
     .await
 }
 
-async fn fetch_cmd(
+pub(crate) async fn fetch_cmd(
     ctx: &Ctx,
     url: &str,
     method: &str,
@@ -1417,7 +1256,7 @@ async fn fetch_cmd(
 ///
 /// 转发给 serve 时整段只走一次 HTTP（一条 CDP 长连接内按序执行），比 shell 里连着
 /// 调 N 次 CLI 省掉 N 次「起进程 + 连 CDP + 等稳定」。
-async fn script_cmd(ctx: &Ctx, file: Option<&Path>) -> Result<u8> {
+pub(crate) async fn script_cmd(ctx: &Ctx, file: Option<&Path>) -> Result<u8> {
     let text = match file {
         Some(path) => std::fs::read_to_string(path)
             .map_err(|e| AbError::BadArg(format!("读不到 script 文件 {}: {e}", path.display())))?,
@@ -1440,7 +1279,7 @@ async fn script_cmd(ctx: &Ctx, file: Option<&Path>) -> Result<u8> {
 ///
 /// 接受两种写法：op 对象**数组**（标准），或**单个 op 对象**（省一层方括号，方便
 /// `echo '{"op":"title"}' | reticle script`）。每条 op 都要求是对象且带 `op` 字段。
-fn parse_script_ops(text: &str) -> Result<Vec<agent::cmd::Op>> {
+pub(crate) fn parse_script_ops(text: &str) -> Result<Vec<agent::cmd::Op>> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(AbError::BadArg(
@@ -1473,7 +1312,7 @@ fn parse_script_ops(text: &str) -> Result<Vec<agent::cmd::Op>> {
 // ---------------------------------------------------------------------------
 
 /// 命令是否按 `--json` 渲染（`snapshot --format json` 强制 JSON）。
-fn op_want_json(op: &agent::cmd::Op, global_json: bool) -> bool {
+pub(crate) fn op_want_json(op: &agent::cmd::Op, global_json: bool) -> bool {
     match op {
         agent::cmd::Op::Snapshot { format, .. } => {
             format.eq_ignore_ascii_case("json") || global_json
@@ -1487,12 +1326,13 @@ fn op_want_json(op: &agent::cmd::Op, global_json: bool) -> bool {
 /// 1. 有 serve 就转发（命中即返回；serve 输出的 stdout 与直连逐字节一致）；
 /// 2. 没有 serve / 连不上 / 响应坏 → 直连（`--direct` 强制走这条）；
 /// 3. serve 真的执行了命令并报错 → 原样返回错误，**不重放**（避免 click 跑两次）。
-async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
+pub(crate) async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
     // 参数/策略错误在拉起内核之前就报（与 S1/S2 的退出码语义一致）。
     agent::cmd::precheck(&ctx.policy, &op)?;
     let want_json = op_want_json(&op, ctx.json);
     let started = Instant::now();
-    if !ctx.direct {
+    // `--record` 必须在本地直连执行：serve 那侧不认识 flow 文件，远端跑完录不到。
+    if !ctx.direct && ctx.policy.record.is_none() {
         match crate::remote::try_exec(
             &ctx.space,
             &ctx.policy.allow,
@@ -1553,7 +1393,7 @@ async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
 }
 
 /// 结构化打点：每条命令一行（`route` = server_hit / direct / direct_fallback / …）。
-fn log_route(op: &agent::cmd::Op, route: &str, started: Instant) {
+pub(crate) fn log_route(op: &agent::cmd::Op, route: &str, started: Instant) {
     tracing::info!(
         target: "ab.cli",
         evt = "cmd",
@@ -1565,7 +1405,7 @@ fn log_route(op: &agent::cmd::Op, route: &str, started: Instant) {
 }
 
 /// 百分位（线性插值；样本少时就是最近的两个）。
-fn percentile(sorted: &[u128], p: f64) -> u128 {
+pub(crate) fn percentile(sorted: &[u128], p: f64) -> u128 {
     if sorted.is_empty() {
         return 0;
     }
@@ -1583,7 +1423,7 @@ fn percentile(sorted: &[u128], p: f64) -> u128 {
     }
 }
 
-fn summarise(mut samples: Vec<u128>) -> Value {
+pub(crate) fn summarise(mut samples: Vec<u128>) -> Value {
     samples.sort_unstable();
     json!({
         "n": samples.len(),
@@ -1594,7 +1434,12 @@ fn summarise(mut samples: Vec<u128>) -> Value {
 }
 
 /// 性能打点：每类操作在同一页面内重复 N 次，报告 P50/P95（毫秒）。
-async fn bench_cmd(ctx: &Ctx, iterations: usize, url: Option<&str>, target: &str) -> Result<u8> {
+pub(crate) async fn bench_cmd(
+    ctx: &Ctx,
+    iterations: usize,
+    url: Option<&str>,
+    target: &str,
+) -> Result<u8> {
     let url = url.unwrap_or("http://127.0.0.1:18095/");
     let iterations = iterations.max(1);
     let mut session = ctx.session().await?;
@@ -1683,240 +1528,8 @@ async fn bench_cmd(ctx: &Ctx, iterations: usize, url: Option<&str>, target: &str
 // observe v2：network / console / errors / har
 // ---------------------------------------------------------------------------
 
-fn network_cmd(
-    ctx: &Ctx,
-    failed_only: bool,
-    count_only: bool,
-    clear: bool,
-    limit: usize,
-    id: Option<u64>,
-) -> Result<u8> {
-    if clear {
-        reticle_core::events::clear(&ctx.space)?;
-    }
-    let mut items =
-        reticle_core::events::read(&ctx.space, Some("network"), reticle_core::events::CAP)?;
-    if let Some(id) = id {
-        items.retain(|e| e.get("seq").and_then(Value::as_u64) == Some(id));
-    }
-    if failed_only {
-        items.retain(network_is_failed);
-    }
-    let total = items.len();
-    if count_only {
-        ctx.emit(
-            json!({"ok": true, "space": ctx.space, "count": total, "cleared": clear}),
-            format!("{total}"),
-        );
-        return Ok(0);
-    }
-    if items.len() > limit {
-        items.drain(0..items.len() - limit);
-    }
-    let human = if items.is_empty() {
-        format!(
-            "（{} 还没有 network 事件；先跑一条带 --observe 的命令）",
-            ctx.space
-        )
-    } else {
-        items
-            .iter()
-            .map(|e| {
-                let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
-                let status = e
-                    .get("status")
-                    .and_then(Value::as_u64)
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "-".to_string());
-                let method = e.get("method").and_then(Value::as_str).unwrap_or("?");
-                let url = e.get("url").and_then(Value::as_str).unwrap_or("");
-                let ms = e
-                    .get("ms")
-                    .and_then(Value::as_u64)
-                    .map(|m| format!("{m}ms"))
-                    .unwrap_or_default();
-                let err = e.get("error").and_then(Value::as_str).unwrap_or("");
-                format!("#{seq}  {status:>3}  {method:<6} {url}  {ms}  {err}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    ctx.emit(
-        json!({"ok": true, "space": ctx.space, "count": total, "events": items}),
-        human,
-    );
-    Ok(0)
-}
-
-fn console_cmd(
-    ctx: &Ctx,
-    count_only: bool,
-    clear: bool,
-    limit: usize,
-    level: Option<&str>,
-) -> Result<u8> {
-    if clear {
-        reticle_core::events::clear(&ctx.space)?;
-    }
-    let mut items =
-        reticle_core::events::read(&ctx.space, Some("console"), reticle_core::events::CAP)?;
-    if let Some(level) = level {
-        items.retain(|e| e.get("level").and_then(Value::as_str) == Some(level));
-    }
-    let total = items.len();
-    if count_only {
-        ctx.emit(
-            json!({"ok": true, "space": ctx.space, "count": total, "cleared": clear}),
-            format!("{total}"),
-        );
-        return Ok(0);
-    }
-    if items.len() > limit {
-        items.drain(0..items.len() - limit);
-    }
-    let human = if items.is_empty() {
-        format!("（{} 还没有 console 事件）", ctx.space)
-    } else {
-        items
-            .iter()
-            .map(|e| {
-                let level = e.get("level").and_then(Value::as_str).unwrap_or("log");
-                let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
-                let text = e.get("text").and_then(Value::as_str).unwrap_or("");
-                format!("#{seq}  [{level}] {text}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    ctx.emit(
-        json!({"ok": true, "space": ctx.space, "count": total, "events": items}),
-        human,
-    );
-    Ok(0)
-}
-
-fn errors_cmd(ctx: &Ctx, count_only: bool, clear: bool, limit: usize) -> Result<u8> {
-    if clear {
-        reticle_core::events::clear(&ctx.space)?;
-    }
-    let mut items =
-        reticle_core::events::read(&ctx.space, Some("error"), reticle_core::events::CAP)?;
-    let total = items.len();
-    if count_only {
-        ctx.emit(
-            json!({"ok": true, "space": ctx.space, "count": total, "cleared": clear}),
-            format!("{total}"),
-        );
-        return Ok(0);
-    }
-    if items.len() > limit {
-        items.drain(0..items.len() - limit);
-    }
-    let human = if items.is_empty() {
-        format!("（{} 还没有页面异常）", ctx.space)
-    } else {
-        items
-            .iter()
-            .map(|e| {
-                let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
-                let text = e.get("text").and_then(Value::as_str).unwrap_or("");
-                let line = e.get("line").and_then(Value::as_i64).unwrap_or(0);
-                format!("#{seq}  {text}  (line {line})")
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    ctx.emit(
-        json!({"ok": true, "space": ctx.space, "count": total, "events": items}),
-        human,
-    );
-    Ok(0)
-}
-
-fn har_cmd(ctx: &Ctx, out: &std::path::Path, limit: usize) -> Result<u8> {
-    let mut items =
-        reticle_core::events::read(&ctx.space, Some("network"), reticle_core::events::CAP)?;
-    if limit > 0 && items.len() > limit {
-        items.drain(0..items.len() - limit);
-    }
-    let har = reticle_core::events::to_har(&items);
-    if let Some(dir) = out.parent() {
-        if !dir.as_os_str().is_empty() {
-            std::fs::create_dir_all(dir)?;
-        }
-    }
-    std::fs::write(out, serde_json::to_string_pretty(&har)?)?;
-    let entries = har
-        .pointer("/log/entries")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    ctx.emit(
-        json!({"ok": true, "space": ctx.space, "path": out.display().to_string(), "entries": entries}),
-        format!("HAR 已写入 {}（{entries} 条）", out.display()),
-    );
-    Ok(0)
-}
-
-async fn webmcp_cmd(ctx: &Ctx, action: WebmcpAction) -> Result<u8> {
-    match action {
-        WebmcpAction::List => {
-            let actx = agent::Ctx::new(ctx.space.clone(), ctx.launch.clone(), ctx.policy.clone());
-            let value = reticle_core::webmcp::list(&actx).await?;
-            let tools = value
-                .get("tools")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let human = if tools.is_empty() {
-                "（页面没有注册 WebMCP 工具）".to_string()
-            } else {
-                tools
-                    .iter()
-                    .map(|t| {
-                        let name = t.get("name").and_then(Value::as_str).unwrap_or("?");
-                        let desc = t.get("description").and_then(Value::as_str).unwrap_or("");
-                        let cross = t
-                            .get("crossOrigin")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        format!(
-                            "{name}{}  {desc}",
-                            if cross { "  [cross-origin]" } else { "" }
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(
-                        "
-",
-                    )
-            };
-            ctx.emit(value, human);
-            Ok(0)
-        }
-        WebmcpAction::Invoke {
-            name,
-            args,
-            allow_cross_origin,
-        } => {
-            let args: Value = match args {
-                Some(text) => serde_json::from_str(&text).map_err(|e| {
-                    reticle_core::error::AbError::BadArg(format!("--args 不是合法 JSON: {e}"))
-                })?,
-                None => json!({}),
-            };
-            let actx = agent::Ctx::new(ctx.space.clone(), ctx.launch.clone(), ctx.policy.clone());
-            let value =
-                reticle_core::webmcp::invoke(&actx, &name, &args, allow_cross_origin, ctx.approve)
-                    .await?;
-            let human = serde_json::to_string(&value).unwrap_or_default();
-            ctx.emit(value, human);
-            Ok(0)
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
-async fn mcp_cmd(
+pub(crate) async fn mcp_cmd(
     ctx: &Ctx,
     list: bool,
     validate: bool,
@@ -1961,174 +1574,11 @@ async fn mcp_cmd(
 // 0.6.0：profile launch —— 持久化真浏览器 + 固定端口 + 自动 attach
 // ---------------------------------------------------------------------------
 
-async fn profile_launch_cmd(
-    ctx: &Ctx,
-    name: &str,
-    port: Option<u16>,
-    url: Option<&str>,
-) -> Result<u8> {
-    let url = url.unwrap_or("about:blank");
-    let report = reticle_core::profile::launch(&ctx.space, name, port, url).await?;
-    ctx.emit(report.to_json(), report.to_human());
-    Ok(0)
-}
-
-// ---------------------------------------------------------------------------
-// 0.5.0：attach —— 接管已在运行的浏览器（connect / --cdp / --auto-connect）
-// ---------------------------------------------------------------------------
-
 /// `reticle connect ...`：接管已有浏览器，并把该 Space 标记为 `mode=attached`。
 ///
 /// 失败时的 `--on-timeout fallback`：授权超时 / 被拒（Chrome 144+ 弹框）时**降级**为
 /// reticle 自己托管的隔离内核（独立 profile），并在输出里标 `degraded: true`。
-#[allow(clippy::too_many_arguments)]
-async fn connect_cmd(
-    ctx: &Ctx,
-    target: Option<String>,
-    user_data_dir: Option<PathBuf>,
-    pin_tab: Option<String>,
-    consent_timeout: Option<u64>,
-    on_timeout: &str,
-    cdp_flag: Option<String>,
-    auto_flag: bool,
-) -> Result<u8> {
-    let mode = on_timeout.trim().to_ascii_lowercase();
-    if mode != "fail" && mode != "fallback" {
-        return Err(AbError::BadArg(format!(
-            "--on-timeout 只能是 fail 或 fallback，收到: {on_timeout}"
-        )));
-    }
-    if consent_timeout == Some(0) {
-        return Err(AbError::BadArg(
-            "--consent-timeout 必须大于 0 秒".to_string(),
-        ));
-    }
-    let explicit = target.or(cdp_flag);
-    let auto = auto_flag || (explicit.is_none() && user_data_dir.is_some());
-    if auto && explicit.is_some() {
-        return Err(AbError::BadArg(
-            "connect 目标与 --auto-connect 只能二选一：给 <port|url|ws> 或 --auto-connect"
-                .to_string(),
-        ));
-    }
-    let spec = if auto {
-        reticle_core::attach::AttachSpec::Auto { user_data_dir }
-    } else {
-        match explicit {
-            Some(t) => reticle_core::attach::AttachSpec::Explicit(t),
-            None => {
-                return Err(AbError::BadArg(
-                    "connect 需要目标：<端口 9222 | host:port | http://host:port | ws://…/devtools/browser/…>，\
-                     或 --auto-connect"
-                        .to_string(),
-                ))
-            }
-        }
-    };
-    let opts = reticle_core::attach::AttachOptions {
-        pin_tab,
-        consent_timeout: consent_timeout.map(Duration::from_secs),
-    };
-    match reticle_core::attach::attach_space(&ctx.space, &spec, &opts).await {
-        Ok(report) => {
-            ctx.emit(report.to_json(), report.to_human());
-            Ok(0)
-        }
-        Err(e)
-            if mode == "fallback"
-                && matches!(e, AbError::Consent(_) | AbError::ConsentDenied(_)) =>
-        {
-            let reason = e.kind();
-            eprintln!("⚠️ 接管失败（{reason}）：{e}");
-            eprintln!(
-                "↘ 按 --on-timeout fallback 降级为 reticle 托管的隔离内核（独立 profile，不含用户浏览器登录态）"
-            );
-            // 之前可能残留 attached 状态（例如上次成功、这次 token 失效）：先断开，再按 owned 打开。
-            reticle_core::attach::detach_space(&ctx.space)?;
-            let session = ctx.session().await?;
-            let state = &session.state;
-            let warning = format!(
-                "接管失败（{reason}），已降级为 reticle 托管内核（隔离 profile，不含用户登录态）"
-            );
-            ctx.emit(
-                json!({
-                    "ok": true,
-                    "space": state.name,
-                    "degraded": true,
-                    "reason": reason,
-                    "warning": warning,
-                    "mode": state.mode,
-                    "attached": false,
-                    "pid": state.pid,
-                    "port": state.port,
-                    "ws_url": state.ws_url,
-                    "kernel": state.kernel_kind,
-                    "version": state.kernel_version,
-                    "profile": state.user_data_dir,
-                    "reused": session.kernel.reused,
-                }),
-                format!(
-                    "⚠️ {warning}\nSpace `{}` 已就绪（托管内核）pid={} port={} 内核={} {} profile={}",
-                    state.name,
-                    state.pid,
-                    state.port,
-                    state.kernel_kind,
-                    state.kernel_version,
-                    state.user_data_dir
-                ),
-            );
-            Ok(0)
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// 全局 `--cdp <target>` / `--auto-connect`：Space 还没 attach 时先接管（已 attach 直接复用）。
-async fn ensure_attached_from_flags(
-    ctx: &Ctx,
-    cdp_flag: Option<String>,
-    auto_connect: bool,
-) -> Result<()> {
-    if let Some(st) = SpaceState::load(&ctx.space) {
-        if st.is_attached() {
-            return Ok(());
-        }
-    }
-    let spec = if auto_connect {
-        if cdp_flag.is_some() {
-            return Err(AbError::BadArg(
-                "--cdp 与 --auto-connect 只能二选一".to_string(),
-            ));
-        }
-        reticle_core::attach::AttachSpec::Auto {
-            user_data_dir: None,
-        }
-    } else {
-        match cdp_flag {
-            Some(t) => reticle_core::attach::AttachSpec::Explicit(t),
-            None => return Ok(()),
-        }
-    };
-    let report = reticle_core::attach::attach_space(
-        &ctx.space,
-        &spec,
-        &reticle_core::attach::AttachOptions::default(),
-    )
-    .await?;
-    tracing::info!(
-        space = %ctx.space,
-        target = %report.target_id,
-        pinned = report.pinned,
-        "已接管已有浏览器（--cdp / --auto-connect）"
-    );
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// S3：Space 生命周期
-// ---------------------------------------------------------------------------
-
-async fn space_cmd(ctx: &Ctx, action: SpaceAction) -> Result<u8> {
+pub(crate) async fn space_cmd(ctx: &Ctx, action: SpaceAction) -> Result<u8> {
     match action {
         SpaceAction::New { name, copy_from } => space_new(ctx, &name, copy_from.as_deref()).await,
         SpaceAction::List => space_list(ctx).await,
@@ -2137,335 +1587,10 @@ async fn space_cmd(ctx: &Ctx, action: SpaceAction) -> Result<u8> {
     }
 }
 
-async fn space_new(ctx: &Ctx, name: &str, copy_from: Option<&str>) -> Result<u8> {
-    if paths::sanitize(name) != name {
-        return Err(AbError::BadArg(format!(
-            "Space 名只能包含 [A-Za-z0-9_-]，收到: {name}"
-        )));
-    }
-    let existing = SpaceState::load(name);
-    let already_running = existing
-        .as_ref()
-        .map(|s| s.pid != 0 && reticle_core::proc::pid_alive(s.pid))
-        .unwrap_or(false);
-
-    if let Some(src) = copy_from {
-        if paths::sanitize(src) != src {
-            return Err(AbError::BadArg(format!("源 Space 名非法: {src}")));
-        }
-        let src_state = SpaceState::load(src)
-            .ok_or_else(|| AbError::BadArg(format!("源 Space `{src}` 不存在")))?;
-        if src_state.pid != 0 && reticle_core::proc::pid_alive(src_state.pid) {
-            return Err(AbError::BadArg(format!(
-                "源 Space `{src}` 还在运行：先 `space close {src}` 再复制（运行中的 profile 不一致）"
-            )));
-        }
-        let dest = paths::profile_dir_for(name);
-        if dest.exists() {
-            let non_empty = std::fs::read_dir(&dest)
-                .map(|mut d| d.next().is_some())
-                .unwrap_or(false);
-            if non_empty {
-                return Err(AbError::BadArg(format!(
-                    "目标 profile {} 非空；复制前先 `space close {name} --purge`",
-                    dest.display()
-                )));
-            }
-        }
-        copy_dir_recursive(&paths::profile_dir_for(src), &dest)?;
-    }
-
-    let session = Session::open(name, &ctx.launch).await?;
-    let state = &session.state;
-    ctx.emit(
-        json!({
-            "ok": true,
-            "created": !already_running,
-            "space": state.name,
-            "mode": state.mode,
-            "attached": state.is_attached(),
-            "pid": state.pid,
-            "port": state.port,
-            "ws_url": state.ws_url,
-            "kernel": state.kernel_kind,
-            "version": state.kernel_version,
-            "profile": state.user_data_dir,
-            "reused": session.kernel.reused,
-        }),
-        format!(
-            "Space `{}`{} pid={} port={} 内核={} {}{} profile={}",
-            state.name,
-            if already_running {
-                "（已在运行）"
-            } else {
-                " 已就绪"
-            },
-            state.pid,
-            state.port,
-            state.kernel_kind,
-            state.kernel_version,
-            if state.is_attached() {
-                " (attached 接管)"
-            } else {
-                ""
-            },
-            state.user_data_dir
-        ),
-    );
-    Ok(0)
-}
-
-async fn space_list(ctx: &Ctx) -> Result<u8> {
-    let states = SpaceState::list_all();
-    let now = paths::now_ms();
-    let mut rows = Vec::new();
-    for state in states {
-        let alive = if state.ws_url.is_empty() {
-            state.pid != 0 && reticle_core::proc::pid_alive(state.pid)
-        } else {
-            reticle_core::kernel::is_alive(state.port, &state.ws_url).await
-        };
-        let tabs = if alive && !state.ws_url.is_empty() {
-            let probe = async {
-                let client = CdpClient::connect(&state.ws_url).await.ok()?;
-                client.page_count().await.ok()
-            };
-            tokio::time::timeout(Duration::from_secs(5), probe)
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-        let uptime_ms = now.saturating_sub(state.created_at_ms);
-        let idle = reticle_core::reaper::idle_ms(&state, now);
-        rows.push(json!({
-            "name": state.name,
-            "mode": state.mode,
-            "attached": state.is_attached(),
-            "pinned": state.pinned,
-            "pid": state.pid,
-            "port": state.port,
-            "alive": alive,
-            "tabs": tabs,
-            "uptime_ms": uptime_ms,
-            "uptime": human_uptime(uptime_ms),
-            "idle_ms": idle,
-            "idle": human_uptime(idle),
-            "kernel": state.kernel_kind,
-            "version": state.kernel_version,
-            "profile": state.user_data_dir,
-        }));
-    }
-
-    if ctx.json {
-        ctx.emit_json(&json!({"ok": true, "count": rows.len(), "spaces": rows}));
-        return Ok(0);
-    }
-    println!(
-        "{:<16} {:>8} {:>6} {:>5} {:>10}  KERNEL",
-        "NAME", "PID", "PORT", "TABS", "UPTIME"
-    );
-    for row in &rows {
-        let tabs = row["tabs"]
-            .as_u64()
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "-".to_string());
-        println!(
-            "{:<16} {:>8} {:>6} {:>5} {:>10}  {}{}",
-            row["name"].as_str().unwrap_or("?"),
-            row["pid"].as_u64().unwrap_or(0),
-            row["port"].as_u64().unwrap_or(0),
-            tabs,
-            row["uptime"].as_str().unwrap_or("-"),
-            row["kernel"].as_str().unwrap_or("?"),
-            match (
-                row["attached"].as_bool().unwrap_or(false),
-                row["alive"].as_bool().unwrap_or(false),
-                row["pinned"].as_bool().unwrap_or(false),
-            ) {
-                (true, true, true) => " attached pinned",
-                (true, true, false) => " attached",
-                (true, false, _) => " attached (dead)",
-                (false, true, _) => "",
-                (false, false, _) => " (dead)",
-            },
-        );
-    }
-    Ok(0)
-}
-
-/// TTL 回收器：`--once` 单轮扫描（验收断言用），缺省常驻（每 [`reticle_core::reaper::SCAN_INTERVAL`] 一轮）。
-/// 是常驻服务，main.rs 已把它列进看门狗豁免名单。
-fn space_reap(once: bool, json: bool) -> Result<u8> {
-    let ttl = reticle_core::reaper::ttl_from_env();
-    if once {
-        // --once 是给验收/排查用的：这一轮每个 Space 的处置都要可见（skip_* 也是证据）。
-        let outcomes = reticle_core::reaper::reap_pass(ttl)?;
-        print_reap_outcomes(&outcomes, true, json);
-        return Ok(0);
-    }
-    let started = std::time::Instant::now();
-    println!(
-        "reticle space reap · TTL={}s · 扫描间隔={}s · 数据目录 {}",
-        ttl.as_secs(),
-        reticle_core::reaper::SCAN_INTERVAL.as_secs(),
-        paths::root_dir().display()
-    );
-    reticle_core::reaper::run_forever(ttl, |outcomes| {
-        print_reap_outcomes(outcomes, true, json);
-    })?;
-    tracing::debug!(elapsed = ?started.elapsed(), "reaper 退出");
-    Ok(0)
-}
-
-/// 打印一轮处置结果：只报 `reaped*` / `cleanup_stale_state`（skip_* 属于正常无操作，
-/// 常驻模式下打出来只会刷屏；`--once` 模式由调用方决定要不要全部展开）。
-fn print_reap_outcomes(outcomes: &[reticle_core::reaper::ReapOutcome], show_all: bool, json: bool) {
-    let rows: Vec<&reticle_core::reaper::ReapOutcome> = outcomes
-        .iter()
-        .filter(|o| {
-            show_all
-                || (o.action != "skip_fresh"
-                    && o.action != "skip_locked"
-                    && o.action != "skip_attached")
-        })
-        .collect();
-    if json {
-        // --json：一行一个对象（JSONL），给脚本/验收解析。
-        for o in rows {
-            println!(
-                "{{\"reap\":\"{}\",\"space\":\"{}\",\"pid\":{},\"idle_ms\":{}}}",
-                o.action, o.name, o.pid, o.idle_ms
-            );
-        }
-        return;
-    }
-    // 默认：可读表格（0.6.0）。
-    if rows.is_empty() {
-        println!("（没有 Space 需要处理）");
-        return;
-    }
-    println!(
-        "{:<22} {:<24} {:>8} {:>10}",
-        "ACTION", "SPACE", "PID", "IDLE_MS"
-    );
-    for o in rows {
-        println!(
-            "{:<22} {:<24} {:>8} {:>10}",
-            o.action, o.name, o.pid, o.idle_ms
-        );
-    }
-}
-
-async fn space_close(name: &str, purge: bool) -> Result<u8> {
-    // 先让常驻 serve 放掉这条 CDP 长连接（尽力而为；serve 不在也无所谓）。
-    crate::remote::space_close(name).await;
-    if paths::sanitize(name) != name {
-        return Err(AbError::BadArg(format!("Space 名非法: {name}")));
-    }
-    let state = SpaceState::load(name);
-    if let Some(st) = &state {
-        // attached Space：只断开接管，**绝不** Browser.close / taskkill（那是用户自己的浏览器）。
-        if st.is_attached() {
-            if purge {
-                return Err(AbError::BadArg(format!(
-                    "Space `{name}` 是接管模式（attached）：没有属于 reticle 的 profile，--purge 不适用（不会删用户浏览器的数据）"
-                )));
-            }
-            let state_path = SpaceState::path_for(name);
-            let removed = std::fs::remove_file(&state_path).is_ok();
-            reticle_core::attach::release_tab_locks(name);
-            println!(
-                "Space `{name}` 已断开接管（attached；浏览器保持运行{}）",
-                if removed {
-                    ""
-                } else {
-                    "；状态文件已不在"
-                }
-            );
-            return Ok(0);
-        }
-    }
-    if state.is_none() && !purge {
-        return Err(AbError::BadArg(format!(
-            "Space `{name}` 不存在（没有状态文件）"
-        )));
-    }
-
-    let pid = state.as_ref().map(|s| s.pid).unwrap_or(0);
-    let ws_url = state.as_ref().map(|s| s.ws_url.clone()).unwrap_or_default();
-    let mut killed = false;
-    let mut graceful = false;
-    if pid != 0 && reticle_core::proc::pid_alive(pid) {
-        // 先请浏览器自己退出（`Browser.close`）：taskkill /F 会让 Chromium 来不及把
-        // cookie / session 刷进 SQLite，登录态会在下次启动时丢 —— Plan B 的持久化就靠它。
-        graceful = request_browser_close(&ws_url).await;
-        if graceful {
-            for _ in 0..50 {
-                if !reticle_core::proc::pid_alive(pid) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        }
-    }
-    if pid != 0 && reticle_core::proc::pid_alive(pid) {
-        reticle_core::kernel::kill_pid(pid);
-        killed = true;
-        // taskkill /T /F 之后通常 <1s 退干净；给 2s 让 pid 真的消失，报告不说假话。
-        for _ in 0..20 {
-            if !reticle_core::proc::pid_alive(pid) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-    let alive_after = pid != 0 && reticle_core::proc::pid_alive(pid);
-
-    let state_path = SpaceState::path_for(name);
-    let state_removed = if state_path.exists() {
-        std::fs::remove_file(&state_path).is_ok()
-    } else {
-        false
-    };
-    if !state_removed && state_path.exists() {
-        eprintln!("⚠️ 删不掉状态文件: {}", state_path.display());
-    }
-
-    let profile = paths::profile_dir_for(name);
-    let mut purged = false;
-    if purge && profile.exists() {
-        std::fs::remove_dir_all(&profile)
-            .map_err(|e| AbError::other(format!("删除 profile 失败: {e}")))?;
-        purged = true;
-    }
-
-    let human = format!(
-        "Space `{name}` 已关闭（pid={pid}{}{}）{}",
-        if graceful { " 优雅退出" } else { "" },
-        if killed { " 已 taskkill" } else { "" },
-        if purged {
-            " · profile 已删除"
-        } else {
-            " · profile 保留"
-        }
-    );
-    println!(
-        "{}",
-        if alive_after {
-            format!("{human}\n⚠️ pid {pid} 仍未退出")
-        } else {
-            human
-        }
-    );
-    Ok(if alive_after { 1 } else { 0 })
-}
-
 /// 请浏览器自己退出（`Browser.close`），用于 `space close` 前把 cookie 刷进磁盘。
 ///
 /// 返回 `true` 只表示「关闭请求已经发出去」，进程是否真退出由调用方轮询 pid 判断。
-async fn request_browser_close(ws_url: &str) -> bool {
+pub(crate) async fn request_browser_close(ws_url: &str) -> bool {
     if ws_url.is_empty() {
         return false;
     }
@@ -2483,7 +1608,7 @@ async fn request_browser_close(ws_url: &str) -> bool {
 }
 
 /// 递归复制目录（Space profile 复制用）。
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     if !src.is_dir() {
         return Err(AbError::BadArg(format!("源目录不存在: {}", src.display())));
     }
@@ -2503,7 +1628,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn human_uptime(ms: u64) -> String {
+pub(crate) fn human_uptime(ms: u64) -> String {
     let secs = ms / 1000;
     let (d, h, m, s) = (
         secs / 86_400,
@@ -2526,39 +1651,11 @@ fn human_uptime(ms: u64) -> String {
 // S3：Cookie 读取 / 导入 / 导出
 // ---------------------------------------------------------------------------
 
-async fn cookies_cmd(ctx: &Ctx, action: CookiesAction) -> Result<u8> {
-    match action {
-        CookiesAction::Probe { from, profile } => {
-            cookies_probe(ctx, from.as_deref(), profile.as_deref()).await
-        }
-        CookiesAction::Import {
-            from,
-            profile,
-            domain,
-            limit,
-            dry_run,
-            verbose,
-        } => {
-            cookies_import(
-                ctx,
-                &from,
-                profile.as_deref(),
-                &domain,
-                limit,
-                dry_run,
-                verbose,
-            )
-            .await
-        }
-        CookiesAction::Export { out, domain } => cookies_export(ctx, &out, &domain).await,
-        CookiesAction::List {
-            domain,
-            show_values,
-        } => cookies_list(ctx, &domain, show_values).await,
-    }
-}
-
-async fn cookies_probe(ctx: &Ctx, from: Option<&str>, profile: Option<&str>) -> Result<u8> {
+pub(crate) async fn cookies_probe(
+    ctx: &Ctx,
+    from: Option<&str>,
+    profile: Option<&str>,
+) -> Result<u8> {
     let kind = match from {
         Some(raw) => Some(BrowserKind::parse(raw)?),
         None => None,
@@ -2640,7 +1737,7 @@ async fn cookies_probe(ctx: &Ctx, from: Option<&str>, profile: Option<&str>) -> 
     Ok(0)
 }
 
-async fn cookies_import(
+pub(crate) async fn cookies_import(
     ctx: &Ctx,
     from: &str,
     profile: Option<&str>,
@@ -2796,7 +1893,7 @@ async fn cookies_import(
     Ok(if failed == 0 { 0 } else { 1 })
 }
 
-async fn cookies_export(ctx: &Ctx, out: &Path, domains: &[String]) -> Result<u8> {
+pub(crate) async fn cookies_export(ctx: &Ctx, out: &Path, domains: &[String]) -> Result<u8> {
     let mut session = ctx.session().await?;
     let raw = session.client.get_all_cookies().await?;
     session.touch()?;
@@ -2843,7 +1940,7 @@ async fn cookies_export(ctx: &Ctx, out: &Path, domains: &[String]) -> Result<u8>
     Ok(0)
 }
 
-async fn cookies_list(ctx: &Ctx, domains: &[String], show_values: bool) -> Result<u8> {
+pub(crate) async fn cookies_list(ctx: &Ctx, domains: &[String], show_values: bool) -> Result<u8> {
     let mut session = ctx.session().await?;
     let raw = session.client.get_all_cookies().await?;
     session.touch()?;
@@ -2914,7 +2011,7 @@ async fn cookies_list(ctx: &Ctx, domains: &[String], show_values: bool) -> Resul
     Ok(0)
 }
 
-fn cookie_key(c: &Cookie) -> (String, String, String) {
+pub(crate) fn cookie_key(c: &Cookie) -> (String, String, String) {
     (
         c.domain.trim_start_matches('.').to_ascii_lowercase(),
         c.name.clone(),
@@ -2922,7 +2019,7 @@ fn cookie_key(c: &Cookie) -> (String, String, String) {
     )
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -2931,7 +2028,7 @@ fn now_unix() -> i64 {
 
 /// `network --failed` 的判定：被取消的请求（`canceled:true`）不算失败，
 /// 哪怕记录里还带着 `error`（导航 / window.stop() / AbortController 都会取消）。
-fn network_is_failed(e: &Value) -> bool {
+pub(crate) fn network_is_failed(e: &Value) -> bool {
     if e.get("canceled").and_then(Value::as_bool) == Some(true) {
         return false;
     }
@@ -2968,3 +2065,7 @@ mod network_filter_tests {
         assert!(network_is_failed(&e));
     }
 }
+
+// ---------------------------------------------------------------------------
+// 0.7.0：flow —— 轻录放（validate / run）
+// ---------------------------------------------------------------------------

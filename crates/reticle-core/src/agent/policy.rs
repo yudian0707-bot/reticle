@@ -26,6 +26,9 @@ pub struct Policy {
     /// 打开后 snapshot 会附一行页面注册的工具名。
     #[serde(default)]
     pub webmcp: bool,
+    /// `--record <file>`：把这次命令录进 flow 文件（只有 CLI 会设；serve/MCP 不设）。
+    #[serde(default)]
+    pub record: Option<std::path::PathBuf>,
 }
 
 impl Policy {
@@ -51,6 +54,7 @@ impl Policy {
             allow,
             observe: false,
             webmcp: false,
+            record: None,
         }
     }
 

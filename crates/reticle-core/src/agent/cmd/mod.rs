@@ -20,7 +20,13 @@ use crate::snapshot::{self, Scope};
 use crate::space::Session;
 use crate::stability;
 
+mod script;
+mod tab;
+mod wait;
 use super::Policy;
+use script::*;
+use tab::*;
+use wait::*;
 
 /// serve 能否直接接管的命令（`/cmd/<op>` 的 op 名与 CLI 子命令一一对应）。
 ///
@@ -168,11 +174,6 @@ pub enum Op {
     Script {
         ops: Vec<Op>,
     },
-}
-
-/// `wait-for` 缺省超时（与 CLI `--timeout-ms` 的默认值一致）。
-fn default_wait_timeout_ms() -> u64 {
-    10_000
 }
 
 /// `highlight` 的缺省停留时间。
@@ -420,56 +421,6 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
     Ok(())
 }
 
-/// `wait-for` 的四种目标：**恰好**给一个（给两个就报参数错，别猜哪个是用户要的）。
-///
-/// 抽出来给 precheck 与 exec 共用 —— 两处判定必须一致，否则「提前报错」与
-/// 「真的执行时报错」会给出不同的口径。
-fn wait_target(
-    selector: Option<&str>,
-    text: Option<&str>,
-    fn_expr: Option<&str>,
-    url: Option<&str>,
-) -> Result<super::WaitTarget> {
-    let given = [
-        selector.map(|_| "selector"),
-        text.map(|_| "text"),
-        fn_expr.map(|_| "fn"),
-        url.map(|_| "url"),
-    ];
-    let chosen: Vec<&str> = given.iter().copied().flatten().collect();
-    if chosen.len() != 1 {
-        return Err(AbError::BadArg(format!(
-            "wait-for 需要 --selector / --text / --fn / --url 四选一（收到 {} 个）",
-            chosen.len()
-        )));
-    }
-    // 空串一律拒：`--selector ""` 会让页面里的 querySelector 抛语法错，报成「页面坏了」。
-    let non_empty = |value: &str, flag: &str| -> Result<String> {
-        if value.trim().is_empty() {
-            return Err(AbError::BadArg(format!("{flag} 不能为空")));
-        }
-        Ok(value.to_string())
-    };
-    match chosen[0] {
-        "selector" => Ok(super::WaitTarget::Selector(non_empty(
-            selector.unwrap_or_default(),
-            "--selector",
-        )?)),
-        "text" => Ok(super::WaitTarget::Text(non_empty(
-            text.unwrap_or_default(),
-            "--text",
-        )?)),
-        "fn" => Ok(super::WaitTarget::Function(non_empty(
-            fn_expr.unwrap_or_default(),
-            "--fn",
-        )?)),
-        _ => Ok(super::WaitTarget::Url(non_empty(
-            url.unwrap_or_default(),
-            "--url",
-        )?)),
-    }
-}
-
 /// 处理 JS 对话框（`accept` / `dismiss`）：走**轻量通道**，不碰完整会话。
 ///
 /// 对话框开着时渲染进程被 JS 阻塞，`Session::open` 里的 `Page.enable` /
@@ -612,6 +563,19 @@ pub async fn exec(
     if op.needs_query_api() {
         action::ensure_query_api(&session.client).await?;
     }
+    // `--record`：动作前先把目标翻译成稳定候选链（动作后页面可能已经变了）。
+    let record_path = policy.record.clone();
+    let mut record_targets: Vec<String> = Vec::new();
+    if record_path.is_some() {
+        if let Some((raw, expect)) = record_target_of(&op, session) {
+            if let Ok(parsed) = Target::parse(&raw) {
+                record_targets =
+                    action::describe_targets(&session.client, &parsed, expect.as_deref())
+                        .await
+                        .unwrap_or_default();
+            }
+        }
+    }
     guard_landing(policy, session).await?;
     // `--observe`：动作前订阅 CDP 事件，动作后把「期间发生了什么」折进返回体。
     let observer = if policy.observe {
@@ -619,7 +583,15 @@ pub async fn exec(
     } else {
         None
     };
-    let mut reply = exec_op(session, space, policy, approve, op).await?;
+    let mut reply = exec_op(session, space, policy, approve, op.clone()).await?;
+    if let Some(path) = &record_path {
+        if let Some(mut step) = step_from_op(&op, record_targets) {
+            if let Some(obj) = step.as_object_mut() {
+                obj.insert("at_ms".to_string(), json!(crate::paths::now_ms()));
+            }
+            crate::flow::append_step(path, step)?;
+        }
+    }
     guard_landing(policy, session).await?;
     if let Some(obs) = observer {
         reply.attach_observe(obs.finish().await);
@@ -1347,351 +1319,6 @@ async fn exec_tabs(session: &mut Session, space: &str) -> Result<Reply> {
     })
 }
 
-/// 当前所有 page target 的 id（顺序 = CDP 返回顺序，用于 `new_tabs` 差集）。
-async fn page_ids(client: &CdpClient) -> Vec<String> {
-    client
-        .list_targets()
-        .await
-        .map(|targets| {
-            targets
-                .into_iter()
-                .filter(|t| t.kind == "page")
-                .map(|t| t.target_id)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// `click` / `open` 之后新出现的 page target（`target="_blank"` 等）。
-/// 只提示、不自动切走——切换由 agent 显式 `tab switch` 决定，保持确定性。
-async fn new_tabs_json(client: &CdpClient, before: &[String]) -> Vec<Value> {
-    let after = client.list_targets().await.unwrap_or_default();
-    after
-        .into_iter()
-        .filter(|t| t.kind == "page" && !before.iter().any(|id| id == &t.target_id))
-        .map(|t| json!({"id": t.target_id, "url": t.url, "title": t.title}))
-        .collect()
-}
-
-/// 把当前会话切到另一个标签页：重新 attach（同一条 WS），并让状态文件指向它。
-async fn switch_to(session: &mut Session, target_id: &str) -> Result<()> {
-    let mut client = session.client.clone();
-    client.attach_page_ex(Some(target_id), false).await?;
-    session.client = client;
-    session.state.target_id = Some(target_id.to_string());
-    // 新标签页 = 新文档：旧 doc_id / frame 表 / 注入脚本 id 一律作废。
-    session.state.snapshot_doc_id = None;
-    session.state.snapshot_script_id = None;
-    session.state.frame_refs.clear();
-    session.touch()?;
-    Ok(())
-}
-
-/// 解析 `tab switch` 的目标：1-based 序号 / targetId（可前缀）/ url 或标题片段。
-async fn resolve_tab(session: &Session, want: &str) -> Result<String> {
-    let want = want.trim();
-    if want.is_empty() {
-        return Err(AbError::BadArg("tab 目标不能为空".to_string()));
-    }
-    let pages: Vec<_> = session
-        .client
-        .list_targets()
-        .await?
-        .into_iter()
-        .filter(|t| t.kind == "page")
-        .collect();
-    if let Ok(idx) = want.parse::<usize>() {
-        if idx >= 1 && idx <= pages.len() {
-            return Ok(pages[idx - 1].target_id.clone());
-        }
-        return Err(AbError::BadArg(format!(
-            "tab 序号 {idx} 越界（共 {} 个标签页，序号从 1 开始）",
-            pages.len()
-        )));
-    }
-    if let Some(t) = pages.iter().find(|t| t.target_id == want) {
-        return Ok(t.target_id.clone());
-    }
-    if let Some(t) = pages.iter().find(|t| t.target_id.starts_with(want)) {
-        return Ok(t.target_id.clone());
-    }
-    if let Some(t) = pages
-        .iter()
-        .find(|t| t.url.contains(want) || t.title.contains(want))
-    {
-        return Ok(t.target_id.clone());
-    }
-    Err(AbError::BadArg(format!(
-        "没有匹配的标签页: {want}（用 `tab list` 看看有哪些）"
-    )))
-}
-
-/// `tab` 的统一返回体：动作 + 当前标签页 + 全部 page target。
-async fn tab_reply(
-    session: &mut Session,
-    space: &str,
-    action: &str,
-    target: Option<String>,
-) -> Result<Reply> {
-    session.touch()?;
-    let current = session.client.target_id().to_string();
-    let targets = session.client.list_targets().await.unwrap_or_default();
-    let tabs: Vec<Value> = targets
-        .iter()
-        .filter(|t| t.kind == "page")
-        .map(|t| {
-            json!({
-                "id": t.target_id,
-                "url": t.url,
-                "title": t.title,
-                "current": t.target_id == current,
-            })
-        })
-        .collect();
-    let human = format!("tab {action}: 当前 {current}（共 {} 个标签页）", tabs.len());
-    Ok(Reply {
-        json: json!({
-            "ok": true,
-            "space": space,
-            "action": action,
-            "target": target,
-            "current": current,
-            "count": tabs.len(),
-            "tabs": tabs,
-        }),
-        human,
-        raw: None,
-    })
-}
-
-/// `tab list|new|switch|close`（0.6.0）。
-async fn exec_tab(
-    session: &mut Session,
-    space: &str,
-    policy: &Policy,
-    action: &str,
-    target: Option<&str>,
-    url: Option<&str>,
-) -> Result<Reply> {
-    match action.trim().to_ascii_lowercase().as_str() {
-        "" | "list" => exec_tabs(session, space).await,
-        "new" => {
-            let want = url.map(crate::url::normalise);
-            if let Some(target) = want.as_deref() {
-                policy.check_url(target)?;
-            }
-            let id = session
-                .client
-                .create_target(want.as_deref().unwrap_or("about:blank"))
-                .await?;
-            switch_to(session, &id).await?;
-            // `Target.createTarget` 刚返回时地址栏可能还是 about:blank；显式导航兜底，
-            // 保证 `tab new <url>` 返回时页面已经在目标地址上。
-            if let Some(target) = want.as_deref().filter(|u| *u != "about:blank") {
-                let current = session.client.current_url().await.unwrap_or_default();
-                if current != target {
-                    session.client.navigate(target).await?;
-                }
-            }
-            tab_reply(session, space, "new", Some(id)).await
-        }
-        "switch" => {
-            let want = target.ok_or_else(|| {
-                AbError::BadArg("tab switch 需要 <序号|targetId|url片段>".to_string())
-            })?;
-            let id = resolve_tab(session, want).await?;
-            switch_to(session, &id).await?;
-            tab_reply(session, space, "switch", Some(id)).await
-        }
-        "close" => {
-            let id = match target.map(str::trim).filter(|w| !w.is_empty()) {
-                Some(w) => resolve_tab(session, w).await?,
-                None => session.client.target_id().to_string(),
-            };
-            let closing_current = id == session.client.target_id();
-            session
-                .client
-                .browser_call("Target.closeTarget", json!({ "targetId": id }))
-                .await?;
-            if closing_current {
-                let remaining = page_ids(&session.client).await;
-                if let Some(next) = remaining.first() {
-                    switch_to(session, next).await?;
-                } else {
-                    let fresh = session.client.create_target("about:blank").await?;
-                    switch_to(session, &fresh).await?;
-                }
-            }
-            tab_reply(session, space, "close", Some(id)).await
-        }
-        other => Err(AbError::BadArg(format!(
-            "tab 只支持 list/new/switch/close，收到: {other}"
-        ))),
-    }
-}
-
-async fn exec_wait_for(
-    session: &mut Session,
-    space: &str,
-    target: super::WaitTarget,
-    timeout_ms: u64,
-) -> Result<Reply> {
-    let started = Instant::now();
-    let timeout = Duration::from_millis(timeout_ms);
-    let deadline = started + timeout;
-    let mut last_touch = Instant::now();
-    // 保活间隔：最多 5s，且不超过 TTL 的一半（RETICLE_TTL_SECS=5 时每 2.5s 刷一次）。
-    let keepalive = Duration::from_secs(5).min(crate::reaper::ttl_from_env() / 2);
-    loop {
-        // 长时间轮询时保活：RETICLE_TTL_SECS 很小时 reaper 会把正在 wait-for 的内核杀掉。
-        if last_touch.elapsed() >= keepalive {
-            session.touch()?;
-            last_touch = Instant::now();
-        }
-        let expr = match &target {
-            super::WaitTarget::Selector(sel) => format!(
-                "!!document.querySelector({})",
-                serde_json::to_string(sel).unwrap_or_else(|_| "\"\"".to_string())
-            ),
-            super::WaitTarget::Text(text) => format!(
-                "!!document.body && document.body.innerText.includes({})",
-                serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
-            ),
-            // 用户给的表达式自己可能抛错（元素还没出现）：抛错一律当「还没到」，
-            // 继续轮询到超时，而不是把一次未命中的求值变成命令失败。
-            super::WaitTarget::Function(expr) => format!(
-                "(() => {{ try {{ return !!({expr}); }} catch (e) {{ return false; }} }})()"
-            ),
-            super::WaitTarget::Url(substr) => format!(
-                "String(location.href || '').includes({})",
-                serde_json::to_string(substr).unwrap_or_else(|_| "\"\"".to_string())
-            ),
-        };
-        // 用户 fn 跑主世界（例外，语义与 `reticle evaluate` 一致）；selector/text/url
-        // 只用标准 DOM API，走引擎 isolated world，不受页面主世界投毒影响。
-        // 单次求值最多占 min(剩余时间, 1s)：页面 JS 死循环时也能按时以超时（退出码 4）返回。
-        let budget = deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_secs(1));
-        let evaluated: Option<crate::error::Result<Value>> = tokio::time::timeout(budget, async {
-            if matches!(&target, super::WaitTarget::Function(_)) {
-                session.client.evaluate(&expr).await
-            } else {
-                session.client.evaluate_isolated(&expr).await
-            }
-        })
-        .await
-        .ok();
-        let found = match evaluated {
-            Some(Ok(value)) => value.as_bool().unwrap_or(false),
-            Some(Err(e)) => return Err(e),
-            None => false,
-        };
-        if found {
-            let waited_ms = started.elapsed().as_millis() as u64;
-            session.touch()?;
-            let value = match &target {
-                super::WaitTarget::Selector(sel) => {
-                    json!({"ok": true, "space": space, "selector": sel, "waited_ms": waited_ms})
-                }
-                super::WaitTarget::Text(text) => {
-                    json!({"ok": true, "space": space, "text": text, "waited_ms": waited_ms})
-                }
-                super::WaitTarget::Function(expr) => {
-                    json!({"ok": true, "space": space, "fn": expr, "waited_ms": waited_ms})
-                }
-                super::WaitTarget::Url(substr) => {
-                    json!({"ok": true, "space": space, "url": substr, "waited_ms": waited_ms})
-                }
-            };
-            let human = format!(
-                "已就绪（{waited_ms} ms）：{}",
-                value["selector"]
-                    .as_str()
-                    .map(|s| format!("selector={s}"))
-                    .or_else(|| value["text"].as_str().map(|t| format!("text={t:?}")))
-                    .or_else(|| value["fn"].as_str().map(|f| format!("fn={f}")))
-                    .or_else(|| value["url"].as_str().map(|u| format!("url~{}", u)))
-                    .unwrap_or_default()
-            );
-            return Ok(Reply {
-                json: value,
-                human,
-                raw: None,
-            });
-        }
-        if Instant::now() >= deadline {
-            let what = match &target {
-                super::WaitTarget::Selector(sel) => format!("选择器 {sel}"),
-                super::WaitTarget::Text(text) => format!("文本 {text:?}"),
-                super::WaitTarget::Function(expr) => format!("表达式 {expr}"),
-                super::WaitTarget::Url(substr) => format!("URL 包含 {substr:?}"),
-            };
-            return Err(AbError::ElementNotFound(format!(
-                "wait_for 超时（{} ms）：{} 没出现",
-                timeout.as_millis(),
-                what
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-/// 多步批量入口：按顺序在同一个会话上执行一串 op。
-///
-/// * 每条的结果收集进 `--json` 的数组（每个元素就是那条 op 自己的 JSON，另加
-///   `"op"` 字段标明是哪条命令）；
-/// * 人类可读输出逐条打印（`#1 <op>` + 那条 op 自己的渲染）；
-/// * **遇到失败立刻停**并把错误原样抛出 —— 退出码就是失败那条 op 的退出码
-///   （2 参数错 / 4 元素未找到 / 5 被闸门拒），调用方据此知道自己停在第几步。
-async fn exec_script(
-    session: &mut Session,
-    space: &str,
-    policy: &Policy,
-    approve: Approval,
-    ops: Vec<Op>,
-) -> Result<Reply> {
-    let mut results: Vec<Value> = Vec::with_capacity(ops.len());
-    let mut human_lines: Vec<String> = Vec::new();
-    for (index, op) in ops.into_iter().enumerate() {
-        let name = op.name();
-        // 每条都先过 precheck：参数错在拉起别的东西之前就报，错误位置也精确到第几条。
-        precheck(policy, &op).map_err(|e| step_error(e, index, name))?;
-        // Box::pin：exec 与 exec_script 互相调用（script 里可以再套 script），
-        // 递归的 async fn 必须用 Box 打断，否则 future 大小无限。
-        let reply = Box::pin(exec(session, space, policy, approve, op))
-            .await
-            .map_err(|e| step_error(e, index, name))?;
-        let mut entry = reply.json.clone();
-        if let Some(obj) = entry.as_object_mut() {
-            obj.insert("op".to_string(), json!(name));
-        }
-        results.push(entry);
-        let rendered = reply.render(false);
-        human_lines.push(format!("#{} {name}", index + 1));
-        human_lines.push(rendered.trim_end().to_string());
-    }
-    Ok(Reply {
-        json: Value::Array(results),
-        human: String::new(),
-        raw: Some(format!("{}\n", human_lines.join("\n"))),
-    })
-}
-
-/// 给批量执行的错误加上「第几步、哪条命令」的前缀（错误类型保持不变，退出码语义不变）。
-fn step_error(err: AbError, index: usize, name: &str) -> AbError {
-    let prefix = format!("script 第 {} 步（{name}）: ", index + 1);
-    match err {
-        AbError::BadArg(msg) => AbError::BadArg(format!("{prefix}{msg}")),
-        AbError::ElementNotFound(msg) => AbError::ElementNotFound(format!("{prefix}{msg}")),
-        AbError::Policy(msg) => AbError::Policy(format!("{prefix}{msg}")),
-        AbError::Kernel(msg) => AbError::Kernel(format!("{prefix}{msg}")),
-        AbError::Cdp(msg) => AbError::Cdp(format!("{prefix}{msg}")),
-        AbError::Other(msg) => AbError::Other(format!("{prefix}{msg}")),
-        other => other,
-    }
-}
-
 /// 差分的人类可读输出：三条规则
 /// * 无变化 → 就是一行 `unchanged`（要求 5 的硬要求，不能被「空输出」糊过去）；
 /// * 有基线 → 只打变化部分；
@@ -1720,6 +1347,65 @@ fn attach_settle(stats: &mut Value, settle: &stability::SettleReport) {
     if let Some(obj) = stats.as_object_mut() {
         obj.insert("settle".to_string(), settle.to_json());
     }
+}
+
+/// 录制：拿到「这个 op 的目标字符串 + 期望文档」。
+fn record_target_of(op: &Op, session: &Session) -> Option<(String, Option<String>)> {
+    let raw = match op {
+        Op::Click { target, .. }
+        | Op::DblClick { target, .. }
+        | Op::Hover { target, .. }
+        | Op::Type { target, .. }
+        | Op::Select { target, .. } => target.clone(),
+        _ => return None,
+    };
+    Some((raw, session.state.snapshot_doc_id.clone()))
+}
+
+/// 录制：把 op 变成 flow 步骤（target 类带 targets 降级数组）。
+fn step_from_op(op: &Op, targets: Vec<String>) -> Option<Value> {
+    let step = match op {
+        Op::Open { url } => json!({"op": "open", "url": url}),
+        Op::Click { target, diff } => {
+            json!({"op": "click", "target": target, "targets": targets, "diff": diff})
+        }
+        Op::DblClick { target, diff } => {
+            json!({"op": "dblclick", "target": target, "targets": targets, "diff": diff})
+        }
+        Op::Hover { target, diff } => {
+            json!({"op": "hover", "target": target, "targets": targets, "diff": diff})
+        }
+        Op::Type { target, text, diff } => {
+            json!({"op": "type", "target": target, "targets": targets, "text": text, "diff": diff})
+        }
+        Op::Select {
+            target,
+            value,
+            diff,
+        } => {
+            json!({"op": "select", "target": target, "targets": targets, "value": value, "diff": diff})
+        }
+        Op::Press { key, diff } => json!({"op": "press", "key": key, "diff": diff}),
+        Op::Scroll { direction, diff } => {
+            json!({"op": "scroll", "direction": direction, "diff": diff})
+        }
+        Op::WaitFor {
+            selector,
+            text,
+            fn_expr,
+            url,
+            timeout_ms,
+        } => json!({
+            "op": "wait_for",
+            "selector": selector,
+            "text": text,
+            "fn": fn_expr,
+            "url": url,
+            "timeout_ms": timeout_ms,
+        }),
+        _ => return None,
+    };
+    Some(step)
 }
 
 #[cfg(test)]
