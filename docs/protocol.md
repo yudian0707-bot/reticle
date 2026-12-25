@@ -295,12 +295,17 @@ reticle --space work webmcp list
 reticle --space work webmcp invoke add --args '{"a":1,"b":2}'
 ```
 
-- `webmcp list`：每个工具出 `name / title / description / inputSchema / outputSchema / origin / crossOrigin`；
-- `webmcp invoke <name> --args <json>`：内部用 `executeTool(tool, args)`；工具 `origin` 与当前页不同源时标 `crossOrigin`，
+- **双形态**：读端 `window.toolManager || document.modelContext`（Chrome 160+ 主入口是前者）；
+  工具元数据兼容 `origin ?? source.origin`，执行优先 `Tool.execute()`、退回 `executeTool(tool, args)`；
+  字符串结果会尝试 `JSON.parse`（失败保留原文）。
+- `webmcp list`：每个工具出 `name / title / description / inputSchema / outputSchema / origin / crossOrigin / api`；
+- `webmcp invoke <name> --args <json>`：工具 `origin` 与当前页不同源时标 `crossOrigin`，
   默认拒绝（退出码 5），要放行必须加 `--allow-cross-origin`；
+  **危险词闸门**：工具名或参数命中 `pay/purchase/checkout/buy/delete/remove/支付/付款/购买/下单/删除/移除` 时，
+  没有 `--approve true` 直接拒绝（退出码 5）；配置 allowlist 时工具来源 origin 也必须在白名单里。
 - `snapshot` 在页面注册了工具时，末尾附一行 `webmcp: N tool(s): a, b`（没有就不加）；
 - 内核没开特性时错误信息直接给 `--chrome-arg=--enable-features=WebMCP`；
-- 验收：`bash tests/webmcp.sh`（5 项）。
+- 验收：`bash tests/webmcp.sh`（11 项，含新形态与危险词）。
 
 ## 4. 安全闸门
 

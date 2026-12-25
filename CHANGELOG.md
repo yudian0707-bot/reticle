@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented here.
 
+## 0.5.1 — 2026-12-26（进行中）
+
+### Fixed — 稳健性（D 支线，已合并）
+
+- **iframe 归属**：`<iframe>` 行与子 frame 改为按 `DOM.describeNode` 的原生 `frameId` 精确对应（多个 `about:srcdoc` + OOPIF 混排不再错挂）；新增 `tests/frames.sh`（12 项，含 50 次快照的 target 泄漏检查）。
+- **OOPIF 会话泄漏**：子 frame 的扁平会话用完 `Target.detachFromTarget`，serve 长跑不再线性堆积 session。
+- **`network --failed`**：`canceled:true` 的请求不再算失败（哪怕记录里还带着 `error`）；新增 `network_is_failed` 单测 3 项。
+- **SpaceLock 异步化**：锁等待改 `tokio::time::sleep`，并与 open 本体共用同一个 `OPEN_TIMEOUT` 预算（不再出现 40s 最坏路径）。
+- **CLI watchdog**：上限改为 `max(120s, 命令预算 + 15s)`，`wait-for --timeout-ms 200000` 不会被 CLI 先杀掉。
+
+### Changed — isolated world / stealth（B 支线，已合并）
+
+- 7 处引擎内部求值（`stability` 的 SETTLE/NOTICES、`action` 的 settle probe 与 scroll 三连、`cdp` 的 error page / wait_ready / current_url / current_title、`wait_for` 的 selector/text/url）全部迁到 `evaluate_isolated`；用户显式 `evaluate` / `fetch` / `wait-for --fn` / `webmcp` 仍在主世界。
+- 删除 `stealth.js` 死代码；headless UA 改由 `Emulation.setUserAgentOverride`（协议层）处理；审计报告 `reports/0.5.1-stealth-audit.md`。
+- `wait_for`：轮询期间保活（`min(5s, TTL/2)` touch）+ 单次求值 `timeout(min(剩余, 1s))`（死循环页 451ms 返回退出码 4）；`navigate` 只对瞬时错误重试；`wait_ready` 超时在 open 报告里透出 `ready_timed_out`。
+- 新增 `tests/isolated-world-poison.sh`（13 项：主世界 `MutationObserver/requestAnimationFrame/scrollTo` 被置空后 snapshot/click/scroll/wait-for 仍可用）。
+
+### Added — WebMCP 双形态（C 支线，已合并）
+
+- 读端 `window.toolManager || document.modelContext`；工具元数据兼容 `origin ?? source.origin`；执行优先 `Tool.execute()`，退回 `executeTool()`；字符串结果尝试 `JSON.parse`。
+- `webmcp invoke` 补安全闸门：工具名/参数命中危险词（付款/删除…）需 `--approve true`（否则退出码 5）；配置 allowlist 时工具来源 origin 也要在白名单里。
+- `tests/webmcp.sh` 5 → **11** 项（新形态 list/invoke/字符串结果、危险词拒绝与放行）。
+
+### Pending — A 支线（MCP 连接池 / 去双实现 / serve dialog）
+
+- `SessionPool` 抽到 `reticle-core` 供 serve / MCP stdio / MCP http 共用；MCP stdio 并发化 + `notifications/cancelled`；删 `agent/mod.rs` 双实现（修 MCP `spaces` 字段、iframe refs、`approve:"gui"`、`click --json` 的 `danger`）；serve `dialog` 不抢 Space 互斥锁。
+
 ## 0.5.0 — 2026-12-24
 
 ### Added — attach（接管已有浏览器）
