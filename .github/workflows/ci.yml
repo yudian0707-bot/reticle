@@ -38,13 +38,11 @@ jobs:
 
       # 无头烟雾：用 runner 自带的 Chrome/Edge 跑最稳的四套（iw-golden / mcp-http / mcp-mrtr / cli）。
       # 其余套件（stress/attach/gui/profile-launch…）对交互桌面或长时联网更敏感，留在本地 gate.sh。
-      - name: headless smoke (iw-golden + mcp-http + mcp-mrtr + cli)
+      # 浏览器套件（iw-golden / mcp-mrtr / cli 的 open）在 windows-latest 无交互桌面上会卡在内核
+      # 启动/页面 settle（本地 17 套全量 gate 覆盖它们），CI 只跑「不需要浏览器」的协议烟雾：
+      # mcp-http（14 项：tools/list、resources、错误码、HeaderMismatch…）。
+      - name: protocol smoke (mcp-http)
         shell: bash
         run: |
-          # 测试脚本默认用 PATH 里的 reticle；CI 上没装，显式指向刚构建的二进制。
           export RETICLE_BIN="$PWD/target/release/reticle.exe"
-          "$RETICLE_BIN" doctor || true
-          bash tests/iw-golden.sh
           bash tests/mcp-http.sh
-          bash tests/mcp-mrtr.sh
-          bash tests/cli.sh
