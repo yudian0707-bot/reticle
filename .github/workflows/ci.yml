@@ -41,6 +41,9 @@ jobs:
       - name: headless smoke (iw-golden + mcp-http + mcp-mrtr + cli)
         shell: bash
         run: |
+          # 测试脚本默认用 PATH 里的 reticle；CI 上没装，显式指向刚构建的二进制。
+          export RETICLE_BIN="$PWD/target/release/reticle.exe"
+          "$RETICLE_BIN" doctor || true
           bash tests/iw-golden.sh
           bash tests/mcp-http.sh
           bash tests/mcp-mrtr.sh
