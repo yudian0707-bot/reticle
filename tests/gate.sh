@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# gate.sh — reticle 统一发版门禁：一条命令跑完全部验收脚本。
+#
+#   bash tests/gate.sh            # 全量（stress + attach + 全部）
+#   bash tests/gate.sh --fast     # 跳过 stress / attach
+#   RETICLE_BIN=/path/reticle.exe bash tests/gate.sh
+#
+# 规则：开头断言 $RETICLE_BIN --version == Cargo.toml 的 version（防跑旧 exe）；
+#       全部脚本指向同一个 $RETICLE_BIN；任何一套失败 → 退出码非 0。
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+BIN="${RETICLE_BIN:-$ROOT/target/release/reticle.exe}"
+FAST=0
+[ "${1:-}" = "--fast" ] && FAST=1
+
+if [ ! -x "$BIN" ]; then
+  echo "GATE FAIL: 找不到可执行文件 $BIN"
+  exit 2
+fi
+BIN_WIN="$(cygpath -m "$BIN" 2>/dev/null || echo "$BIN")"
+
+WANT="$(grep -m1 '^version' "$ROOT/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
+GOT="$("$BIN" --version 2>&1 | head -1 | awk '{print $2}')"
+if [ "$GOT" != "$WANT" ]; then
+  echo "GATE FAIL: 二进制版本 ($GOT) != Cargo.toml ($WANT) — 先 cargo build --release"
+  exit 2
+fi
+echo "gate: binary=$BIN_WIN version=$GOT"
+
+if [ "$FAST" = 1 ]; then
+  SUITES="iw-golden isolated-world mcp-mrtr mcp-http observe webmcp"
+else
+  SUITES="stress attach iw-golden isolated-world mcp-mrtr mcp-http observe webmcp"
+fi
+
+TOTAL=0; FAILED=0; FAILED_LIST=""
+for s in $SUITES; do
+  f="$HERE/$s.sh"
+  if [ ! -f "$f" ]; then echo "SKIP  $s (no script)"; continue; fi
+  TOTAL=$((TOTAL + 1))
+  echo ""
+  echo "======== $s"
+  START=$(date +%s)
+  RETICLE_BIN="$BIN" bash "$f" > "$HERE/.gate-$s.log" 2>&1
+  RC=$?
+  END=$(date +%s)
+  TAIL="$(tail -1 "$HERE/.gate-$s.log")"
+  echo "  $TAIL  [${RC} rc, $((END - START))s]"
+  if [ "$RC" != 0 ]; then
+    FAILED=$((FAILED + 1)); FAILED_LIST="$FAILED_LIST $s"
+    echo "  --- last 15 lines ---"
+    tail -15 "$HERE/.gate-$s.log"
+  fi
+done
+echo ""
+echo "gate: $((TOTAL - FAILED))/$TOTAL suites passed"
+[ "$FAILED" = 0 ] && exit 0
+echo "gate: FAILED:$FAILED_LIST"
+exit 1
