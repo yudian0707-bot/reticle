@@ -35,6 +35,16 @@ else
   SUITES="stress attach iw-golden isolated-world mcp-mrtr mcp-http observe webmcp"
 fi
 
+# 新增脚本自动纳入（除 gate.sh 与已知基线外，tests/*.sh 全都跑）
+for f in "$HERE"/*.sh; do
+  n="$(basename "$f" .sh)"
+  [ "$n" = "gate" ] && continue
+  case " $SUITES stress attach iw-golden isolated-world mcp-mrtr mcp-http observe webmcp " in
+    *" $n "*) ;;
+    *) SUITES="$SUITES $n" ;;
+  esac
+done
+
 TOTAL=0; FAILED=0; FAILED_LIST=""
 LOGDIR="$(mktemp -d 2>/dev/null || echo /tmp/reticle-gate.$$)"
 mkdir -p "$LOGDIR"
