@@ -99,7 +99,58 @@ pub async fn capture_children(client: &CdpClient, base_seed: u64) -> Vec<FrameCa
                 "子 frame 够不到，写降级行"
             );
         }
+        // OOPIF 的扁平会话用完就断，否则 serve 长跑会线性堆积 target session。
+        if let Some(sid) = child.session.as_deref() {
+            let _ = client
+                .browser_call("Target.detachFromTarget", json!({ "sessionId": sid }))
+                .await;
+        }
         out.push(cap);
+    }
+    out
+}
+
+/// 按 DOM 文档顺序返回每个 `<iframe>` 元素的原生 `frameId`（CDP `DOM.describeNode`）。
+///
+/// 这是 iframe 行 ↔ 子 frame 的**权威**对应关系：不再按 `src`/URL 或顺序猜。
+/// 取不到的槽位给空串，由上层退回 URL/顺序匹配。
+pub async fn iframe_frame_ids(client: &CdpClient) -> Vec<String> {
+    let Ok(doc) = client.page_call("DOM.getDocument", json!({ "depth": 0 })).await else {
+        return Vec::new();
+    };
+    let Some(root) = doc.pointer("/root/nodeId").and_then(Value::as_i64) else {
+        return Vec::new();
+    };
+    let Ok(list) = client
+        .page_call(
+            "DOM.querySelectorAll",
+            json!({ "nodeId": root, "selector": "iframe" }),
+        )
+        .await
+    else {
+        return Vec::new();
+    };
+    let Some(ids) = list.get("nodeIds").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let node_id = id.as_i64().unwrap_or(0);
+        if node_id <= 0 {
+            out.push(String::new());
+            continue;
+        }
+        let fid = client
+            .page_call("DOM.describeNode", json!({ "nodeId": node_id, "depth": 0 }))
+            .await
+            .ok()
+            .and_then(|v| {
+                v.pointer("/node/frameId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        out.push(fid);
     }
     out
 }
@@ -247,7 +298,14 @@ pub async fn eval_in_frame(client: &CdpClient, frame_id: &str, expression: &str)
         .iter()
         .find(|c| c.frame_id == frame_id)
         .and_then(|c| c.session.clone());
-    eval_raw(client, frame_id, session.as_deref(), expression).await
+    let out = eval_raw(client, frame_id, session.as_deref(), expression).await;
+    // 一次性会话用完即断（OOPIF），避免 serve 长跑线性泄漏。
+    if let Some(sid) = session.as_deref() {
+        let _ = client
+            .browser_call("Target.detachFromTarget", json!({ "sessionId": sid }))
+            .await;
+    }
+    out
 }
 
 /// 低层：给定 frameId（+ 可选扁平会话），在命名 isolated world 里求值。

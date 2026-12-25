@@ -344,17 +344,26 @@ impl Session {
             return Err(AbError::BadArg("Space 名不能为空".to_string()));
         }
 
-        crate::watchdog::stage("等待 Space 锁");
-        let _lock = SpaceLock::acquire(name)?;
+        // 两道锁都改成异步获取，并和 open 本体共用同一个 OPEN_TIMEOUT 预算：
+        // 同步锁（std::thread::sleep）堵 tokio worker，最坏 20s（Space 锁）+ 20s
+        // （内核拉起锁）叠在超时之外，实测能把一次 open 拖到 40s。
+        match tokio::time::timeout(OPEN_TIMEOUT, async {
+            crate::watchdog::stage("等待 Space 锁");
+            let _lock = SpaceLock::acquire_async(name).await?;
 
-        // 机器级串行锁：并发冷启动时「选端口 + spawn + 等 DevTools」必须串行。
-        // 否则两个进程会同时查到同一个空闲端口、各起一个内核；后起的那个被端口
-        // 占用 / 单实例转发挡在 `wait_devtools`，表现成 `space new` 卡满超时并
-        // 留下一个没有状态文件的孤儿内核（S3 并发压测实测到过）。
-        crate::watchdog::stage("等待内核拉起锁");
-        let _launch = SpaceLock::acquire_at(paths::spaces_dir().join(".launch.lock"), "内核拉起")?;
+            // 机器级串行锁：并发冷启动时「选端口 + spawn + 等 DevTools」必须串行。
+            // 否则两个进程会同时查到同一个空闲端口、各起一个内核；后起的那个被端口
+            // 占用 / 单实例转发挡在 `wait_devtools`，表现成 `space new` 卡满超时并
+            // 留下一个没有状态文件的孤儿内核（S3 并发压测实测到过）。
+            crate::watchdog::stage("等待内核拉起锁");
+            let _launch =
+                SpaceLock::acquire_at_async(paths::spaces_dir().join(".launch.lock"), "内核拉起")
+                    .await?;
 
-        match tokio::time::timeout(OPEN_TIMEOUT, Self::open_locked(name, opts)).await {
+            Self::open_locked(name, opts).await
+        })
+        .await
+        {
             Ok(result) => result,
             Err(_) => Err(AbError::kernel(format!(
                 "打开 Space `{name}` 超时（{}s 内未完成，卡在阶段「{}」）",

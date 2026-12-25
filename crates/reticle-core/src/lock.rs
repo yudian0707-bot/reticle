@@ -110,6 +110,46 @@ impl SpaceLock {
         }
     }
 
+    /// 异步获取锁（必要时抢占过期持有者）。
+    ///
+    /// 与 [`Self::acquire`] 语义一致，只是等待用 `tokio::time::sleep`：
+    /// 同步版 `std::thread::sleep` 在 tokio worker 上最长会堵 10s，
+    /// 与被 `OPEN_TIMEOUT` 包住的 open 流程叠在一起最坏能拖到 40s。
+    pub async fn acquire_async(space: &str) -> Result<Self> {
+        Self::acquire_at_async(Self::path_for(space), space).await
+    }
+
+    /// `acquire_async` 的任意路径版本。
+    pub async fn acquire_at_async(path: PathBuf, label: &str) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            paths::ensure_dir(dir)?;
+        }
+        let token = new_token();
+        let record = LockRecord {
+            pid: std::process::id(),
+            token: token.clone(),
+            at_ms: paths::now_ms(),
+        };
+        let body = serde_json::to_string(&record)?;
+        let deadline = paths::now_ms() + LOCK_WAIT_MS;
+        let mut stolen = 0u32;
+
+        loop {
+            if let Some(lock) = lock_once(&path, &body, &token, label, &mut stolen)? {
+                return Ok(lock);
+            }
+            if paths::now_ms() >= deadline {
+                let holder = read_record(&path)
+                    .map(|r| format!("pid={} 已持有 {}ms", r.pid, paths::now_ms() - r.at_ms))
+                    .unwrap_or_else(|| "持有者未知".to_string());
+                return Err(AbError::Other(format!(
+                    "等待 `{label}` 的锁超时（{LOCK_WAIT_MS}ms，{holder}）"
+                )));
+            }
+            tokio::time::sleep(LOCK_POLL).await;
+        }
+    }
+
     /// 锁任意路径；`label` 只用于日志/报错（机器级串行锁用它）。
     pub fn acquire_at(path: PathBuf, label: &str) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -126,46 +166,9 @@ impl SpaceLock {
         let mut stolen = 0u32;
 
         loop {
-            match create_new(&path, &body) {
-                Ok(()) => {
-                    tracing::debug!(label, path = %path.display(), "已获取锁");
-                    return Ok(Self { path, token });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if let Some(holder) = read_record(&path) {
-                        let age = paths::now_ms().saturating_sub(holder.at_ms);
-                        let alive = pid_alive(holder.pid);
-                        let expired = age > LOCK_STALE_MS;
-                        if !alive || expired {
-                            // 只在真正抢到的那一次打日志，避免等锁循环刷屏。
-                            if stolen == 0 {
-                                tracing::warn!(
-                                    label,
-                                    holder_pid = holder.pid,
-                                    age_ms = age,
-                                    alive,
-                                    "锁的持有者已失效（进程不存在或锁过期），抢占"
-                                );
-                            }
-                            stolen += 1;
-                            let _ = std::fs::remove_file(&path);
-                            continue;
-                        }
-                    } else {
-                        // 锁文件内容读不出来（半截文件 / 损坏）：按过期处理。
-                        tracing::warn!(label, path = %path.display(), "锁文件损坏，抢占");
-                        let _ = std::fs::remove_file(&path);
-                        continue;
-                    }
-                }
-                Err(e) => {
-                    return Err(AbError::Other(format!(
-                        "创建锁失败 {}: {e}",
-                        path.display()
-                    )))
-                }
+            if let Some(lock) = lock_once(&path, &body, &token, label, &mut stolen)? {
+                return Ok(lock);
             }
-
             if paths::now_ms() >= deadline {
                 let holder = read_record(&path)
                     .map(|r| format!("pid={} 已持有 {}ms", r.pid, paths::now_ms() - r.at_ms))
@@ -176,6 +179,55 @@ impl SpaceLock {
             }
             std::thread::sleep(LOCK_POLL);
         }
+    }
+}
+
+/// 试一次拿锁：拿到了返回 `Some`；该重试（被活着的持有者占着 / 刚抢占）返回 `None`。
+fn lock_once(
+    path: &std::path::Path,
+    body: &str,
+    token: &str,
+    label: &str,
+    stolen: &mut u32,
+) -> Result<Option<SpaceLock>> {
+    match create_new(path, body) {
+        Ok(()) => {
+            tracing::debug!(label, path = %path.display(), "已获取锁");
+            Ok(Some(SpaceLock {
+                path: path.to_path_buf(),
+                token: token.to_string(),
+            }))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if let Some(holder) = read_record(path) {
+                let age = paths::now_ms().saturating_sub(holder.at_ms);
+                let alive = pid_alive(holder.pid);
+                let expired = age > LOCK_STALE_MS;
+                if !alive || expired {
+                    // 只在真正抢到的那一次打日志，避免等锁循环刷屏。
+                    if *stolen == 0 {
+                        tracing::warn!(
+                            label,
+                            holder_pid = holder.pid,
+                            age_ms = age,
+                            alive,
+                            "锁的持有者已失效（进程不存在或锁过期），抢占"
+                        );
+                    }
+                    *stolen += 1;
+                    let _ = std::fs::remove_file(path);
+                }
+            } else {
+                // 锁文件内容读不出来（半截文件 / 损坏）：按过期处理。
+                tracing::warn!(label, path = %path.display(), "锁文件损坏，抢占");
+                let _ = std::fs::remove_file(path);
+            }
+            Ok(None)
+        }
+        Err(e) => Err(AbError::Other(format!(
+            "创建锁失败 {}: {e}",
+            path.display()
+        ))),
     }
 }
 

@@ -367,7 +367,24 @@ async fn enrich_frames(client: &CdpClient, snap: &mut Snapshot) -> Result<()> {
         .collect();
     let mut assign: Vec<Option<usize>> = vec![None; slots.len()];
     let mut used = vec![false; caps.len()];
-    // 先按 iframe 的 src 与子 frame 的 url 精确配（同 url 的多个 iframe 再退回顺序配）
+    // 1) 权威匹配：DOM 文档顺序的 iframe 元素 frameId ↔ 采到的 frameId。
+    //    多个 about:srcdoc、OOPIF 与同进程混合时也不会错挂。
+    let iframe_ids = frames::iframe_frame_ids(client).await;
+    if !iframe_ids.is_empty() {
+        for (i, _idx) in slots.iter().enumerate() {
+            let Some(fid) = iframe_ids.get(i).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            for (ci, c) in caps.iter().enumerate() {
+                if !used[ci] && &c.frame_id == fid {
+                    used[ci] = true;
+                    assign[i] = Some(ci);
+                    break;
+                }
+            }
+        }
+    }
+    // 2) 退路：按 iframe 的 src 与子 frame 的 url 配
     for (i, idx) in slots.iter().enumerate() {
         let url = snap.nodes[*idx]
             .frame_url
