@@ -603,6 +603,8 @@ async fn exec_op(
                     "mode": outcome.mode,
                     "tag": outcome.tag,
                     "name": outcome.name,
+                    "danger": outcome.danger,
+                    "danger_reason": outcome.danger_reason,
                 }),
                 human: format!(
                     "已点击 {} · {}<{}> {}",

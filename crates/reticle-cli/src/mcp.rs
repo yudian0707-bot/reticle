@@ -876,8 +876,10 @@ async fn call_tool(
             Some(target) => {
                 let diff = arg_bool(&args, "diff");
                 let approval = approval_of(&args);
-                if approval == Approval::Auto {
-                    agent::click(&ctx, target, diff, Approval::Auto).await
+                // Auto 与 Gui 都直接交给 cmd 层：Gui 会去等 GUI 审批弹窗（Approval::Gui），
+                // 只有 Deny 才走 MRTR/拒绝闸门（v0.5.0 审计漂移 #3：Gui 曾被当成拒绝）。
+                if approval != Approval::Deny {
+                    agent::click(&ctx, target, diff, approval).await
                 } else {
                     match gate_action(&id, params, "click", target, &ctx).await {
                         Ok(Gated::Execute) => {
@@ -976,14 +978,14 @@ async fn call_tool(
         "dblclick" => match arg_str(&args, "target") {
             Some(target) => {
                 let approval = approval_of(&args);
-                if approval == Approval::Auto {
+                if approval != Approval::Deny {
                     agent::exec_op(
                         &ctx,
                         CmdOp::DblClick {
                             target: target.to_string(),
                             diff: arg_bool(&args, "diff"),
                         },
-                        Approval::Auto,
+                        approval,
                     )
                     .await
                 } else {

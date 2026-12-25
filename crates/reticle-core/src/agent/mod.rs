@@ -269,8 +269,9 @@ pub async fn exec_op(ctx: &Ctx, op: cmd::Op, approve: Approval) -> Result<Value>
         return Ok(cmd::exec_dialog_light(&ctx.space, &op).await?.json);
     }
     let mut session = ctx.session().await?;
+    // cmd::exec 内部已经做「动作前 + 动作后」两次 allowlist 落点校验；
+    // 这里再 guard_after 一次只是多飞一趟 location.href（v0.5.0 审计漂移 #5）。
     let reply = cmd::exec(&mut session, &ctx.space, &ctx.policy, approve, op).await?;
-    guard_after(ctx, &mut session).await?;
     Ok(reply.json)
 }
 
@@ -426,13 +427,21 @@ pub async fn spaces(_ctx: &Ctx) -> Result<Value> {
             None
         };
         let uptime_ms = now.saturating_sub(state.created_at_ms);
+        let idle = crate::reaper::idle_ms(&state, now);
+        // 与 CLI `space list --json` 同一组字段（0.5.0 的 mode/attached/pinned/idle_ms 不能漏）。
         rows.push(json!({
             "name": state.name,
+            "mode": state.mode,
+            "attached": state.is_attached(),
+            "pinned": state.pinned,
             "pid": state.pid,
             "port": state.port,
             "alive": alive,
             "tabs": tabs,
             "uptime_ms": uptime_ms,
+            "uptime": human_uptime(uptime_ms),
+            "idle_ms": idle,
+            "idle": human_uptime(idle),
             "kernel": state.kernel_kind,
             "version": state.kernel_version,
             "profile": state.user_data_dir,
@@ -468,4 +477,24 @@ pub async fn cdp_raw(ctx: &Ctx, method: &str, params: Value, page: bool) -> Resu
         "page": page,
         "result": result,
     }))
+}
+
+/// 与 CLI 的 `human_uptime` 同口径（`2d3h4m` / `3h4m` / `4m5s` / `5s`）。
+fn human_uptime(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (d, h, m, s) = (
+        secs / 86_400,
+        (secs % 86_400) / 3600,
+        (secs % 3600) / 60,
+        secs % 60,
+    );
+    if d > 0 {
+        format!("{d}d{h}h{m}m")
+    } else if h > 0 {
+        format!("{h}h{m}m")
+    } else if m > 0 {
+        format!("{m}m{s}s")
+    } else {
+        format!("{s}s")
+    }
 }
