@@ -64,8 +64,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | 文件 | 说明 |
 |------|------|
-| `reticle-setup-0.5.0.exe` | **完整安装包**（~283 MB）—— 自带 Chromium 162 内核；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
-| `reticle-setup-0.5.0-lite.exe` | **精简安装包**（~5.6 MB）—— 只有 `reticle.exe`，用系统的 Chrome / Edge |
+| `reticle-setup-0.7.0.exe` | **完整安装包**（~283 MB）—— 自带 Chromium 162 内核；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
+| `reticle-setup-0.7.0-lite.exe` | **精简安装包**（~5.6 MB）—— 只有 `reticle.exe`，用系统的 Chrome / Edge |
 | `reticle-win-x64.zip` | **免安装便携包**（~400 MB）—— 解压即用 |
 
 <details>
@@ -103,20 +103,24 @@ codex mcp add  reticle -- reticle mcp --space work
 |---|---|
 | 导航与读取 | `open` `title` `url` `snapshot [--diff] [--scope viewport]` `screenshot` `evaluate` |
 | 动作 | `click` `hover` `dblclick` `type` `press` `scroll` `drag` `select` `upload` `dialog` `fetch` `wait-for` |
-| 批量与观测 | `script` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
-| Space 与浏览器 | `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `cookies` `doctor` `serve` `mcp` |
+| 批量与观测 | `script` · `flow validate\|run` · `--record` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
+| Space 与浏览器 | `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `tab list\|new\|switch\|close` · `profile launch` · `cookies` `doctor` `serve` `mcp` |
 
 - 定位符：`ref`（`1000` / `@1000` / `ref=1000`）、CSS、`role=`、`href=`、`text=`、`xpath=`。
 - 退出码：`0` 成功 · `1` 通用错误 · `2` 参数错误 · `3` 内核不可用 · `4` 元素未找到 · `5` 安全闸门。
 - 内核默认无头（headless）；要看得见的窗口加 `--headful`。
 
-## 0.5.0 新增
+## 0.7.0 新增
 
-- **attach** —— `reticle connect <port|url|ws>` / `--auto-connect` / `--cdp`：接管已经登录的浏览器。`space reap` 对 attached 一律跳过、永不杀进程；`--pin-tab` 支持 `tab_gone` / `tab_locked`。
-- **isolated world** —— 快照引擎与探针搬进命名 isolated world，页面看不到。`reticle highlight <ref>` 走 CDP Overlay，不往 DOM 塞节点。
-- **MRTR 审批 + Skills over MCP** —— 带签名 `requestState` 的 `input_required` 审批流；`skills/list` / `skills/get` manifest。
+- **连接池 + MCP 并发** —— 每个 Space 一条 CDP 连接，`serve` / `mcp`（stdio）/ `mcp --http` 共用；请求并发执行，`notifications/cancelled` 能真正中止。`title` / `evaluate` p50 ≈ **0.1–1 ms**，`dialog accept` ≈ **20 ms**。
+- **Snapshot 降噪** —— 无名 `clickable` 壳子默认折叠（`--raw-clickable` 还原 v0.4.0 逐字节金标）；`snapshot --root <ref|selector>` 局部快照；`[modal active]` 标注 + 预算优先；closed-shadow 轻门。
+- **多标签页** —— `tab list|new|switch|close`；`open` / `click` 弹新标签页时返回 `new_tabs`。
+- **MCP 工具分档** —— 默认 24 工具（`tab`、`observe_query`、`webmcp`、`highlight`）；`--tools core` 回到经典 20；`--allow-attach` 额外注册 `connect`（25）。所有工具支持 `observe: true`。
+- **`profile launch`** —— 在 `<RETICLE_HOME>/user-profiles/<name>` 起持久化真浏览器，固定调试端口并自动 attach（Chrome 144+ 不再弹授权框）。
+- **GUI 2.0** —— 最新帧 `watch`、切 Space、滚轮 / 右键 / 快捷键、明暗主题、实时事件流、准星涟漪，以及**人工接管（Pause Agent）**：暂停期间 agent 的页面动作会挂起等你交还。
+- **`reticle flow`** —— `--record` 录制、`flow run` 回放（`targets` 稳定降级链、`${var}` 模板、`--strict-observe`）。
 
-细节见 [`CHANGELOG.md`](CHANGELOG.md)，下一步见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+完整 0.5.1 → 0.7.0 变更见 [`CHANGELOG.md`](CHANGELOG.md)，下一步见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 ## 文档
 

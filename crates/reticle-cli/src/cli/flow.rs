@@ -43,6 +43,28 @@ pub(crate) async fn flow_cmd(ctx: &Ctx, action: FlowAction) -> Result<u8> {
     }
 }
 
+/// `--observe` 的返回有两种形态：CLI 直连（`{net:{failed:[…]}, console:[…], page_errors:[…]}`）
+/// 与 MCP 摘要（`{network_failed, console_errors, page_errors}`）。两种都数。
+fn observe_problems(obs: &Value) -> u64 {
+    let mut n: u64 = 0;
+    if let Some(arr) = obs.pointer("/net/failed").and_then(Value::as_array) {
+        n += arr.len() as u64;
+    }
+    if let Some(arr) = obs.get("console").and_then(Value::as_array) {
+        n += arr
+            .iter()
+            .filter(|e| e.get("level").and_then(Value::as_str) == Some("error"))
+            .count() as u64;
+    }
+    if let Some(arr) = obs.get("page_errors").and_then(Value::as_array) {
+        n += arr.len() as u64;
+    }
+    for key in ["network_failed", "console_errors", "page_errors"] {
+        n += obs.get(key).and_then(Value::as_u64).unwrap_or(0);
+    }
+    n
+}
+
 pub(crate) async fn flow_run(
     ctx: &Ctx,
     file: &Path,
@@ -111,10 +133,7 @@ pub(crate) async fn flow_run(
                 Ok(reply) => {
                     if strict_observe {
                         if let Some(obs) = reply.json.get("observe") {
-                            let bad: u64 = ["network_failed", "console_errors", "page_errors"]
-                                .iter()
-                                .map(|k| obs.get(*k).and_then(Value::as_u64).unwrap_or(0))
-                                .sum();
+                            let bad = observe_problems(obs);
                             if bad > 0 {
                                 return Err(AbError::Other(format!(
                                     "第 {} 步（{op_name}）触发 {bad} 个观测异常（--strict-observe）: {obs}",

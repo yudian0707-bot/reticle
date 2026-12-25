@@ -2,9 +2,52 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased — 0.6.0（Part 1 · 引擎 / MCP / profile / 性能）
+## 0.7.0 — 2026-12-26
 
-### Added — Snapshot 引擎
+> 合并发布 **v0.5.1（止血）+ v0.6.0（体验跃升）+ v0.7.0（轻录放 · 工程拆解 · 质量与 Canary）**。
+> 不补发过渡版；`v0.5.0` 的 tag 与资产保持不动。下面按阶段列出全部变更。
+
+### 0.5.1 · 止血（2026-12-26）
+
+#### Fixed — 稳健性（D 支线，已合并）
+
+- **iframe 归属**：`<iframe>` 行与子 frame 改为按 `DOM.describeNode` 的原生 `frameId` 精确对应（多个 `about:srcdoc` + OOPIF 混排不再错挂）；新增 `tests/frames.sh`（12 项，含 50 次快照的 target 泄漏检查）。
+- **OOPIF 会话泄漏**：子 frame 的扁平会话用完 `Target.detachFromTarget`，serve 长跑不再线性堆积 session。
+- **`network --failed`**：`canceled:true` 的请求不再算失败（哪怕记录里还带着 `error`）；新增 `network_is_failed` 单测 3 项。
+- **SpaceLock 异步化**：锁等待改 `tokio::time::sleep`，并与 open 本体共用同一个 `OPEN_TIMEOUT` 预算（不再出现 40s 最坏路径）。
+- **CLI watchdog**：上限改为 `max(120s, 命令预算 + 15s)`，`wait-for --timeout-ms 200000` 不会被 CLI 先杀掉。
+
+#### Changed — isolated world / stealth（B 支线，已合并）
+
+- 7 处引擎内部求值（`stability` 的 SETTLE/NOTICES、`action` 的 settle probe 与 scroll 三连、`cdp` 的 error page / wait_ready / current_url / current_title、`wait_for` 的 selector/text/url）全部迁到 `evaluate_isolated`；用户显式 `evaluate` / `fetch` / `wait-for --fn` / `webmcp` 仍在主世界。
+- 删除 `stealth.js` 死代码；headless UA 改由 `Emulation.setUserAgentOverride`（协议层）处理；审计报告 `reports/0.5.1-stealth-audit.md`。
+- `wait_for`：轮询期间保活（`min(5s, TTL/2)` touch）+ 单次求值 `timeout(min(剩余, 1s))`（死循环页 451ms 返回退出码 4）；`navigate` 只对瞬时错误重试；`wait_ready` 超时在 open 报告里透出 `ready_timed_out`。
+- 新增 `tests/isolated-world-poison.sh`（13 项：主世界 `MutationObserver/requestAnimationFrame/scrollTo` 被置空后 snapshot/click/scroll/wait-for 仍可用）。
+
+#### Added — WebMCP 双形态（C 支线，已合并）
+
+- 读端 `window.toolManager || document.modelContext`；工具元数据兼容 `origin ?? source.origin`；执行优先 `Tool.execute()`，退回 `executeTool()`；字符串结果尝试 `JSON.parse`。
+- `webmcp invoke` 补安全闸门：工具名/参数命中危险词（付款/删除…）需 `--approve true`（否则退出码 5）；配置 allowlist 时工具来源 origin 也要在白名单里。
+- `tests/webmcp.sh` 5 → **11** 项（新形态 list/invoke/字符串结果、危险词拒绝与放行）。
+
+#### Changed — MCP 连接池 / 去双实现 / serve dialog（A 支线，已交付）
+
+- **`reticle_core::space::SessionPool`**：按 Space 缓存一条已 attach 的 CDP 长连接（空闲 TTL `RETICLE_SERVE_TTL_SECS`，默认 300s；stale 自愈；并发首开只留一条连接）。`reticle serve`、`reticle mcp`（stdio）、`reticle mcp --http` 三端共用同一份实现。
+- **MCP stdio 并发化**：每个请求 `tokio::spawn`，响应经同一把 stdout 锁串行写出；`notifications/cancelled` 会 abort 在途任务并回 `-32800`。一条 5s 的 `wait_for` 不再阻塞同会话的 `spaces`/`tabs`。
+- **删掉 `agent/mod.rs` 的 12 个重复工具实现**（约 390 行）：MCP 全部改走 `SessionPool` + `cmd::exec`，与 CLI `--json` / serve 共用同一份代码。顺带修掉 5 处漂移：MCP `spaces` 补齐 `mode/attached/pinned/idle_ms/uptime/idle`；iframe/OOPIF 的 `ref` 能正确分发到 `snapshot → click/type`；MCP `approve:"gui"` 真正走 GUI 审批；`click --json` 带 `danger/danger_reason`；去掉 `exec_op` 重复的 `guard_after`。
+- **对话框快通道**：`CdpClient` / `CdpTransport` 改为可克隆（共享同一条 WS、`isolated_ctx`、`ready_timed_out`）；serve 的 `CachedSession` 另持一份 client，`Op::Dialog` 不抢会话互斥锁，直接发 `Page.handleJavaScriptDialog`。弹框卡住渲染进程时，`dialog accept` 仍能在毫秒级返回。
+- **危险预检进 frame**：新增 `action::probe_danger_in_frame` + `cmd::danger_of` 的 frame 分发 —— MCP 的 MRTR 第一轮现在也能处理 iframe/OOPIF 里的 `ref`。
+- **新增 `tests/mcp-latency.sh`**（8 项硬指标，全部实测）：
+  - 同一 stdio 会话 20 次 `title` p50 **0.1 ms**、20 次 `evaluate` p50 **≈1.4 ms**（会话池复用连接）；
+  - 并发 `wait_for(3s)` 时 `spaces` **≈2 ms** 返回；`notifications/cancelled` 立即回 `-32800`；
+  - MCP `snapshot` + `click` 命中 srcdoc iframe 与 OOPIF 内的 `ref`；
+  - serve 下页面弹 `confirm()` 时 `dialog accept` **≈3 ms** 返回（不被会话锁阻塞）。
+- 老 HTTP 端点 `/open`、`/title`、`/url` 也改为走同一个池（不再每次新开会话），`/health` 报 `cached_spaces` 来自池。
+
+
+### 0.6.0 · 体验跃升
+
+#### Added — Snapshot 引擎
 
 - 无名 `clickable` 默认折叠（祖先 1–2 层内已有 button/link/menuitem/tab ref、自身无名且无 aria-label/value/href）；
   `--raw-clickable` 还原（`tests/iw-golden.sh` 用它守住 v0.4.0 逐字节金标）。
@@ -16,7 +59,7 @@ All notable changes to this project are documented here.
   且无自定义元素时跳过 `DOM.getDocument(depth=-1, pierce)`；`--no-closed-shadow` 强制跳过；
   `stats.closedShadowScan` 如实记录扫没扫。
 
-### Added — 多标签页 & MCP 工具面
+#### Added — 多标签页 & MCP 工具面
 
 - `tab list|new [url]|switch <序号|targetId|url片段>|close [targetId]`（CLI / serve / MCP 同一实现），
   切换会重新 attach（同一条 WS）并把 `state.target_id` 落盘，跨 CLI 进程保持当前标签页。
@@ -25,13 +68,13 @@ All notable changes to this project are documented here.
   `--tools core` 保持经典 20；`--allow-attach` 才注册 `connect`（第 25 个）。
 - 全部工具支持可选 `observe: true`：动作后附 `{network_failed, console_errors, page_errors}` 摘要。
 
-### Added — Attach 零摩擦
+#### Added — Attach 零摩擦
 
 - `reticle profile launch <name> [--port 9222] [--url <url>]`：在 `<RETICLE_HOME>/user-profiles/<name>`
   建持久化 profile，以可见真浏览器 + 固定调试端口启动并自动 attach（`mode=attached`，`space reap` 不杀）。
   实测：设置持久 cookie → 优雅关浏览器 → 同 profile 再 launch，cookie 还在。
 
-### Changed — 性能
+#### Changed — 性能
 
 - `Page/Runtime/DOM.enable` 改并发；headless 跳过 `Page.bringToFront`；复用内核不再查 `SystemInfo.getProcessInfo`；
   `probe_version` 复用 `OnceLock<reqwest::Client>`；`scroll` 3 → 1 次求值（滚轮回退分支才补读一次）。
@@ -40,14 +83,14 @@ All notable changes to this project are documented here.
 - 实测（本机，v0.5.1 `52be5f8` vs 本版，各 3 轮）：`snapshot` 374 → 357ms、`scroll` 93–110 → 86–88ms、
   `open`（复用内核）471–482 → 447–465ms、`title` 68–87 → 62–73ms、`--version` 48–76 → 47–69ms。
 
-### Added — 动作探针收口到 `window.__ab`（0.6.0 Part 2）
+#### Added — 动作探针收口到 `window.__ab`（0.6.0 Part 2）
 
 - 目标解析（ref / CSS / `role=` / `href=` / `text=` / `xpath=`）搬进注入脚本的
   `window.__ab.resolveTarget`；`click` / `type` / `hover` / `dblclick` / `drag` / `select` / `upload`
   单次动作只传轻量 spec（不再每次重发 13KB `QUERY_HELPER_JS`）。
 - 页面里还没有引擎时自动补注一次（`ensure_query_api`），行为与旧内联解析逐条对齐；子 frame 仍用内联版。
 
-### Added — reticle-gui 2.0（人机协同控制台）
+#### Added — reticle-gui 2.0（人机协同控制台）
 
 - **推流止血**：帧改 `tokio::sync::watch`（只保最新一帧，不积压内存）；删掉「静态页每 2 秒 stop/start」的
   盲重启，只在断连 / 切 Space / 手动 resize 时重启；`/api/state` 暴露 `screencast_starts` 供验收。
@@ -59,7 +102,7 @@ All notable changes to this project are documented here.
   右栏实时接 `spaces/<space>.events.jsonl`（网络失败 / console 错误高亮）；点击/高亮在画面坐标闪 300ms
   琥珀准星涟漪。
 
-### Changed — CLI「第一英里」与 doctor
+#### Changed — CLI「第一英里」与 doctor
 
 - `--help`：`bin_name = reticle`、about 用一句话定位、14 个全局参数统一归入「全局参数」。
 - `--approve` 支持裸写（`--approve` / `--approve true` / `--approve gui`，写在子命令前后都行）。
@@ -71,9 +114,10 @@ All notable changes to this project are documented here.
 - `mcp --list` 末尾附 2 行接入指引；错误输出折平嵌套前缀并附「下一步建议」；`install.ps1` 结尾自动跑 `doctor`。
 - 两版 README 加回折叠版「常见排查速查表」。
 
-## Unreleased — 0.7.0（轻录放 · 工程拆解 · 质量与 Canary）
 
-### Added — `reticle flow` 轻录放
+### 0.7.0 · 轻录放 · 工程拆解 · 质量与 Canary
+
+#### Added — `reticle flow` 轻录放
 
 - 全局 `--record <file.json>`：`open/click/type/press/scroll/select/wait-for` 执行成功后自动追加一步；
   瞬时 `ref` 会翻译成**稳定候选链** `targets`（`data-testid` > `#id` > `role+name` > `text=` >
@@ -84,7 +128,7 @@ All notable changes to this project are documented here.
   `--strict-observe` 下步骤触发网络失败/console 错误/页面异常即失败停机；`--json` 输出每步实际选中的 target。
 - `--record` 强制直连执行（serve 侧不认识 flow 文件）。
 
-### Changed — 工程拆解与卫生
+#### Changed — 工程拆解与卫生
 
 - 巨文件按模块边界拆分（行为不变，全部既有测试与金标通过）：
   - `action/mod.rs` → `action/probes.rs`（目标解析 / 探针调用 / 录制描述）；
@@ -104,7 +148,7 @@ All notable changes to this project are documented here.
 - 依赖：`cargo update` 升掉全部 patch/minor（tokio 1.55、thiserror 2.0.24、uuid 1.30、web-sys 0.3.108…），
   `cargo tree -d` 剩余的重复版本均为 tauri 生态传递依赖（base64 0.22/0.23 等），记入 `docs/ROADMAP.md` §5。
 
-### Added — 测试 / CI / Canary
+#### Added — 测试 / CI / Canary
 
 - 单测：`remote.rs` 的 `parse_response`/`decode_chunked`（正常 / chunked / 大小写与多余头 / 缺头 / 坏状态行 / 截断）、
   `SessionPool` 空池语义与 stale 判定、api 的 op 名 ↔ serde tag ↔ `/cmd/<op>` 一致性、
@@ -117,42 +161,6 @@ All notable changes to this project are documented here.
 - 新增 `scripts/canary.sh`：15 个免登录公开站点跑 open→snapshot→scroll→observe，
   输出 `reports/canary-latest.md`（节点数、折叠减重率、console/网络错、耗时分位）。
 
-## 0.5.1 — 2026-12-26
-
-### Fixed — 稳健性（D 支线，已合并）
-
-- **iframe 归属**：`<iframe>` 行与子 frame 改为按 `DOM.describeNode` 的原生 `frameId` 精确对应（多个 `about:srcdoc` + OOPIF 混排不再错挂）；新增 `tests/frames.sh`（12 项，含 50 次快照的 target 泄漏检查）。
-- **OOPIF 会话泄漏**：子 frame 的扁平会话用完 `Target.detachFromTarget`，serve 长跑不再线性堆积 session。
-- **`network --failed`**：`canceled:true` 的请求不再算失败（哪怕记录里还带着 `error`）；新增 `network_is_failed` 单测 3 项。
-- **SpaceLock 异步化**：锁等待改 `tokio::time::sleep`，并与 open 本体共用同一个 `OPEN_TIMEOUT` 预算（不再出现 40s 最坏路径）。
-- **CLI watchdog**：上限改为 `max(120s, 命令预算 + 15s)`，`wait-for --timeout-ms 200000` 不会被 CLI 先杀掉。
-
-### Changed — isolated world / stealth（B 支线，已合并）
-
-- 7 处引擎内部求值（`stability` 的 SETTLE/NOTICES、`action` 的 settle probe 与 scroll 三连、`cdp` 的 error page / wait_ready / current_url / current_title、`wait_for` 的 selector/text/url）全部迁到 `evaluate_isolated`；用户显式 `evaluate` / `fetch` / `wait-for --fn` / `webmcp` 仍在主世界。
-- 删除 `stealth.js` 死代码；headless UA 改由 `Emulation.setUserAgentOverride`（协议层）处理；审计报告 `reports/0.5.1-stealth-audit.md`。
-- `wait_for`：轮询期间保活（`min(5s, TTL/2)` touch）+ 单次求值 `timeout(min(剩余, 1s))`（死循环页 451ms 返回退出码 4）；`navigate` 只对瞬时错误重试；`wait_ready` 超时在 open 报告里透出 `ready_timed_out`。
-- 新增 `tests/isolated-world-poison.sh`（13 项：主世界 `MutationObserver/requestAnimationFrame/scrollTo` 被置空后 snapshot/click/scroll/wait-for 仍可用）。
-
-### Added — WebMCP 双形态（C 支线，已合并）
-
-- 读端 `window.toolManager || document.modelContext`；工具元数据兼容 `origin ?? source.origin`；执行优先 `Tool.execute()`，退回 `executeTool()`；字符串结果尝试 `JSON.parse`。
-- `webmcp invoke` 补安全闸门：工具名/参数命中危险词（付款/删除…）需 `--approve true`（否则退出码 5）；配置 allowlist 时工具来源 origin 也要在白名单里。
-- `tests/webmcp.sh` 5 → **11** 项（新形态 list/invoke/字符串结果、危险词拒绝与放行）。
-
-### Changed — MCP 连接池 / 去双实现 / serve dialog（A 支线，已交付）
-
-- **`reticle_core::space::SessionPool`**：按 Space 缓存一条已 attach 的 CDP 长连接（空闲 TTL `RETICLE_SERVE_TTL_SECS`，默认 300s；stale 自愈；并发首开只留一条连接）。`reticle serve`、`reticle mcp`（stdio）、`reticle mcp --http` 三端共用同一份实现。
-- **MCP stdio 并发化**：每个请求 `tokio::spawn`，响应经同一把 stdout 锁串行写出；`notifications/cancelled` 会 abort 在途任务并回 `-32800`。一条 5s 的 `wait_for` 不再阻塞同会话的 `spaces`/`tabs`。
-- **删掉 `agent/mod.rs` 的 12 个重复工具实现**（约 390 行）：MCP 全部改走 `SessionPool` + `cmd::exec`，与 CLI `--json` / serve 共用同一份代码。顺带修掉 5 处漂移：MCP `spaces` 补齐 `mode/attached/pinned/idle_ms/uptime/idle`；iframe/OOPIF 的 `ref` 能正确分发到 `snapshot → click/type`；MCP `approve:"gui"` 真正走 GUI 审批；`click --json` 带 `danger/danger_reason`；去掉 `exec_op` 重复的 `guard_after`。
-- **对话框快通道**：`CdpClient` / `CdpTransport` 改为可克隆（共享同一条 WS、`isolated_ctx`、`ready_timed_out`）；serve 的 `CachedSession` 另持一份 client，`Op::Dialog` 不抢会话互斥锁，直接发 `Page.handleJavaScriptDialog`。弹框卡住渲染进程时，`dialog accept` 仍能在毫秒级返回。
-- **危险预检进 frame**：新增 `action::probe_danger_in_frame` + `cmd::danger_of` 的 frame 分发 —— MCP 的 MRTR 第一轮现在也能处理 iframe/OOPIF 里的 `ref`。
-- **新增 `tests/mcp-latency.sh`**（8 项硬指标，全部实测）：
-  - 同一 stdio 会话 20 次 `title` p50 **0.1 ms**、20 次 `evaluate` p50 **≈1.4 ms**（会话池复用连接）；
-  - 并发 `wait_for(3s)` 时 `spaces` **≈2 ms** 返回；`notifications/cancelled` 立即回 `-32800`；
-  - MCP `snapshot` + `click` 命中 srcdoc iframe 与 OOPIF 内的 `ref`；
-  - serve 下页面弹 `confirm()` 时 `dialog accept` **≈3 ms** 返回（不被会话锁阻塞）。
-- 老 HTTP 端点 `/open`、`/title`、`/url` 也改为走同一个池（不再每次新开会话），`/health` 报 `cached_spaces` 来自池。
 
 ## 0.5.0 — 2026-12-24
 

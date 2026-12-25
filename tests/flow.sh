@@ -20,6 +20,7 @@ has() { if printf '%s' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1 — m
 
 cleanup() {
   "$BIN" --space fl space close fl >/dev/null 2>&1 || true
+  [ -n "${BOOM_PID:-}" ] && taskkill //PID "$BOOM_PID" //F >/dev/null 2>&1 || true
   for pid in $(netstat -ano 2>/dev/null | grep ":$PORT " | grep LISTENING | awk '{print $5}' | sort -u); do
     taskkill //PID "$pid" //F >/dev/null 2>&1 || true
   done
@@ -97,6 +98,48 @@ eq "危险步骤无 approve 退出码" "$RC" "5"
 eq "危险步骤 --approve true 放行" "$RC" "0"
 eq "放行后 ok" "$(cat "$WORK/danger-ok.json" | jget "d['ok']")" "True"
 
+
+# ---- --strict-observe：步骤触发 HTTP 500 即失败停机 ----
+BOOM_PORT=$((PORT + 1))
+cat > "$WORK/boom_server.py" <<'EOF'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+PAGE = (
+    "<!doctype html><html><head><meta charset='utf-8'><title>boom</title></head><body>"
+    "<button id='go' onclick=\"var x=new XMLHttpRequest();x.open('GET','/boom',false);try{x.send()}catch(e){}\">Fire</button>"
+    "</body></html>"
+)
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/page':
+            body = PAGE.encode('utf-8')
+            self.send_response(200)
+            self.send_header('content-type', 'text/html; charset=utf-8')
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(500)
+            self.send_header('content-type', 'text/plain')
+            self.end_headers()
+            self.wfile.write(b'boom')
+    def log_message(self, *a):
+        pass
+HTTPServer(('127.0.0.1', int(__import__('sys').argv[1])), H).serve_forever()
+EOF
+python "$WORK/boom_server.py" "$BOOM_PORT" >/dev/null 2>&1 &
+BOOM_PID=$!
+sleep 0.8
+cat > "$WORK/boom.json" <<EOF
+{"version":1,"created_ms":1,"steps":[{"op":"open","url":"http://127.0.0.1:$BOOM_PORT/page"},{"op":"click","targets":["#go"]}]}
+EOF
+BOOM_JSON="$(cygpath -m "$WORK/boom.json")"
+
+"$BIN" --space fl flow run "$BOOM_JSON" >/dev/null 2>&1; RC=$?
+eq "无 --strict-observe 时 500 不影响回放（对照）" "$RC" "0"
+"$BIN" --space fl --json flow run "$BOOM_JSON" --strict-observe > "$WORK/boom-out.json" 2>"$WORK/boom-err.txt"; RC=$?
+eq "--strict-observe 遇 500 退出码" "$RC" "1"
+if grep -q '"ok":false' "$WORK/boom-out.json" 2>/dev/null; then ok "--strict-observe 输出 ok:false"; else bad "--strict-observe 输出不是 ok:false"; fi
+if grep -q '500' "$WORK/boom-out.json" 2>/dev/null; then ok "--strict-observe 报错里带 500"; else bad "--strict-observe 报错里没有 500"; fi
+kill "$BOOM_PID" >/dev/null 2>&1 || true
 echo
 echo "flow: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -1,0 +1,155 @@
+Running active suite (37 scenarios) against http://127.0.0.1:8899/mcp
+
+
+=== Running scenario: server-stateless ===
+Running client scenario 'server-stateless' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: completion-complete ===
+Running client scenario 'completion-complete' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: tools-list ===
+Running client scenario 'tools-list' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: tools-call-simple-text ===
+Running client scenario 'tools-call-simple-text' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: tools-call-image ===
+Running client scenario 'tools-call-image' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: tools-call-audio ===
+Running client scenario 'tools-call-audio' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: tools-call-embedded-resource ===
+Running client scenario 'tools-call-embedded-resource' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: tools-call-mixed-content ===
+Running client scenario 'tools-call-mixed-content' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: tools-call-error ===
+Running client scenario 'tools-call-error' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: tools-call-with-progress ===
+Running client scenario 'tools-call-with-progress' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: server-sse-multiple-streams ===
+Running client scenario 'server-sse-multiple-streams' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: resources-list ===
+Running client scenario 'resources-list' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: resources-read-text ===
+Running client scenario 'resources-read-text' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: resources-read-binary ===
+Running client scenario 'resources-read-binary' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: resources-templates-read ===
+Running client scenario 'resources-templates-read' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: sep-2164-resource-not-found ===
+Running client scenario 'sep-2164-resource-not-found' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: prompts-list ===
+Running client scenario 'prompts-list' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: prompts-get-simple ===
+Running client scenario 'prompts-get-simple' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: prompts-get-with-args ===
+Running client scenario 'prompts-get-with-args' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: prompts-get-embedded-resource ===
+Running client scenario 'prompts-get-embedded-resource' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: prompts-get-with-image ===
+Running client scenario 'prompts-get-with-image' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: dns-rebinding-protection ===
+Running client scenario 'dns-rebinding-protection' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: caching ===
+Running client scenario 'caching' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-basic-elicitation ===
+Running client scenario 'input-required-result-basic-elicitation' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-basic-sampling ===
+Running client scenario 'input-required-result-basic-sampling' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-basic-list-roots ===
+Running client scenario 'input-required-result-basic-list-roots' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-request-state ===
+Running client scenario 'input-required-result-request-state' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-multiple-input-requests ===
+Running client scenario 'input-required-result-multiple-input-requests' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-multi-round ===
+Running client scenario 'input-required-result-multi-round' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-missing-input-response ===
+Running client scenario 'input-required-result-missing-input-response' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-non-tool-request ===
+Running client scenario 'input-required-result-non-tool-request' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-result-type ===
+Running client scenario 'input-required-result-result-type' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-unsupported-methods ===
+Running client scenario 'input-required-result-unsupported-methods' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-tampered-state ===
+Running client scenario 'input-required-result-tampered-state' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-capability-check ===
+Running client scenario 'input-required-result-capability-check' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-ignore-extra-params ===
+Running client scenario 'input-required-result-ignore-extra-params' against server: http://127.0.0.1:8899/mcp
+
+=== Running scenario: input-required-result-validate-input ===
+Running client scenario 'input-required-result-validate-input' against server: http://127.0.0.1:8899/mcp
+
+
+=== SUMMARY ===
+✗ server-stateless: 23 passed, 2 failed
+✗ completion-complete: 1 passed, 1 failed
+✓ tools-list: 4 passed, 0 failed
+✓ tools-call-simple-text: 2 passed, 0 failed
+✗ tools-call-image: 1 passed, 1 failed
+✗ tools-call-audio: 1 passed, 1 failed
+✗ tools-call-embedded-resource: 1 passed, 1 failed
+✗ tools-call-mixed-content: 1 passed, 1 failed
+✓ tools-call-error: 2 passed, 0 failed
+✗ tools-call-with-progress: 1 passed, 1 failed
+✓ server-sse-multiple-streams: 1 passed, 0 failed
+✓ resources-list: 2 passed, 0 failed
+✗ resources-read-text: 1 passed, 1 failed
+✗ resources-read-binary: 1 passed, 1 failed
+✗ resources-templates-read: 1 passed, 1 failed
+✓ sep-2164-resource-not-found: 2 passed, 0 failed
+✓ prompts-list: 2 passed, 0 failed
+✗ prompts-get-simple: 1 passed, 1 failed
+✗ prompts-get-with-args: 1 passed, 1 failed
+✗ prompts-get-embedded-resource: 1 passed, 1 failed
+✗ prompts-get-with-image: 1 passed, 1 failed
+✓ dns-rebinding-protection: 2 passed, 0 failed
+✓ caching: 8 passed, 0 failed
+✓ input-required-result-basic-elicitation: 3 passed, 0 failed
+✓ input-required-result-basic-sampling: 3 passed, 0 failed
+✓ input-required-result-basic-list-roots: 3 passed, 0 failed
+✓ input-required-result-request-state: 3 passed, 0 failed
+✓ input-required-result-multiple-input-requests: 3 passed, 0 failed
+✓ input-required-result-multi-round: 4 passed, 0 failed
+✓ input-required-result-missing-input-response: 2 passed, 0 failed
+✓ input-required-result-non-tool-request: 3 passed, 0 failed
+✓ input-required-result-result-type: 2 passed, 0 failed
+✓ input-required-result-unsupported-methods: 2 passed, 0 failed
+✓ input-required-result-tampered-state: 2 passed, 0 failed
+✓ input-required-result-capability-check: 2 passed, 0 failed
+✓ input-required-result-ignore-extra-params: 2 passed, 0 failed
+✓ input-required-result-validate-input: 3 passed, 0 failed
+
+Total: 98 passed, 15 failed

@@ -89,12 +89,13 @@
 | 2.6 CLI 第一英里 & doctor | `--help`/bin_name/about、`--approve` 裸写、默认 stderr warn、doctor 三档 + CDP 探活 + 去重、`space reap` 表格/JSONL、`mcp --list` 指引、错误建议、install.ps1 doctor、README 排查表 | ✅（`tests/cli.sh` 26 项） |
 | 2.1 动作探针 | 目标解析进 `window.__ab.resolveTarget`（13KB → 轻量 spec）；缺引擎自动补注；子 frame 内联兜底 | ✅（`cargo test` 单测 + 全部动作套件回归） |
 
-## 2.8 0.7.0 —— 轻录放 · 工程拆解与卫生 · 质量与 Canary（✅ 2026-12-26 代码收口，tag 待打）
+## 2.8 0.7.0 —— 轻录放 · 工程拆解与卫生 · 质量与 Canary（✅ 2026-12-26 发布，tag `v0.7.0`）
 
 | 块 | 内容 | 状态 |
 |---|---|---|
 | 3.1 `reticle flow` | 全局 `--record`；`flow validate` / `flow run --var … [--approve] [--strict-observe]`；targets 降级数组 + `${var}`；缺变量 exit 2 / 全不命中 exit 4 / 危险动作 exit 5 | ✅（`tests/flow.sh` 19 项；3 次回放动作日志一致） |
 | 3.2 拆解 & 卫生 | `action/probes.rs`、`agent/cmd/{wait,script,tab}.rs`、`mcp/schema.rs`、`cli/{doctor,flow}.rs`；点击探针进 `window.__ab.probeClick`（4.3KB → ~230B）；内网地址改 `RETICLE_BUILD_HOST/USER`；清 `tmp/` `*.pyc`；修 weekly-maintenance 的 JSON 写盘；`scripts/release-upload.sh`；`cargo update` 全 patch 升级 | ✅ |
+| 发版 | 合并 `v0.5.1 + v0.6.0 + v0.7.0` 为 **`v0.7.0`** 正式 Release（不补发过渡版；`v0.5.0` tag/资产不动） | ✅ 2026-12-26 |
 | 3.3 测试 / CI / Canary | remote/pool/api/mcp-validate 单测；全部 `tests/*.sh` 带 trap；`scripts/conformance.sh`；CI 加 validate + 四套无头烟雾；`scripts/canary.sh` + 首份基线 `reports/canary-latest.md` | ✅ |
 
 ## 3. 观望清单（含重新评估的触发条件）

@@ -8,6 +8,21 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
 一个「给 agent 用的浏览器外壳」：浏览器跑在远端/本机的独立 Space 里，CLI 与 MCP
 共用同一套底座；每个 Space 有自己的 profile、端口、进程。
 
+## 0.6 / 0.7 新能力速查
+
+- **MCP 工具分档**：默认 24 工具（`tab` / `observe_query` / `webmcp` / `highlight`）；`--tools core` = 经典 20；
+  `--allow-attach` 额外注册 `connect`（接管已在跑的浏览器）。所有工具支持 `observe: true`（动作后附网络/console/页面异常计数）。
+- **多标签页**：`reticle tab list|new [url]|switch <序号|targetId|url片段>|close [targetId]`；`open`/`click` 返回 `new_tabs`。
+- **Snapshot**：无名 `clickable` 默认折叠（要逐字节老行为加 `--raw-clickable`）；`snapshot --root <ref|selector>` 只拍子树；
+  可见 `aria-modal` / `<dialog open>` 会标 `[modal active]`；大页面无自定义元素时自动跳过 closed-shadow 整树扫描（`--no-closed-shadow` 强制跳过）。
+- **持久化真浏览器**：`reticle profile launch <name> [--port 9222] [--url ...]` —— 独立 profile + 固定调试端口 + 自动 attach，
+  登录一次后续复用，不再弹 Chrome 授权框。
+- **轻录放**：`reticle --record flow.json open …` / `click …` 录步骤（ref 会翻译成 `targets` 稳定降级链 + `${var}`）；
+  `reticle flow validate <file>` 校验；`reticle flow run <file> [--var k=v] [--approve] [--strict-observe]` 回放
+  （缺变量 2 / 全不命中 4 / 危险动作 5 / `--strict-observe` 遇 5xx·console 错误即停）。
+- **GUI 2.0**：`reticle-gui` 顶栏「接管中（Pause Agent）」会在 `spaces/<space>.paused` 落标记，agent 的页面动作挂起等待交还；
+  支持切 Space、滚轮/右键/快捷键、明暗主题、事件流与准星涟漪。`--no-window` 供脚本验收。
+
 ## 接管用户已经在运行的浏览器（attach）
 
 ```bash

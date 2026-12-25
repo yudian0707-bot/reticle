@@ -64,8 +64,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | File | What it is |
 |------|------------|
-| `reticle-setup-0.5.0.exe` | **Full installer** (~283 MB) — bundles the Chromium 162 kernel; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
-| `reticle-setup-0.5.0-lite.exe` | **Lite installer** (~5.6 MB) — `reticle.exe` only; uses the system Chrome / Edge |
+| `reticle-setup-0.7.0.exe` | **Full installer** (~283 MB) — bundles the Chromium 162 kernel; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
+| `reticle-setup-0.7.0-lite.exe` | **Lite installer** (~5.6 MB) — `reticle.exe` only; uses the system Chrome / Edge |
 | `reticle-win-x64.zip` | **Portable zip** (~400 MB) — unzip and run `reticle.exe` |
 
 <details>
@@ -103,20 +103,24 @@ Full contract: [`docs/protocol.md`](docs/protocol.md).
 |---|---|
 | Navigate & read | `open` `title` `url` `snapshot [--diff] [--scope viewport]` `screenshot` `evaluate` |
 | Act | `click` `hover` `dblclick` `type` `press` `scroll` `drag` `select` `upload` `dialog` `fetch` `wait-for` |
-| Batch & observe | `script` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
-| Spaces & browser | `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `cookies` `doctor` `serve` `mcp` |
+| Batch & observe | `script` · `flow validate\|run` · `--record` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
+| Spaces & browser | `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `tab list\|new\|switch\|close` · `profile launch` · `cookies` `doctor` `serve` `mcp` |
 
 - Locators: `ref` (`1000` / `@1000` / `ref=1000`), CSS, `role=`, `href=`, `text=`, `xpath=`.
 - Exit codes: `0` ok · `1` error · `2` bad arguments · `3` kernel unavailable · `4` element not found · `5` safety gate.
 - Kernels run headless by default; pass `--headful` for a visible window.
 
-## What's new in 0.5.0
+## What's new in 0.7.0
 
-- **attach** — `reticle connect <port|url|ws>` / `--auto-connect` / `--cdp`: drive the browser you are already logged into. `space reap` skips attached Spaces and never kills them; `--pin-tab` reports `tab_gone` / `tab_locked`.
-- **isolated world** — snapshot engine and probes moved into a named isolated world, invisible to the page. `reticle highlight <ref>` uses CDP Overlay with zero DOM nodes.
-- **MRTR approval + Skills over MCP** — `input_required` approval flow with signed `requestState`; `skills/list` / `skills/get` manifest.
+- **Connection pool + concurrent MCP** — one CDP connection per Space, shared by `serve`, `mcp` (stdio) and `mcp --http`; requests run concurrently and `notifications/cancelled` aborts in-flight work. `title` / `evaluate` p50 ≈ **0.1–1 ms**, `dialog accept` ≈ **20 ms**.
+- **Snapshot noise control** — nameless `clickable` wrappers folded by default (`--raw-clickable` restores the byte-exact v0.4.0 golden), `snapshot --root <ref|selector>` for subtrees, `[modal active]` annotation with budget priority, and a closed-shadow light gate.
+- **Tabs** — `tab list|new|switch|close`; `open` / `click` report `new_tabs` when a popup opens.
+- **MCP tool tiers** — 24 tools by default (`tab`, `observe_query`, `webmcp`, `highlight`), `--tools core` keeps the classic 20, `--allow-attach` adds `connect` (25). Every tool accepts `observe: true`.
+- **`profile launch`** — persistent headful profile at `<RETICLE_HOME>/user-profiles/<name>` with a fixed debugging port and automatic attach (no Chrome 144+ consent prompt).
+- **GUI 2.0** — latest-frame `watch` channel, Space switching, wheel / right-click / shortcuts, Light·Dark themes, live event stream, crosshair ripple, and **human takeover (Pause Agent)** that parks agent actions until you hand back.
+- **`reticle flow`** — record a run with `--record`, replay it with `flow run` (stable `targets` fallback chain, `${var}` templates, `--strict-observe`).
 
-See [`CHANGELOG.md`](CHANGELOG.md) for details and [`docs/ROADMAP.md`](docs/ROADMAP.md) for what's next.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.5.1 → 0.7.0 changelog and [`docs/ROADMAP.md`](docs/ROADMAP.md) for what's next.
 
 ## Documentation
 

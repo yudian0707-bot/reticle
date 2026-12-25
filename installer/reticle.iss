@@ -8,7 +8,7 @@
 ; Or simply: powershell -File installer\build.ps1 [-Lite]
 
 #define AppName "reticle"
-#define AppVersion "0.5.0"
+#define AppVersion "0.7.0"
 #define AppPublisher "reticle"
 #define AppURL "https://github.com/yudian0707-bot/reticle"
 #define AppExeName "reticle.exe"
