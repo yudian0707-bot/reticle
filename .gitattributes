@@ -1,0 +1,4 @@
+# 逐字节金标：进仓库是什么就是什么，checkout 不许做 CRLF 转换，
+# 否则 autocrlf 环境下 iw-golden 会因行尾不同全红（v0.5.1 实测）。
+tests/golden/**/*.txt -text
+tests/golden/*.txt -text
