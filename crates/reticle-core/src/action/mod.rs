@@ -1883,23 +1883,16 @@ pub struct ScrollOutcome {
 
 /// 滚动页面。
 pub async fn scroll(client: &CdpClient, spec: ScrollSpec) -> Result<ScrollOutcome> {
-    let viewport_hint = client
-        .evaluate_isolated("Number(window.innerHeight || 0)")
-        .await
-        .ok()
-        .and_then(|v| v.as_f64())
-        .unwrap_or(900.0);
-
+    // 0.6.0：一次求值搞定（之前是「读 viewport → 滚 → 再读 scrollY」三次往返）。
+    // viewport 由 JS 自己读；只有回退到滚轮事件的分支才需要补读一次 scrollY。
+    let amount_expr = match spec {
+        ScrollSpec::By(n) => n.to_string(),
+        // 与 ScrollSpec::amount() 同口径：视口 80%，至少 200px。
+        _ => "Math.max(200, Math.round(viewport * 0.8))".to_string(),
+    };
     let js = SCROLL_JS
         .replace("/*MODE*/", &format!("{:?}", spec.mode()))
-        .replace(
-            "/*AMOUNT*/",
-            // By 模式按方向带符号，其余模式给绝对值
-            &match spec {
-                ScrollSpec::By(n) => n.to_string(),
-                _ => spec.amount(viewport_hint).to_string(),
-            },
-        );
+        .replace("/*AMOUNT*/", &amount_expr);
     let value = client.evaluate_isolated(&js).await?;
     let before = value.get("before").and_then(Value::as_f64).unwrap_or(0.0);
     let after = value.get("after").and_then(Value::as_f64).unwrap_or(0.0);
@@ -1907,7 +1900,7 @@ pub async fn scroll(client: &CdpClient, spec: ScrollSpec) -> Result<ScrollOutcom
     let viewport = value
         .get("viewport")
         .and_then(Value::as_f64)
-        .unwrap_or(viewport_hint);
+        .unwrap_or(900.0);
 
     // 文档本身滚不动（例如滚动发生在内部容器里）时，回退到鼠标滚轮。
     let mut via_wheel = false;
@@ -1935,12 +1928,16 @@ pub async fn scroll(client: &CdpClient, spec: ScrollSpec) -> Result<ScrollOutcom
         via_wheel = true;
     }
 
-    let final_pos = client
-        .evaluate_isolated("Number(window.scrollY || (document.scrollingElement && document.scrollingElement.scrollTop) || 0)")
-        .await
-        .ok()
-        .and_then(|v| v.as_f64())
-        .unwrap_or(after);
+    let final_pos = if via_wheel {
+        client
+            .evaluate_isolated("Number(window.scrollY || (document.scrollingElement && document.scrollingElement.scrollTop) || 0)")
+            .await
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(after)
+    } else {
+        after
+    };
 
     Ok(ScrollOutcome {
         before,

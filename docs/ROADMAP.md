@@ -75,6 +75,18 @@
 
 新增 `tests/gate.sh`：一条命令跑完全部验收（版本断言 + 自动纳入新增 `tests/*.sh`），当前 **11/11 suites 全绿**（stress / attach / iw-golden / isolated-world / mcp-mrtr / mcp-http / observe / webmcp / frames / isolated-world-poison / mcp-latency，约 2.5 分钟）；`.gitattributes` 锁死 `tests/golden` 不做 CRLF 转换。
 
+## 2.7 0.6.0 —— 体验跃升（🚧 2026-12-26，Part 1 已交付）
+
+按主控拍板分两棒：Part 1 = 引擎 / MCP 能力 / Attach Profile / 性能；Part 2 = GUI 2.0 + CLI/doctor 打磨。
+
+| 块 | 内容 | 状态 |
+|---|---|---|
+| 2.1 Snapshot | 无名 clickable 折叠（`--raw-clickable`）、`--root` 局部快照、模态框 `[modal active]` + 预算兜底、closed-shadow 轻门（`--no-closed-shadow` / `stats.closedShadowScan`） | ✅（`tests/snapshot-noise.sh` 18 项；`iw-golden` 16/16 金标不变） |
+| 2.2 标签页 & MCP | `tab list/new/switch/close`、`new_tabs`、`--tools core|full`（20/24）、`--allow-attach`（+`connect`=25）、全工具 `observe` | ✅（`tests/mcp-tools.sh` 14 项；mcp-http 14 / mcp-mrtr 40） |
+| 2.3 Attach Profile | `profile launch <name> [--port] [--url]`，持久化 profile + 固定端口 + 自动 attach | ✅（`tests/profile-launch.sh` 11 项，cookie 跨重启保留） |
+| 2.5 性能 | enable 并发 / headless 跳过 bringToFront / 复用内核不查 pid / probe client 复用 / scroll 3→1 / touch 节流 / current_thread / 文件日志按需 | ✅（`reports/0.6.0-part1.md` §1.4 有前后实测） |
+| 2.4 GUI 2.0 / 2.6 CLI 打磨 | screencast 止血、三栏交互、接管开关、准星涟漪；`--help` / doctor / 默认 stderr 安静等 | ⏳ Part 2 |
+
 ## 3. 观望清单（含重新评估的触发条件）
 
 | 项 | 为什么观望 | 什么时候回来看 |

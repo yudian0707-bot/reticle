@@ -75,15 +75,15 @@ if printf '%s' "$BODY" | grep -q '\-32020'; then ok "HeaderMismatch code"; else 
 code="$(curl -s -o /dev/null -w '%{http_code}' "$URL")"
 check "GET -> 405" "$code" "405"
 
-# 5) tools/list：20 个工具、全部有 annotations
+# 5) tools/list：默认 full 档 24 个工具、全部有 annotations
 BODY="$(curl -s -X POST "$URL" -H "Authorization: Bearer $TOKEN" \
   -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: tools/list" \
   -H "content-type: application/json" \
   -d "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\",$META}")"
 count="$(printf '%s' "$BODY" | grep -o '"inputSchema"' | wc -l | tr -d ' ')"
 ann="$(printf '%s' "$BODY" | grep -o '"readOnlyHint"' | wc -l | tr -d ' ')"
-check "tools count" "$count" "20"
-check "annotations count" "$ann" "20"
+check "tools count" "$count" "24"
+check "annotations count" "$ann" "24"
 
 # 6) resources/read
 BODY="$(curl -s -X POST "$URL" -H "Authorization: Bearer $TOKEN" \

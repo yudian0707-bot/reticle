@@ -236,19 +236,21 @@ impl CdpClient {
         self.target_id = target_id.to_string();
         self.session_id = session_id;
 
-        // spec 第 5 步：Page.enable / Runtime.enable / DOM.enable
-        self.page_call("Page.enable", Value::Null).await?;
-        self.page_call("Runtime.enable", Value::Null).await?;
-        self.page_call("DOM.enable", Value::Null).await?;
-        if bring_to_front {
-            // 让受控 tab 处于前台，保证截图与输入稳定。
-            let _ = self.page_call("Page.bringToFront", Value::Null).await;
-        }
+        // spec 第 5 步：Page.enable / Runtime.enable / DOM.enable 并发（0.6.0）。
+        // 三个 enable 互不依赖，串行 await 白白多两个往返（直连 open 实测 −30~60ms）。
+        tokio::try_join!(
+            self.page_call("Page.enable", Value::Null),
+            self.page_call("Runtime.enable", Value::Null),
+            self.page_call("DOM.enable", Value::Null),
+        )?;
+
         // 协议层去 headless 标记：内核自报 HeadlessChrome UA 时，用
         // Emulation.setUserAgentOverride 换成同版本 Chrome UA（不写 JS 猴补丁）。
+        let mut headless = false;
         if let Ok(version) = self.browser_call("Browser.getVersion", Value::Null).await {
             if let Some(ua) = version.get("userAgent").and_then(Value::as_str) {
                 if ua.contains("HeadlessChrome") {
+                    headless = true;
                     let cleaned = ua.replace("HeadlessChrome", "Chrome");
                     let _ = self
                         .page_call(
@@ -258,6 +260,10 @@ impl CdpClient {
                         .await;
                 }
             }
+        }
+        if bring_to_front && !headless {
+            // 让受控 tab 处于前台，保证截图与输入稳定。headless 没有前台可言，跳过。
+            let _ = self.page_call("Page.bringToFront", Value::Null).await;
         }
 
         tracing::debug!(target_id = %self.target_id, session_id = %self.session_id, bring_to_front, "已 attach page target");

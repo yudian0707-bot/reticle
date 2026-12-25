@@ -2,6 +2,44 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased — 0.6.0（Part 1 · 引擎 / MCP / profile / 性能）
+
+### Added — Snapshot 引擎
+
+- 无名 `clickable` 默认折叠（祖先 1–2 层内已有 button/link/menuitem/tab ref、自身无名且无 aria-label/value/href）；
+  `--raw-clickable` 还原（`tests/iw-golden.sh` 用它守住 v0.4.0 逐字节金标）。
+- 局部快照 `snapshot --root <ref|selector>`：只采集子树，突破 400 节点上限，产出的 ref 可直接 click/type
+  （CLI / serve / MCP 全支持）。
+- 可见模态框（`aria-modal="true"` / `<dialog open>`）头部标注 `[modal active]`；节点预算被截断时补一轮
+  「只走弹窗子树」，`stats.modalAppended=true` 可断言（裸 `role="dialog"` 不算模态，避免误标）。
+- closed shadow root 轻门：`injected.js` 报 `hasCustomElements` / `noClosedShadow`，**大页面**（>200 节点）
+  且无自定义元素时跳过 `DOM.getDocument(depth=-1, pierce)`；`--no-closed-shadow` 强制跳过；
+  `stats.closedShadowScan` 如实记录扫没扫。
+
+### Added — 多标签页 & MCP 工具面
+
+- `tab list|new [url]|switch <序号|targetId|url片段>|close [targetId]`（CLI / serve / MCP 同一实现），
+  切换会重新 attach（同一条 WS）并把 `state.target_id` 落盘，跨 CLI 进程保持当前标签页。
+- `open` / `click` 触发新弹出标签页时返回 `new_tabs: [{id,url,title}]`（只提示，不暗自切走）。
+- MCP 工具档位 `--tools core|full`（默认 full = 24 工具：+ `tab` / `observe_query` / `webmcp` / `highlight`）；
+  `--tools core` 保持经典 20；`--allow-attach` 才注册 `connect`（第 25 个）。
+- 全部工具支持可选 `observe: true`：动作后附 `{network_failed, console_errors, page_errors}` 摘要。
+
+### Added — Attach 零摩擦
+
+- `reticle profile launch <name> [--port 9222] [--url <url>]`：在 `<RETICLE_HOME>/user-profiles/<name>`
+  建持久化 profile，以可见真浏览器 + 固定调试端口启动并自动 attach（`mode=attached`，`space reap` 不杀）。
+  实测：设置持久 cookie → 优雅关浏览器 → 同 profile 再 launch，cookie 还在。
+
+### Changed — 性能
+
+- `Page/Runtime/DOM.enable` 改并发；headless 跳过 `Page.bringToFront`；复用内核不再查 `SystemInfo.getProcessInfo`；
+  `probe_version` 复用 `OnceLock<reqwest::Client>`；`scroll` 3 → 1 次求值（滚轮回退分支才补读一次）。
+- 短 CLI 命令用 `current_thread` runtime；文件日志只在 `-v` / `--log-json` / `RETICLE_LOG_FILE` / 常驻服务时启用，
+  并保留最近 7 个日志文件；启动时顺手清理 7 天前的自动截图。
+- 实测（本机，v0.5.1 `52be5f8` vs 本版，各 3 轮）：`snapshot` 374 → 357ms、`scroll` 93–110 → 86–88ms、
+  `open`（复用内核）471–482 → 447–465ms、`title` 68–87 → 62–73ms、`--version` 48–76 → 47–69ms。
+
 ## 0.5.1 — 2026-12-26
 
 ### Fixed — 稳健性（D 支线，已合并）

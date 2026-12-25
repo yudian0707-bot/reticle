@@ -23,6 +23,7 @@ pub mod logging;
 pub mod observe;
 pub mod paths;
 pub mod proc;
+pub mod profile;
 pub mod reaper;
 pub mod snapshot;
 pub mod space;

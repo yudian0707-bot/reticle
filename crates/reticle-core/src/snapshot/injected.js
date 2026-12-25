@@ -514,22 +514,91 @@
   // 5. 遍历 + 折叠
   // ---------------------------------------------------------------------------
 
-  function collect(scope) {
+  // 可见模态框：role=dialog / aria-modal / <dialog open>，取第一个可见的。
+  function visibleModal() {
+    // 只认真正的模态语义：aria-modal=true 或 <dialog open>。
+    // 裸 `role="dialog"` 可能只是页面里的一个普通区块（iw 金标里就有），不算模态。
+    const sels = ['[aria-modal="true"]', 'dialog[open]'];
+    for (let i = 0; i < sels.length; i += 1) {
+      let list;
+      try {
+        list = document.querySelectorAll(sels[i]);
+      } catch (e) {
+        continue;
+      }
+      for (let k = 0; k < list.length; k += 1) {
+        if (isVisible(list[k])) return list[k];
+      }
+    }
+    return null;
+  }
+
+  // 页面里有没有自定义元素（tag 名带 '-'）。没有就不可能存在 closed shadow root，
+  // Rust 侧据此跳过 depth=-1 + pierce 的整树 DOM.getDocument。
+  function hasCustomElements() {
+    const all = document.getElementsByTagName('*');
+    for (let i = 0; i < all.length; i += 1) {
+      const t = all[i].tagName;
+      if (t && t.indexOf('-') >= 0) return true;
+    }
+    return false;
+  }
+
+  function collect(scope, o) {
+    const opts = o || {};
+    const rawClickable = !!opts.rawClickable;
     const t0 = Date.now();
     const nodes = [];
     const textSeen = new Map();
     let textChars = 0;
     let omitted = 0;
     let truncated = false;
-    const root = document.body || document.documentElement;
+    let modalEl = null;
+    let modalAppended = false;
+    let rootMissing = false;
+    let root = document.body || document.documentElement;
+
+    // 局部快照：root 可以是 ref（来自上一次快照）或 CSS 选择器。
+    if (opts.root) {
+      const spec = String(opts.root).trim();
+      let target = null;
+      if (/^[0-9]+$/.test(spec)) {
+        target = state.refs.get(Number(spec)) || null;
+      } else {
+        try {
+          target = document.querySelector(spec);
+        } catch (e) {
+          target = null;
+        }
+      }
+      if (!target) {
+        rootMissing = true;
+      } else {
+        root = target;
+      }
+    }
+    if (!rootMissing) modalEl = visibleModal();
+
     const viewportH = window.innerHeight || 0;
     const viewportW = window.innerWidth || 0;
 
     if (!root) {
-      return { nodes, textChars: 0, omitted: 0, truncated: false, ms: 0 };
+      return { nodes, textChars: 0, omitted: 0, truncated: false, ms: 0, rootMissing, modal: !!modalEl, modalAppended: false };
     }
 
     const budgetOver = () => nodes.length >= CFG.maxNodes || Date.now() - t0 > CFG.walkBudgetMs;
+
+    // 「祖先 1–2 层内已经有可交互 ref」——无名 clickable 折叠加据。
+    const INTERACTIVE_ROLES = { button: 1, link: 1, menuitem: 1, tab: 1 };
+    function hasInteractiveAncestor(depth) {
+      for (let i = nodes.length - 1; i >= 0; i -= 1) {
+        const n = nodes[i];
+        if (!n.ref) continue;
+        if (n.depth < depth - 2) return false;
+        if (n.depth < depth && INTERACTIVE_ROLES[n.role]) return true;
+      }
+      return false;
+    }
 
     function push(node) {
       nodes.push(node);
@@ -640,11 +709,27 @@
           omitted += 1;
           return;
         }
+        const role = kind.role || 'clickable';
+        const a11yName = accessibleName(el);
+        // 无名 clickable（挂在 button/link/menuitem/tab 里的壳子）默认折叠：
+        // 它只会烧 token、并让模型点到没有语义的容器。`--raw-clickable` 还原。
+        if (
+          !rawClickable &&
+          role === 'clickable' &&
+          !a11yName &&
+          !el.hasAttribute('aria-label') &&
+          !valueOf(el) &&
+          !(el.tagName === 'A' && el.href) &&
+          hasInteractiveAncestor(depth)
+        ) {
+          walkChildren(el, depth);
+          return;
+        }
         const ref = refFor(el);
         const node = {
           ref,
-          role: kind.role || 'clickable',
-          name: accessibleName(el),
+          role,
+          name: a11yName,
           depth
         };
         const value = valueOf(el);
@@ -707,6 +792,21 @@
 
     walk(root, 0);
 
+    // 节点预算被截断、而弹窗里一个节点都没挤进来 → 补一轮「只走弹窗子树」，
+    // 保证模态框（确认框 / 登录框）在预算紧张时不被截断（0.6.0）。
+    if (modalEl && (truncated || nodes.length >= CFG.maxNodes)) {
+      const hasModalNode = nodes.some((n) => {
+        if (!n.ref) return false;
+        const el = state.refs.get(n.ref);
+        return !!(el && modalEl.contains(el));
+      });
+      if (!hasModalNode) {
+        const before = nodes.length;
+        walk(modalEl, 0);
+        modalAppended = nodes.length > before;
+      }
+    }
+
     // ---- 选择器候选链（用到唯一性统计，所以放在遍历之后统一算一次） ----
     const roleNameCount = new Map();
     const hrefCount = new Map();
@@ -759,7 +859,10 @@
       textChars,
       omitted,
       truncated: truncated || nodes.length >= CFG.maxNodes,
-      ms: Date.now() - t0
+      ms: Date.now() - t0,
+      rootMissing,
+      modal: !!modalEl,
+      modalAppended
     };
   }
 
@@ -809,6 +912,7 @@
     if (snap.scope !== 'page') bits.push('scope=' + snap.scope);
     if (snap.truncated) bits.push('truncated');
     head.push(bits.join(' · '));
+    if (snap.modal) head.push('[modal active]');
     const lines = head.slice();
     for (const n of snap.nodes) lines.push(renderNode(n));
     if (snap.omitted) lines.push('… 还有 ' + snap.omitted + ' 个视口外元素未列出（用 --scope page 取全页）');
@@ -901,7 +1005,13 @@
     const o = opts || {};
     const scope = o.scope === 'viewport' ? 'viewport' : 'page';
     const removed = prune();
-    const collected = collect(scope);
+    const collected = collect(scope, {
+      rawClickable: !!o.rawClickable,
+      root: o.root == null ? '' : String(o.root)
+    });
+    if (collected.rootMissing) {
+      return { error: 'root 不存在（ref 已失效或选择器没匹配到）: ' + String(o.root) };
+    }
     const snap = {
       v: V,
       epoch: state.epoch,
@@ -912,7 +1022,9 @@
       nodes: collected.nodes,
       refCount: collected.nodes.filter((n) => n.ref).length,
       omitted: collected.omitted,
-      truncated: collected.truncated
+      truncated: collected.truncated,
+      modal: !!collected.modal,
+      modalAppended: !!collected.modalAppended
     };
     const diff = o.diff ? buildDiff(snap) : null;
     if (diff) snap.diff = diff;
@@ -933,7 +1045,11 @@
       pruned: removed,
       omitted: collected.omitted,
       truncated: collected.truncated,
-      ms: collected.ms
+      ms: collected.ms,
+      modal: !!collected.modal,
+      modalAppended: !!collected.modalAppended,
+      hasCustomElements: document.getElementsByTagName('*').length <= 8000 ? hasCustomElements() : false,
+      noClosedShadow: !!o.noClosedShadow
     };
     snap.text = render(snap);
     if (diff) snap.diffText = renderDiff(diff);
@@ -956,7 +1072,8 @@
       refCount: (p && p.refs) || 0,
       scope: (p && p.scope) || 'page',
       omitted: (p && p.omitted) || 0,
-      truncated: !!(p && p.truncated)
+      truncated: !!(p && p.truncated),
+      modal: !!(p && p.modal)
     });
   }
 

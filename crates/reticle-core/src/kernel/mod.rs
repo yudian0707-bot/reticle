@@ -92,14 +92,19 @@ pub struct RunningKernel {
 
 /// 探测单个端口的 devtools 服务（一次尝试）。
 pub async fn probe_version(port: u16) -> Result<VersionInfo> {
-    let client = reqwest::Client::builder()
-        .timeout(PROBE_TIMEOUT)
-        // CDP 端点永远在 loopback 上，必须绕开任何环境代理：
-        // reqwest 默认会读 HTTP_PROXY / ALL_PROXY，机器上开着 Clash 之类时
-        // `http://127.0.0.1:9222/json/version` 会被代理吞掉（表现为探测一直失败或吊住）。
-        .no_proxy()
-        .build()
-        .map_err(|e| AbError::kernel(format!("构造 HTTP 客户端失败: {e}")))?;
+    // 探测客户端只建一次（0.6.0）：`probe_version` 在冷启动轮询（每 250ms 一次）
+    // 与 `doctor` 每个 Space 都会调用，每次 new 一个 reqwest::Client 是白付 TLS/连接池初始化。
+    static PROBE_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = PROBE_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(PROBE_TIMEOUT)
+            // CDP 端点永远在 loopback 上，必须绕开任何环境代理：
+            // reqwest 默认会读 HTTP_PROXY / ALL_PROXY，机器上开着 Clash 之类时
+            // `http://127.0.0.1:9222/json/version` 会被代理吞掉（表现为探测一直失败或吊住）。
+            .no_proxy()
+            .build()
+            .expect("reqwest 客户端构造失败")
+    });
     let url = format!("http://127.0.0.1:{port}/json/version");
     let resp = client
         .get(&url)

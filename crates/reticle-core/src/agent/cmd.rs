@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::action::{self, Approval, ScrollSpec, Target};
+use crate::cdp::CdpClient;
 use crate::error::{AbError, Result};
 use crate::snapshot::{self, Scope};
 use crate::space::Session;
@@ -38,6 +39,15 @@ pub enum Op {
         scope: String,
         #[serde(default)]
         diff: bool,
+        /// 关闭「无名 clickable 折叠」（金标回归 / 排查用）
+        #[serde(default)]
+        raw_clickable: bool,
+        /// 局部快照：ref 或 CSS 选择器（只采集该子树，突破 400 节点上限）
+        #[serde(default)]
+        root: Option<String>,
+        /// 跳过 closed shadow root 的整树 DOM.getDocument
+        #[serde(default)]
+        no_closed_shadow: bool,
     },
     Click {
         target: String,
@@ -68,6 +78,17 @@ pub enum Op {
         expression: String,
     },
     Tabs,
+    /// `tab list|new|switch|close`（0.6.0）：多标签页管理。`Tabs` 保留为 `list` 的别名。
+    Tab {
+        /// list | new | switch | close
+        action: String,
+        /// switch/close 的目标：1-based 序号 / targetId（可前缀）/ url 或标题片段
+        #[serde(default)]
+        target: Option<String>,
+        /// `new` 的初始地址（缺省 about:blank）
+        #[serde(default)]
+        url: Option<String>,
+    },
     WaitFor {
         #[serde(default)]
         selector: Option<String>,
@@ -179,6 +200,7 @@ impl Op {
             Op::Screenshot { .. } => "screenshot",
             Op::Evaluate { .. } => "evaluate",
             Op::Tabs => "tabs",
+            Op::Tab { .. } => "tab",
             Op::WaitFor { .. } => "wait-for",
             Op::CdpRaw { .. } => "cdp-raw",
             Op::Hover { .. } => "hover",
@@ -210,7 +232,8 @@ impl Op {
             | Op::Select { .. }
             | Op::Upload { .. }
             | Op::Dialog { .. }
-            | Op::Fetch { .. } => true,
+            | Op::Fetch { .. }
+            | Op::Tab { .. } => true,
             // script 里只要有一条带副作用就算：重放整段可能把动作再做一遍。
             Op::Script { ops } => ops.iter().any(Op::has_side_effect),
             Op::Title
@@ -279,7 +302,12 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
             let target = crate::url::normalise(url);
             policy.check_url(&target)?;
         }
-        Op::Snapshot { format, scope, .. } => {
+        Op::Snapshot {
+            format,
+            scope,
+            root,
+            ..
+        } => {
             match format.to_ascii_lowercase().as_str() {
                 "json" | "text" => {}
                 other => {
@@ -287,6 +315,11 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
                         "--format 只支持 text 或 json，收到: {other}"
                     )))
                 }
+            }
+            if matches!(root, Some(r) if r.trim().is_empty()) {
+                return Err(AbError::BadArg(
+                    "--root 不能为空（传 ref 或 CSS 选择器）".to_string(),
+                ));
             }
             Scope::parse(scope)?;
         }
@@ -617,10 +650,23 @@ async fn exec_op(
             format,
             scope,
             diff,
-        } => exec_snapshot(session, space, &format, &scope, diff).await,
+            raw_clickable,
+            root,
+            no_closed_shadow,
+        } => {
+            let opts = snapshot::Options {
+                scope: Scope::parse(&scope)?,
+                diff,
+                raw_clickable,
+                root,
+                no_closed_shadow,
+            };
+            exec_snapshot(session, space, &format, opts).await
+        }
         Op::Click { target, diff } => {
             let raw_target = target.clone();
             let target = Target::parse(&target)?;
+            let before = page_ids(&session.client).await;
             let frame = frame_of(session, &target);
             let outcome = match frame {
                 Some(fid) => {
@@ -641,6 +687,7 @@ async fn exec_op(
             if diff {
                 return exec_diff(session, space).await;
             }
+            let new_tabs = new_tabs_json(&session.client, &before).await;
             Ok(Reply {
                 json: json!({
                     "ok": true,
@@ -651,6 +698,7 @@ async fn exec_op(
                     "name": outcome.name,
                     "danger": outcome.danger,
                     "danger_reason": outcome.danger_reason,
+                    "new_tabs": new_tabs,
                 }),
                 human: format!(
                     "已点击 {} · {}<{}> {}",
@@ -755,6 +803,21 @@ async fn exec_op(
             })
         }
         Op::Tabs => exec_tabs(session, space).await,
+        Op::Tab {
+            action,
+            target,
+            url,
+        } => {
+            exec_tab(
+                session,
+                space,
+                policy,
+                &action,
+                target.as_deref(),
+                url.as_deref(),
+            )
+            .await
+        }
         Op::WaitFor {
             selector,
             text,
@@ -1092,6 +1155,7 @@ async fn exec_open(
 ) -> Result<Reply> {
     let target = crate::url::normalise(raw_url);
     policy.check_url(&target)?;
+    let before = page_ids(&session.client).await;
     session.client.navigate(&target).await?;
     let settle = stability::wait(&session.client, stability::SettleOptions::open()).await;
     let notices = stability::notices(&session.client)
@@ -1121,6 +1185,7 @@ async fn exec_open(
         },
         settle.describe()
     );
+    let new_tabs = new_tabs_json(&session.client, &before).await;
     let ready_timed_out = session.client.ready_timed_out();
     for msg in &messages {
         human.push_str(&format!("\n注意: {msg}"));
@@ -1138,6 +1203,7 @@ async fn exec_open(
             "settle": settle.to_json(),
             "notices": notices.to_json(),
             "ready_timed_out": ready_timed_out,
+            "new_tabs": new_tabs,
         }),
         human,
         raw: None,
@@ -1148,8 +1214,7 @@ async fn exec_snapshot(
     session: &mut Session,
     space: &str,
     format: &str,
-    scope: &str,
-    diff: bool,
+    opts: snapshot::Options,
 ) -> Result<Reply> {
     let _ = space;
     match format.to_ascii_lowercase().as_str() {
@@ -1160,10 +1225,10 @@ async fn exec_snapshot(
             )))
         }
     }
-    let scope = Scope::parse(scope)?;
+    let diff = opts.diff;
     session.ensure_snapshot().await?;
     let settle = stability::wait(&session.client, stability::SettleOptions::snapshot()).await;
-    let mut snap = snapshot::capture(&session.client, snapshot::Options { scope, diff }).await?;
+    let mut snap = snapshot::capture(&session.client, opts).await?;
     attach_settle(&mut snap.stats, &settle);
     session.remember_snapshot_doc(&snap.doc_id);
     session.remember_frame_refs(&snap.frame_refs);
@@ -1196,6 +1261,7 @@ async fn exec_diff(session: &mut Session, space: &str) -> Result<Reply> {
         snapshot::Options {
             scope: Scope::Page,
             diff: true,
+            ..Default::default()
         },
     )
     .await?;
@@ -1255,6 +1321,189 @@ async fn exec_tabs(session: &mut Session, space: &str) -> Result<Reply> {
         human,
         raw: None,
     })
+}
+
+/// 当前所有 page target 的 id（顺序 = CDP 返回顺序，用于 `new_tabs` 差集）。
+async fn page_ids(client: &CdpClient) -> Vec<String> {
+    client
+        .list_targets()
+        .await
+        .map(|targets| {
+            targets
+                .into_iter()
+                .filter(|t| t.kind == "page")
+                .map(|t| t.target_id)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `click` / `open` 之后新出现的 page target（`target="_blank"` 等）。
+/// 只提示、不自动切走——切换由 agent 显式 `tab switch` 决定，保持确定性。
+async fn new_tabs_json(client: &CdpClient, before: &[String]) -> Vec<Value> {
+    let after = client.list_targets().await.unwrap_or_default();
+    after
+        .into_iter()
+        .filter(|t| t.kind == "page" && !before.iter().any(|id| id == &t.target_id))
+        .map(|t| json!({"id": t.target_id, "url": t.url, "title": t.title}))
+        .collect()
+}
+
+/// 把当前会话切到另一个标签页：重新 attach（同一条 WS），并让状态文件指向它。
+async fn switch_to(session: &mut Session, target_id: &str) -> Result<()> {
+    let mut client = session.client.clone();
+    client.attach_page_ex(Some(target_id), false).await?;
+    session.client = client;
+    session.state.target_id = Some(target_id.to_string());
+    // 新标签页 = 新文档：旧 doc_id / frame 表 / 注入脚本 id 一律作废。
+    session.state.snapshot_doc_id = None;
+    session.state.snapshot_script_id = None;
+    session.state.frame_refs.clear();
+    session.touch()?;
+    Ok(())
+}
+
+/// 解析 `tab switch` 的目标：1-based 序号 / targetId（可前缀）/ url 或标题片段。
+async fn resolve_tab(session: &Session, want: &str) -> Result<String> {
+    let want = want.trim();
+    if want.is_empty() {
+        return Err(AbError::BadArg("tab 目标不能为空".to_string()));
+    }
+    let pages: Vec<_> = session
+        .client
+        .list_targets()
+        .await?
+        .into_iter()
+        .filter(|t| t.kind == "page")
+        .collect();
+    if let Ok(idx) = want.parse::<usize>() {
+        if idx >= 1 && idx <= pages.len() {
+            return Ok(pages[idx - 1].target_id.clone());
+        }
+        return Err(AbError::BadArg(format!(
+            "tab 序号 {idx} 越界（共 {} 个标签页，序号从 1 开始）",
+            pages.len()
+        )));
+    }
+    if let Some(t) = pages.iter().find(|t| t.target_id == want) {
+        return Ok(t.target_id.clone());
+    }
+    if let Some(t) = pages.iter().find(|t| t.target_id.starts_with(want)) {
+        return Ok(t.target_id.clone());
+    }
+    if let Some(t) = pages
+        .iter()
+        .find(|t| t.url.contains(want) || t.title.contains(want))
+    {
+        return Ok(t.target_id.clone());
+    }
+    Err(AbError::BadArg(format!(
+        "没有匹配的标签页: {want}（用 `tab list` 看看有哪些）"
+    )))
+}
+
+/// `tab` 的统一返回体：动作 + 当前标签页 + 全部 page target。
+async fn tab_reply(
+    session: &mut Session,
+    space: &str,
+    action: &str,
+    target: Option<String>,
+) -> Result<Reply> {
+    session.touch()?;
+    let current = session.client.target_id().to_string();
+    let targets = session.client.list_targets().await.unwrap_or_default();
+    let tabs: Vec<Value> = targets
+        .iter()
+        .filter(|t| t.kind == "page")
+        .map(|t| {
+            json!({
+                "id": t.target_id,
+                "url": t.url,
+                "title": t.title,
+                "current": t.target_id == current,
+            })
+        })
+        .collect();
+    let human = format!("tab {action}: 当前 {current}（共 {} 个标签页）", tabs.len());
+    Ok(Reply {
+        json: json!({
+            "ok": true,
+            "space": space,
+            "action": action,
+            "target": target,
+            "current": current,
+            "count": tabs.len(),
+            "tabs": tabs,
+        }),
+        human,
+        raw: None,
+    })
+}
+
+/// `tab list|new|switch|close`（0.6.0）。
+async fn exec_tab(
+    session: &mut Session,
+    space: &str,
+    policy: &Policy,
+    action: &str,
+    target: Option<&str>,
+    url: Option<&str>,
+) -> Result<Reply> {
+    match action.trim().to_ascii_lowercase().as_str() {
+        "" | "list" => exec_tabs(session, space).await,
+        "new" => {
+            let want = url.map(crate::url::normalise);
+            if let Some(target) = want.as_deref() {
+                policy.check_url(target)?;
+            }
+            let id = session
+                .client
+                .create_target(want.as_deref().unwrap_or("about:blank"))
+                .await?;
+            switch_to(session, &id).await?;
+            // `Target.createTarget` 刚返回时地址栏可能还是 about:blank；显式导航兜底，
+            // 保证 `tab new <url>` 返回时页面已经在目标地址上。
+            if let Some(target) = want.as_deref().filter(|u| *u != "about:blank") {
+                let current = session.client.current_url().await.unwrap_or_default();
+                if current != target {
+                    session.client.navigate(target).await?;
+                }
+            }
+            tab_reply(session, space, "new", Some(id)).await
+        }
+        "switch" => {
+            let want = target.ok_or_else(|| {
+                AbError::BadArg("tab switch 需要 <序号|targetId|url片段>".to_string())
+            })?;
+            let id = resolve_tab(session, want).await?;
+            switch_to(session, &id).await?;
+            tab_reply(session, space, "switch", Some(id)).await
+        }
+        "close" => {
+            let id = match target.map(str::trim).filter(|w| !w.is_empty()) {
+                Some(w) => resolve_tab(session, w).await?,
+                None => session.client.target_id().to_string(),
+            };
+            let closing_current = id == session.client.target_id();
+            session
+                .client
+                .browser_call("Target.closeTarget", json!({ "targetId": id }))
+                .await?;
+            if closing_current {
+                let remaining = page_ids(&session.client).await;
+                if let Some(next) = remaining.first() {
+                    switch_to(session, next).await?;
+                } else {
+                    let fresh = session.client.create_target("about:blank").await?;
+                    switch_to(session, &fresh).await?;
+                }
+            }
+            tab_reply(session, space, "close", Some(id)).await
+        }
+        other => Err(AbError::BadArg(format!(
+            "tab 只支持 list/new/switch/close，收到: {other}"
+        ))),
+    }
 }
 
 async fn exec_wait_for(

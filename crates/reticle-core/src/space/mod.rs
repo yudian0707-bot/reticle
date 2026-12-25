@@ -176,6 +176,18 @@ pub struct Session {
     pub client: CdpClient,
     /// 本次使用的内核信息
     pub kernel: RunningKernel,
+    /// 最近一次 `state.save()` 的毫秒时间（`touch` 用它合并短时间内的多次写盘）
+    last_saved_ms: u64,
+    /// 有没有还没落盘的改动（`Drop` 时补一次，避免丢失 last_used / target_id）
+    dirty: bool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.dirty {
+            let _ = self.state.save();
+        }
+    }
 }
 
 /// 处理 JS 对话框专用的**轻量**连接：只做「连 browser ws + attach page target」。
@@ -403,17 +415,21 @@ impl Session {
         // 落盘的 pid 必须指向**真正的主进程**，否则「杀内核」杀不到东西：
         // 发夹式证据见 `kernel/mod.rs` 与 `CdpClient::browser_process_id`。
         // 拿不到就沿用 spawn/落盘的 pid（不影响主流程）。
-        match client.browser_process_id().await {
-            Ok(real) if real != kernel.pid => {
-                tracing::info!(
-                    spawned = kernel.pid,
-                    real,
-                    "spawn 的进程已退出（启动器 stub），按 CDP 上报的主进程 pid 落盘"
-                );
-                kernel.pid = real;
+        // 复用内核时没有必要再问一次主进程 pid（同一个内核，pid 不会变）。
+        // 只有新 spawn（或落盘 pid 丢了）才查：省一次 SystemInfo 往返。
+        if !kernel.reused || kernel.pid == 0 {
+            match client.browser_process_id().await {
+                Ok(real) if real != kernel.pid => {
+                    tracing::info!(
+                        spawned = kernel.pid,
+                        real,
+                        "spawn 的进程已退出（启动器 stub），按 CDP 上报的主进程 pid 落盘"
+                    );
+                    kernel.pid = real;
+                }
+                Ok(_) => {}
+                Err(e) => tracing::debug!(error = %e, "取内核主进程 pid 失败，沿用记录值"),
             }
-            Ok(_) => {}
-            Err(e) => tracing::debug!(error = %e, "取内核主进程 pid 失败，沿用记录值"),
         }
 
         let now = paths::now_ms();
@@ -447,6 +463,8 @@ impl Session {
             state,
             client,
             kernel,
+            last_saved_ms: paths::now_ms(),
+            dirty: false,
         })
     }
 
@@ -573,13 +591,25 @@ impl Session {
             state,
             client,
             kernel,
+            last_saved_ms: paths::now_ms(),
+            dirty: false,
         })
     }
 
     /// 把最近使用时间刷新后落盘。
     pub fn touch(&mut self) -> Result<()> {
         self.state.last_used_at_ms = paths::now_ms();
-        self.state.save()
+        let now = self.state.last_used_at_ms;
+        // 1 秒内的多次 touch 合并成一次写盘（`script` 20 步只写 1 次）；
+        // 未落盘的改动记在 dirty 上，`Drop` 兜底再写一次。
+        if now.saturating_sub(self.last_saved_ms) < 1000 {
+            self.dirty = true;
+            return Ok(());
+        }
+        self.state.save()?;
+        self.last_saved_ms = now;
+        self.dirty = false;
+        Ok(())
     }
 
     /// 记下最近一次快照所属的文档身份（动作前用来判 stale）。

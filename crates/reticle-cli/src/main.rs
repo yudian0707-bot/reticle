@@ -16,10 +16,23 @@ use clap::Parser;
 
 fn main() -> ExitCode {
     let parsed = cli::Cli::parse();
-    let _log_guard = reticle_core::logging::init_with(
+    // 常驻服务 / 显式要求才写文件日志；短命令只打控制台（0.6.0）。
+    let resident = matches!(
+        parsed.cmd,
+        cli::Command::Serve { .. }
+            | cli::Command::TestServer { .. }
+            | cli::Command::Mcp { .. }
+            | cli::Command::Space {
+                action: cli::SpaceAction::Reap { .. },
+            }
+    );
+    let _log_guard = reticle_core::logging::init_with_file(
         if parsed.verbose { Some("debug") } else { None },
         parsed.log_json,
+        reticle_core::logging::file_logging_wanted(parsed.verbose, parsed.log_json, resident),
     );
+    // 顺手清 7 天前的自动截图（失败忽略）。
+    reticle_core::paths::cleanup_old_screenshots(7);
 
     let json = parsed.json;
     // `serve` / `testserver` 是常驻服务，不能套看门狗（否则到点就被杀）；其余命令都有硬上限，
@@ -50,8 +63,20 @@ fn main() -> ExitCode {
     );
     let runtime = if is_reap {
         None
-    } else {
+    } else if is_serve {
         match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => Some(rt),
+            Err(e) => {
+                eprintln!("初始化 tokio 运行时失败: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        // 短命令：单线程 runtime 足够（CDP 全是 IO 等待），少起 N-1 个 worker 线程。
+        match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
         {

@@ -139,6 +139,15 @@ pub enum Command {
         /// 采集范围：page（整个文档，默认）或 viewport（仅视口）
         #[arg(long, default_value = "page")]
         scope: String,
+        /// 关闭「无名 clickable 折叠」（金标回归 / 排查用）
+        #[arg(long)]
+        raw_clickable: bool,
+        /// 局部快照：只采集这个 ref 或 CSS 选择器对应的子树
+        #[arg(long)]
+        root: Option<String>,
+        /// 跳过 closed shadow root 的整树扫描
+        #[arg(long)]
+        no_closed_shadow: bool,
         /// 只回传相对上一次快照的变化（无变化输出 unchanged）
         #[arg(long)]
         diff: bool,
@@ -295,6 +304,16 @@ pub enum Command {
     },
     /// 列出当前 Space 的标签页（S4）
     Tabs,
+    /// 多标签页：list / new [url] / switch <序号|targetId|url片段> / close [targetId]
+    Tab {
+        /// list（默认）| new | switch | close
+        #[arg(default_value = "list")]
+        action: String,
+        /// switch/close 的目标（序号从 1 开始 / targetId 前缀 / url 或标题片段）
+        target: Option<String>,
+        /// `new` 的初始地址（缺省 about:blank）
+        url: Option<String>,
+    },
     /// 直接转发一条 CDP 命令（S4）
     CdpRaw {
         /// CDP 方法名，如 Page.getLayoutMetrics
@@ -417,6 +436,17 @@ pub enum Command {
         /// HTTP Bearer token（缺失/错误返回 401）
         #[arg(long)]
         token: Option<String>,
+        /// 工具档位：core（经典 20）| full（默认 24：+ tab/observe_query/webmcp/highlight）
+        #[arg(long, default_value = "full")]
+        tools: String,
+        /// 额外注册 connect 工具（接管已在运行的浏览器；第 25 个）
+        #[arg(long)]
+        allow_attach: bool,
+    },
+    /// 持久化 profile：launch <name> [--port 9222] [--url <url>]
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
     },
     /// Cookie：读取 Chrome/Edge 库、跨 Space 导出/导入（S3）
     Cookies {
@@ -477,6 +507,22 @@ pub enum SpaceAction {
         /// 同时删除 profile 目录（cookie / 登录态一起没）
         #[arg(long)]
         purge: bool,
+    },
+}
+
+/// `profile` 子命令（0.6.0）。
+#[derive(Debug, Subcommand)]
+pub enum ProfileAction {
+    /// 启动（或复用）一个持久化真浏览器，并把当前 Space 接管过去（mode=attached）
+    Launch {
+        /// profile 名（字母/数字/-/_），目录在 <RETICLE_HOME>/user-profiles/<name>
+        name: String,
+        /// 固定调试端口（默认 9222）
+        #[arg(long)]
+        port: Option<u16>,
+        /// 启动后打开的地址（默认 about:blank）
+        #[arg(long)]
+        url: Option<String>,
     },
 }
 
@@ -675,7 +721,21 @@ pub async fn run(cli: Cli) -> Result<u8> {
             format,
             scope,
             diff,
-        } => snapshot_cmd(&ctx, &format, &scope, diff).await,
+            raw_clickable,
+            root,
+            no_closed_shadow,
+        } => {
+            snapshot_cmd(
+                &ctx,
+                &format,
+                &scope,
+                diff,
+                raw_clickable,
+                root.clone(),
+                no_closed_shadow,
+            )
+            .await
+        }
         Command::Click { target, diff } => click(&ctx, &target, diff).await,
         Command::Type { target, text, diff } => type_cmd(&ctx, &target, &text, diff).await,
         Command::Press { key, diff } => press(&ctx, &key, diff).await,
@@ -704,6 +764,11 @@ pub async fn run(cli: Cli) -> Result<u8> {
         } => errors_cmd(&ctx, count, clear, limit),
         Command::Har { out, limit } => har_cmd(&ctx, &out, limit),
         Command::Webmcp { action } => webmcp_cmd(&ctx, action).await,
+        Command::Profile { action } => match action {
+            ProfileAction::Launch { name, port, url } => {
+                profile_launch_cmd(&ctx, &name, port, url.as_deref()).await
+            }
+        },
         Command::Cookies { action } => cookies_cmd(&ctx, action).await,
         Command::WaitFor {
             selector,
@@ -713,6 +778,21 @@ pub async fn run(cli: Cli) -> Result<u8> {
             timeout_ms,
         } => wait_for_cmd(&ctx, selector, text, fn_expr, url, timeout_ms).await,
         Command::Tabs => tabs_cmd(&ctx).await,
+        Command::Tab {
+            action,
+            target,
+            url,
+        } => {
+            run_op(
+                &ctx,
+                agent::cmd::Op::Tab {
+                    action,
+                    target,
+                    url,
+                },
+            )
+            .await
+        }
         Command::CdpRaw {
             method,
             params,
@@ -754,7 +834,21 @@ pub async fn run(cli: Cli) -> Result<u8> {
             http,
             port,
             token,
-        } => mcp_cmd(&ctx, list, validate, http, port, token).await,
+            tools,
+            allow_attach,
+        } => {
+            mcp_cmd(
+                &ctx,
+                list,
+                validate,
+                http,
+                port,
+                token,
+                &tools,
+                allow_attach,
+            )
+            .await
+        }
         Command::TestServer { port } => crate::testserver::serve(port).await,
     }
 }
@@ -1004,13 +1098,25 @@ async fn url(ctx: &Ctx) -> Result<u8> {
     run_op(ctx, agent::cmd::Op::Url).await
 }
 
-async fn snapshot_cmd(ctx: &Ctx, format: &str, scope: &str, diff: bool) -> Result<u8> {
+#[allow(clippy::too_many_arguments)]
+async fn snapshot_cmd(
+    ctx: &Ctx,
+    format: &str,
+    scope: &str,
+    diff: bool,
+    raw_clickable: bool,
+    root: Option<String>,
+    no_closed_shadow: bool,
+) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Snapshot {
             format: format.to_string(),
             scope: scope.to_string(),
             diff,
+            raw_clickable,
+            root: root.clone(),
+            no_closed_shadow,
         },
     )
     .await
@@ -1467,6 +1573,7 @@ async fn bench_cmd(ctx: &Ctx, iterations: usize, url: Option<&str>, target: &str
             snapshot::Options {
                 scope: Scope::Page,
                 diff: false,
+                ..Default::default()
             },
         )
         .await?;
@@ -1737,6 +1844,7 @@ async fn webmcp_cmd(ctx: &Ctx, action: WebmcpAction) -> Result<u8> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn mcp_cmd(
     ctx: &Ctx,
     list: bool,
@@ -1744,9 +1852,15 @@ async fn mcp_cmd(
     http: bool,
     port: u16,
     token: Option<String>,
+    tools_tier: &str,
+    allow_attach: bool,
 ) -> Result<u8> {
+    let opts = crate::mcp::McpOptions {
+        tools: crate::mcp::ToolsTier::parse(tools_tier)?,
+        allow_attach,
+    };
     if list {
-        crate::mcp::print_tools(ctx.json);
+        crate::mcp::print_tools(&opts, ctx.json);
         return Ok(0);
     }
     if validate {
@@ -1759,10 +1873,33 @@ async fn mcp_cmd(
             ctx.policy.clone(),
             port,
             token,
+            opts,
         )
         .await;
     }
-    crate::mcp::serve(ctx.space.clone(), ctx.launch.clone(), ctx.policy.clone()).await
+    crate::mcp::serve(
+        ctx.space.clone(),
+        ctx.launch.clone(),
+        ctx.policy.clone(),
+        opts,
+    )
+    .await
+}
+
+// ---------------------------------------------------------------------------
+// 0.6.0：profile launch —— 持久化真浏览器 + 固定端口 + 自动 attach
+// ---------------------------------------------------------------------------
+
+async fn profile_launch_cmd(
+    ctx: &Ctx,
+    name: &str,
+    port: Option<u16>,
+    url: Option<&str>,
+) -> Result<u8> {
+    let url = url.unwrap_or("about:blank");
+    let report = reticle_core::profile::launch(&ctx.space, name, port, url).await?;
+    ctx.emit(report.to_json(), report.to_human());
+    Ok(0)
 }
 
 // ---------------------------------------------------------------------------

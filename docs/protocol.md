@@ -50,9 +50,18 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 - 先做 allowlist 检查（未配置则放行）。
 
 ### `snapshot`
-- CLI：`snapshot [--format text|json] [--scope page|viewport] [--diff]`
-- MCP：`{"format?":"text|json","scope?":"page|viewport","diff?":bool,"space?"}`
-- `--format json` 返回快照对象本身（`nodes/stats/doc_id/epoch/diff/url`），与 CLI 完全同形。
+- CLI：`snapshot [--format text|json] [--scope page|viewport] [--diff] [--raw-clickable] [--root <ref|selector>] [--no-closed-shadow]`
+- MCP：`{"format?":"text|json","scope?":"page|viewport","diff?":bool,"raw_clickable?":bool,"root?":str,"no_closed_shadow?":bool,"space?"}`
+- `--format json` 返回快照对象本身（`nodes/stats/doc_id/epoch/diff/url/modal`），与 CLI 完全同形。
+- **折叠（0.6.0 默认）**：祖先 1–2 层内已有 `button/link/menuitem/tab` ref、自身无名且无
+  `aria-label`/`value`/`href` 的 `clickable` 不产出；`--raw-clickable` 还原（金标回归用）。
+- **局部快照**：`--root` 只采集该 ref / CSS 选择器对应的子树（突破 400 节点上限）；
+  子树里的 ref 与整页快照同一套编号，可直接 `click` / `type`。
+- **模态框**：可见 `aria-modal="true"` / `<dialog open>` 时文本头部多一行 `[modal active]`；
+  节点预算被截断时补走弹窗子树（`stats.modalAppended=true`）。裸 `role="dialog"` 不算模态。
+- **closed shadow**：`stats.hasCustomElements` / `stats.noClosedShadow` 决定是否做整树
+  `DOM.getDocument(pierce)`（>200 节点且无自定义元素时跳过）；`--no-closed-shadow` 强制跳过；
+  `stats.closedShadowScan` 记录实际有没有扫。
 - ref 只在同一文档内有效；页面跳转/整页换血后旧 ref 返回 `ref-unknown`/`stale`（退出码 4）。
 
 ### `click`
@@ -90,10 +99,27 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
 ### `tabs`
 - `{}` → `{"ok":true,"space","count","tabs":[{"id","url","title","current"}]}`
 
+### `tab`（0.6.0）
+- CLI：`tab list|new [url]|switch <序号|targetId|url片段>|close [targetId]`
+- MCP/op：`{"op":"tab","action":"list|new|switch|close","target?":str,"url?":str,"space?"}`
+- `switch`：按 1-based 序号 / targetId（可前缀）/ url 或标题片段匹配，重新 attach（同一条 WS）并落盘
+  `state.target_id`；后续 CLI 进程继续操作这个标签页。`new` 会创建并切过去。
+- `open` / `click` 触发新弹出标签页时返回 `new_tabs: [{id,url,title}]`（不自动切换）。
+- 返回统一为 `{"ok":true,"space","action","target","current","count","tabs":[…]}`。
+
 ### `spaces`
 - CLI：`spaces`（等价 `space list`）→ `{"ok":true,"count","spaces":[{"name","mode","attached","pinned","pid","port","alive","tabs","uptime_ms","uptime","idle_ms","idle","kernel","version","profile"}]}`
   （`uptime` / `idle` 是人类可读版，与 CLI `space list` 同口径；MCP 的 `spaces` 工具与本行同构）
   （`mode` = `owned` | `attached`；attached 的语义见 §5.5）
+
+### `profile launch`（0.6.0）
+- CLI：`profile launch <name> [--port 9222] [--url <url>]`
+- 在 `<RETICLE_HOME>/user-profiles/<name>` 建**独立持久化**的真浏览器目录，以可见窗口 + 固定调试端口启动，
+  并把当前 Space 标成 `mode=attached`（`space reap` 的 skip_attached 不会杀它）。
+- 已有同端口的浏览器时直接复用（profile 里的登录态还在）；第一次手工登录一次，之后一条命令即可复用。
+- 启动走 WMI（`Win32_Process.Create`）：不继承调用方句柄（否则 `A=$(reticle …)` 会被 Chrome 的
+  crashpad 子进程卡住管道），并直接拿到浏览器 pid。
+- 返回：`{"ok":true,"space","profile","dir","pid","port","exe","kernel","url","mode":"attached","attach":{…}}`。
 
 ### `cdp_raw`
 - `{"method":"Page.getLayoutMetrics","params?":{},"session?":"page|browser","space?"}`
@@ -200,7 +226,13 @@ CLI 与 MCP 共用 `reticle-core` 的同一套 Space/snapshot/action 实现；�
   （不认识的版本回最新）；新协议不再要求握手，请求在 `params._meta` 里带
   `io.modelcontextprotocol/protocolVersion` 与 `io.modelcontextprotocol/clientCapabilities`，
   `server/discover` 返回 `supportedVersions` / `capabilities` / `instructions`。
-- **工具注解**：`tools/list` 的 20 个工具都带 `annotations`（`readOnlyHint` / `destructiveHint` /
+- **工具档位（0.6.0）**：`reticle mcp --tools core|full`（默认 `full`）。
+  `core` = 经典 20 工具；`full` = 24（+ `tab` / `observe_query` / `webmcp` / `highlight`）；
+  再加 `--allow-attach` = 25（注册 `connect`，接管已在运行的浏览器——安全边界必须显式打开）。
+  `mcp --validate` 会分别断言 20 / 24 / 25 三档并校验全部 schema。
+- **`observe` 参数**：每个工具 schema 都可选 `observe: true`，动作后返回里附
+  `observe: {since_ms, network_failed, console_errors, page_errors}`（读该 Space 的事件环形缓冲）。
+- **工具注解**：`tools/list` 的每个工具都带 `annotations`（`readOnlyHint` / `destructiveHint` /
   `idempotentHint` / `openWorldHint`）与 `outputSchema`；`tools/call` 结果带
   `resultType: "complete"` 与 `structuredContent`（与文本内容同源）。
 - **resources**：暴露 `skill://reticle/SKILL.md`（SEP-2640 manifest）与 0.4.0 的旧

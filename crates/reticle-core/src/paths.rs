@@ -56,6 +56,37 @@ pub fn ensure_dir(path: &Path) -> std::io::Result<()> {
 }
 
 /// 一次性确保所有运行期目录存在。
+/// 清理 7 天前的自动截图（0.6.0）：长期跑 CLI 不会把数据目录堆满。
+///
+/// 只删 `screenshots/` 下**本工具生成**的文件（`.png`），其它文件不动；
+/// 失败一律忽略（权限 / 文件被占用都不该让命令失败）。
+pub fn cleanup_old_screenshots(days: u64) {
+    let dir = screenshots_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(days * 86_400))
+        .unwrap_or(std::time::UNIX_EPOCH);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+        {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if modified < cutoff {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 pub fn ensure_runtime_dirs() -> std::io::Result<()> {
     ensure_dir(&spaces_dir())?;
     ensure_dir(&profiles_dir())?;

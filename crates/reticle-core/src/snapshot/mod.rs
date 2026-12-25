@@ -57,12 +57,18 @@ impl Scope {
 }
 
 /// 一次快照的选项。
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Options {
     /// 快照范围
     pub scope: Scope,
     /// 是否相对上一次快照做差分
     pub diff: bool,
+    /// 关闭「无名 clickable 折叠」（0.6.0 默认折叠；金标回归用 `--raw-clickable` 还原）
+    pub raw_clickable: bool,
+    /// 局部快照：只采集这个 `ref` 或 CSS 选择器对应的子树（突破 400 节点上限）
+    pub root: Option<String>,
+    /// 跳过 closed shadow root 的整树 `DOM.getDocument`（纯标准 HTML 页省一次大往返）
+    pub no_closed_shadow: bool,
 }
 
 /// 单个元素引用。
@@ -131,6 +137,8 @@ pub struct Snapshot {
     pub frame_refs: BTreeMap<u32, String>,
     /// 本次采集到的子 frame 摘要（JSON 里输出，便于验收断言）
     pub frames: Vec<Value>,
+    /// 页面上是否有可见模态框（`role=dialog` / `aria-modal` / `<dialog open>`）
+    pub modal: bool,
 }
 
 impl Snapshot {
@@ -174,6 +182,7 @@ impl Snapshot {
             "diff": self.diff,
             "diff_text": self.diff_text,
             "frames": self.frames,
+            "modal": self.modal,
         })
     }
 
@@ -262,15 +271,21 @@ pub async fn ensure(
 /// 每一条变化，或者就是 `unchanged`。
 pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
     let js = format!(
-        "window.__ab.snapshot({{ scope: {}, diff: {} }})",
+        "window.__ab.snapshot({{ scope: {}, diff: {}, rawClickable: {}, root: {}, noClosedShadow: {} }})",
         serde_json::to_string(opts.scope.as_str())?,
-        opts.diff
+        opts.diff,
+        opts.raw_clickable,
+        serde_json::to_string(&opts.root)?,
+        opts.no_closed_shadow
     );
     let value = client.evaluate_isolated(&js).await?;
     if value.is_null() {
         return Err(crate::error::AbError::other(
             "快照脚本没有返回结果（页面里可能没有注入成功，请重试）",
         ));
+    }
+    if let Some(err) = value.get("error").and_then(Value::as_str) {
+        return Err(crate::error::AbError::BadArg(err.to_string()));
     }
     let mut nodes: Vec<SnapshotNode> = value
         .get("nodes")
@@ -323,6 +338,7 @@ pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
         diff_text,
         frame_refs: BTreeMap::new(),
         frames: Vec::new(),
+        modal: value.get("modal").and_then(Value::as_bool).unwrap_or(false),
     };
     enrich_frames(client, &mut snap).await?;
     Ok(snap)
@@ -348,7 +364,10 @@ async fn enrich_frames(client: &CdpClient, snap: &mut Snapshot) -> Result<()> {
     } else {
         Vec::new()
     };
-    let shadow_hosts = closed_shadow_hosts(client, &snap.stats).await;
+    let (shadow_hosts, shadow_scanned) = closed_shadow_hosts(client, &snap.stats).await;
+    if let Some(obj) = snap.stats.as_object_mut() {
+        obj.insert("closedShadowScan".to_string(), json!(shadow_scanned));
+    }
     if caps.is_empty() && shadow_hosts.is_empty() {
         return Ok(());
     }
@@ -541,10 +560,25 @@ fn short_frame_id(id: &str) -> String {
 /// 大页面直接跳过：`DOM.getDocument(depth=-1,pierce)` 是整棵树的一次序列化，
 /// 8000 节点以上的页面不值得为「可能不存在的 closed root」付这个钱
 /// （跳过时 `stats.frames` 里不会有 shadowRoot 项，不是静默丢节点）。
-async fn closed_shadow_hosts(client: &CdpClient, stats: &Value) -> Vec<(u32, String)> {
+async fn closed_shadow_hosts(client: &CdpClient, stats: &Value) -> (Vec<(u32, String)>, bool) {
     let dom_nodes = stats.get("domNodes").and_then(Value::as_u64).unwrap_or(0);
     if dom_nodes > 8000 {
-        return Vec::new();
+        return (Vec::new(), false);
+    }
+    // 轻门（0.6.0）：整树 `depth=-1 + pierce` 是复杂页面上最贵的一笔额外开销。
+    // 但 **closed shadow root 从脚本里不可探测**（金标 shadow 夹具就是 div + attachShadow(closed)），
+    // 小页面上跳过会丢 `shadow_root [mode=closed, unreachable]` 行，破坏逐字节金标。
+    // 折中：只在「大页面 + 没有任何自定义元素 / open shadow」时跳过；小页面照旧全扫（本来就不贵）。
+    const CLOSED_SHADOW_SCAN_MIN_NODES: u64 = 200;
+    if stats.get("noClosedShadow").and_then(Value::as_bool) == Some(true) {
+        return (Vec::new(), false);
+    }
+    let custom = stats
+        .get("hasCustomElements")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !custom && dom_nodes > CLOSED_SHADOW_SCAN_MIN_NODES {
+        return (Vec::new(), false);
     }
     let doc = match client
         .page_call("DOM.getDocument", json!({ "depth": -1, "pierce": true }))
@@ -553,7 +587,7 @@ async fn closed_shadow_hosts(client: &CdpClient, stats: &Value) -> Vec<(u32, Str
         Ok(v) => v,
         Err(e) => {
             tracing::debug!(error = %e, "DOM.getDocument 失败，跳过 closed shadow root 检查");
-            return Vec::new();
+            return (Vec::new(), false);
         }
     };
     let mut hosts: Vec<u64> = Vec::new();
@@ -591,7 +625,7 @@ async fn closed_shadow_hosts(client: &CdpClient, stats: &Value) -> Vec<(u32, Str
             .unwrap_or(0_u64) as u32;
         out.push((host_ref, "closed shadow root 不暴露给脚本".to_string()));
     }
-    out
+    (out, true)
 }
 
 fn collect_closed_hosts(node: &Value, out: &mut Vec<u64>) {
@@ -665,6 +699,7 @@ mod tests {
             epoch: 1,
             frame_refs: Default::default(),
             frames: Vec::new(),
+            modal: false,
             doc_id: "abc".into(),
             stats: Value::Null,
             diff: None,

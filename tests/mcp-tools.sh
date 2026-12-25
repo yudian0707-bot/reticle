@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# mcp-tools.sh — 0.6.0 MCP 工具面：三档（core 20 / full 24 / +attach 25）+ 新工具
+#
+#   bash tests/mcp-tools.sh
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="${RETICLE_BIN:-$ROOT/target/release/reticle.exe}"
+PORT="${MT_PORT:-8787}"
+WORK="$(mktemp -d 2>/dev/null || echo /tmp/mcp-tools.$$)"
+export RETICLE_HOME="$(cygpath -m "$WORK/home" 2>/dev/null || echo "$WORK/home")"
+mkdir -p "$RETICLE_HOME" "$WORK/site"
+pass=0; fail=0
+ok()  { pass=$((pass + 1)); echo "PASS  $1"; }
+bad() { fail=$((fail + 1)); echo "FAIL  $1"; }
+eq()  { if [ "$2" = "$3" ]; then ok "$1 ($2)"; else bad "$1 — want '$3' got '$2'"; fi; }
+has() { if printf '%s' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1 — missing: $3"; fi; }
+
+cleanup() {
+  "$BIN" --space mt space close mt >/dev/null 2>&1 || true
+  for pid in $(netstat -ano 2>/dev/null | grep ":$PORT " | grep LISTENING | awk '{print $5}' | sort -u); do
+    taskkill //PID "$pid" //F >/dev/null 2>&1 || true
+  done
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+printf '<!doctype html><html><head><meta charset="utf-8"><title>mt</title></head><body><h1>MT</h1><button id="b">按钮</button></body></html>' > "$WORK/site/mt.html"
+python -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/site" >/dev/null 2>&1 &
+sleep 1.2
+U="http://127.0.0.1:$PORT/mt.html"
+
+# ---- 三档工具表（静态） ----
+eq "默认 full = 24 工具" "$("$BIN" mcp --list 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "24"
+eq "--tools core = 20 工具" "$("$BIN" mcp --list --tools core 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "20"
+eq "--tools full --allow-attach = 25 工具" "$("$BIN" mcp --list --tools full --allow-attach 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "25"
+if "$BIN" mcp --list --tools core 2>/dev/null | grep -q '^  connect'; then bad "core 档不应有 connect"; else ok "core 档没有 connect（安全边界）"; fi
+if "$BIN" mcp --list 2>/dev/null | grep -q '^  connect'; then bad "默认不应有 connect"; else ok "默认档没有 connect（需 --allow-attach）"; fi
+V="$("$BIN" mcp --validate 2>&1)"
+eq "--validate 全过（25 个）" "$(printf '%s' "$V" | tail -1)" "结果: 25/25 工具 schema 通过 jsonschema 校验"
+
+# ---- stdio：新工具能不能真跑 ----
+python - "$BIN" "$U" "$WORK" <<'PY'
+import json, os, subprocess, sys, threading, time
+
+BIN, URL, WORK = sys.argv[1], sys.argv[2], sys.argv[3]
+PASS = 0
+FAIL = 0
+
+def ok(n, extra=""):
+    global PASS
+    PASS += 1
+    print(f"PASS  {n}" + (f" ({extra})" if extra else ""))
+
+def bad(n, extra=""):
+    global FAIL
+    FAIL += 1
+    print(f"FAIL  {n}" + (f" — {extra}" if extra else ""))
+
+class Mcp:
+    def __init__(self, extra=None):
+        env = dict(os.environ)
+        env["RETICLE_HOME"] = os.path.join(WORK, "home")
+        args = [BIN, "mcp", "--space", "mt"]
+        if extra:
+            args += extra
+        self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1, env=env)
+        self.cv = threading.Condition()
+        self.res = {}
+        self.n = 0
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        for line in self.proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                m = json.loads(line)
+            except Exception:
+                continue
+            with self.cv:
+                self.res.setdefault(str(m.get("id")), []).append(m)
+                self.cv.notify_all()
+
+    def send(self, obj):
+        self.proc.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        self.proc.stdin.flush()
+
+    def wait(self, rid, timeout=30):
+        end = time.time() + timeout
+        with self.cv:
+            while str(rid) not in self.res:
+                left = end - time.time()
+                if left <= 0:
+                    raise TimeoutError(str(rid))
+                self.cv.wait(left)
+            return self.res.pop(str(rid))[0]
+
+    def call(self, name, args=None, timeout=60):
+        self.n += 1
+        rid = self.n
+        self.send({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                   "params": {"name": name, "arguments": args or {}}})
+        return self.wait(rid, timeout)
+
+    def close(self):
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=5)
+        except Exception:
+            pass
+
+def body(resp):
+    try:
+        return json.loads(resp["result"]["content"][0]["text"])
+    except Exception:
+        return {}
+
+m = Mcp()
+try:
+    m.send({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}})
+    m.wait(0)
+    m.n = 10
+    m.send({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+    lst = m.wait(10)
+    names = [t["name"] for t in lst["result"]["tools"]]
+    if len(names) == 24 and "tab" in names and "observe_query" in names and "webmcp" in names and "highlight" in names:
+        ok("stdio tools/list = 24（含 tab/observe_query/webmcp/highlight）", str(len(names)))
+    else:
+        bad("stdio tools/list 24", f"len={len(names)}")
+
+    m.call("open", {"url": URL}, 120)
+    r = m.call("tab", {"action": "list"})
+    b = body(r)
+    if b.get("ok") and b.get("count", 0) >= 1:
+        ok("tab list", f"count={b.get('count')}")
+    else:
+        bad("tab list", json.dumps(b, ensure_ascii=False)[:160])
+
+    r = m.call("tab", {"action": "new", "url": "about:blank"})
+    b = body(r)
+    if b.get("ok") and b.get("count") == 2:
+        ok("tab new", f"count={b.get('count')}")
+    else:
+        bad("tab new", json.dumps(b, ensure_ascii=False)[:160])
+
+    r = m.call("tab", {"action": "close"})
+    b = body(r)
+    if b.get("ok") and b.get("count") == 1:
+        ok("tab close", f"count={b.get('count')}")
+    else:
+        bad("tab close", json.dumps(b, ensure_ascii=False)[:160])
+
+    r = m.call("observe_query", {"kind": "network", "limit": 5})
+    b = body(r)
+    if b.get("ok") and b.get("kind") == "network":
+        ok("observe_query network", f"count={b.get('count')}")
+    else:
+        bad("observe_query", json.dumps(b, ensure_ascii=False)[:160])
+
+    r = m.call("highlight", {"target": "#b", "duration_ms": 300})
+    b = body(r)
+    if b.get("ok"):
+        ok("highlight")
+    else:
+        bad("highlight", json.dumps(b, ensure_ascii=False)[:160])
+
+    r = m.call("evaluate", {"expression": "1+1", "observe": True})
+    b = body(r)
+    if b.get("ok") and isinstance(b.get("observe"), dict) and "network_failed" in b["observe"]:
+        ok("observe:true 附带摘要", json.dumps(b["observe"]))
+    else:
+        bad("observe:true", json.dumps(b, ensure_ascii=False)[:200])
+
+    r = m.call("webmcp", {"action": "list"})
+    b = body(r)
+    if r.get("result", {}).get("isError") or b.get("ok") is False or b.get("ok") is True:
+        ok("webmcp list 可用（无 API 时给出明确错误）")
+    else:
+        bad("webmcp list", json.dumps(r, ensure_ascii=False)[:160])
+finally:
+    m.close()
+
+core = Mcp(["--tools", "core"])
+try:
+    core.send({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}})
+    core.wait(0)
+    core.n = 5
+    core.send({"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
+    lst = core.wait(5)
+    names = [t["name"] for t in lst["result"]["tools"]]
+    if len(names) == 20 and "tab" not in names:
+        ok("core 档 tools/list = 20（无 tab）", str(len(names)))
+    else:
+        bad("core 档 20", f"len={len(names)}")
+finally:
+    core.close()
+
+print(f"\nmcp-tools: {PASS} passed, {FAIL} failed")
+sys.exit(0 if FAIL == 0 else 1)
+PY

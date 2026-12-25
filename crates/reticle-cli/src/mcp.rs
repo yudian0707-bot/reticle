@@ -55,6 +55,107 @@ pub const TOOL_NAMES: [&str; 20] = [
     "script",
 ];
 
+/// `full` 档在 20 工具之外追加的 4 个（0.6.0）。
+pub const FULL_TOOL_NAMES: [&str; 4] = ["tab", "observe_query", "webmcp", "highlight"];
+/// 只有 `--allow-attach` 才注册（会接管用户已在运行的浏览器，安全边界必须显式打开）。
+pub const ATTACH_TOOL_NAME: &str = "connect";
+
+/// 工具档位：`core` = 0.5 的 20 个；`full` = 24 个（默认）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolsTier {
+    Core,
+    #[default]
+    Full,
+}
+
+impl ToolsTier {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "core" => Ok(Self::Core),
+            "full" | "" => Ok(Self::Full),
+            other => Err(AbError::BadArg(format!(
+                "--tools 只支持 core 或 full，收到: {other}"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Core => "core",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// MCP server 的工具表 / 安全边界选项。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct McpOptions {
+    pub tools: ToolsTier,
+    pub allow_attach: bool,
+}
+
+/// 给每个工具 schema 补一个可选 `observe` 参数（动作后附观测摘要）。
+fn with_observe(mut tool: Value) -> Value {
+    if let Some(props) = tool.pointer_mut("/inputSchema/properties") {
+        if let Some(obj) = props.as_object_mut() {
+            obj.insert(
+                "observe".to_string(),
+                json!({
+                    "type": "boolean",
+                    "default": false,
+                    "description": "动作后附 observe 摘要（network_failed / console_errors / page_errors）"
+                }),
+            );
+        }
+    }
+    tool
+}
+
+/// `full` / `--allow-attach` 追加的工具定义。
+fn extra_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "tab",
+            "description": "多标签页：list / new [url] / switch <序号|targetId|url片段> / close [targetId]（`tabs` 仍在，等价 list）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"action": {{"type": "string", "enum": ["list", "new", "switch", "close"], "default": "list"}}, "target": {{"type": "string"}}, "url": {{"type": "string"}}, {SPACE_PROP}}}, "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "observe_query",
+            "description": "观测事件合一查询：network / console / errors（可只看失败、可清空）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"kind": {{"type": "string", "enum": ["network", "console", "errors"], "default": "network"}}, "failed_only": {{"type": "boolean", "default": false}}, "level": {{"type": "string"}}, "limit": {{"type": "integer", "minimum": 1, "default": 50}}, "clear": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "webmcp",
+            "description": "WebMCP：list 页面注册的工具，或 invoke 其中一个（危险词需 approve）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"action": {{"type": "string", "enum": ["list", "invoke"], "default": "list"}}, "name": {{"type": "string"}}, "args": {{"type": "object", "default": {{}}}}, "allow_cross_origin": {{"type": "boolean", "default": false}}, "approve": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "highlight",
+            "description": "高亮一个元素（调试/演示；ref 或 CSS）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "duration_ms": {{"type": "integer", "minimum": 50, "default": 1200}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+            )),
+        }),
+    ]
+}
+
+/// `--allow-attach` 时才注册的第 25 个工具。
+fn attach_tool() -> Value {
+    json!({
+        "name": ATTACH_TOOL_NAME,
+        "description": "接管一个已在运行的浏览器（端口 / host:port / ws://…）；默认不注册，需 --allow-attach",
+        "inputSchema": schema(&format!(
+            r#""type": "object", "properties": {{"target": {{"type": "string", "description": "端口 9222 / host:port / ws://…/devtools/browser/…"}}, "auto": {{"type": "boolean", "default": false}}, "pin_tab": {{"type": "string"}}, {SPACE_PROP}}}, "additionalProperties": false"#
+        )),
+    })
+}
+
 const SPACE_PROP: &str =
     r#""space": {"type": "string", "description": "覆盖 server 默认的 Space"}"#;
 
@@ -261,11 +362,19 @@ fn annotate(mut tool: Value) -> Value {
         .to_string();
     let read_only = matches!(
         name.as_str(),
-        "snapshot" | "title" | "url" | "tabs" | "spaces" | "wait_for" | "screenshot"
+        "snapshot"
+            | "title"
+            | "url"
+            | "tabs"
+            | "spaces"
+            | "wait_for"
+            | "screenshot"
+            | "observe_query"
+            | "webmcp"
     );
     let open_world = matches!(
         name.as_str(),
-        "open" | "fetch" | "click" | "evaluate" | "cdp_raw" | "script"
+        "open" | "fetch" | "click" | "evaluate" | "cdp_raw" | "script" | "connect"
     );
     if let Some(obj) = tool.as_object_mut() {
         obj.insert(
@@ -286,13 +395,30 @@ fn annotate(mut tool: Value) -> Value {
 }
 
 /// 全部工具定义（带 2026-07-28 注解）。
-pub fn tools() -> Vec<Value> {
-    let mut out: Vec<Value> = raw_tools().into_iter().map(annotate).collect();
-    // conformance 夹具默认不注册（生产工具表仍是 20 个）。
+///
+/// 档位：`core` = 经典 20；`full`（默认）= 24（+ tab/observe_query/webmcp/highlight）；
+/// `--allow-attach` 再加 `connect`（25）。夹具开关再追加 conformance 工具。
+pub fn tools(opts: &McpOptions) -> Vec<Value> {
+    let mut raw = raw_tools();
+    if opts.tools == ToolsTier::Full {
+        raw.extend(extra_tools());
+    }
+    if opts.allow_attach {
+        raw.push(attach_tool());
+    }
+    let mut out: Vec<Value> = raw.into_iter().map(annotate).map(with_observe).collect();
     if crate::mcp_mrtr::fixtures_enabled() {
         out.extend(crate::mcp_mrtr::fixture_tools());
     }
     out
+}
+
+/// 当前档位下注册的工具名（验收/`mcp --list` 用）。
+pub fn tool_names(opts: &McpOptions) -> Vec<String> {
+    tools(opts)
+        .iter()
+        .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect()
 }
 
 /// `prompts/list` 的返回（默认空；夹具开关打开时带一个 conformance 提示词）。
@@ -447,14 +573,19 @@ pub fn discover_result() -> Value {
 }
 
 /// `mcp --list`：列出工具（JSON 或人类可读）。
-pub fn print_tools(json_out: bool) {
-    let tools = tools();
+pub fn print_tools(opts: &McpOptions, json_out: bool) {
+    let tools = tools(opts);
     if json_out {
         let body = json!({"ok": true, "count": tools.len(), "tools": tools});
         println!("{}", serde_json::to_string(&body).unwrap_or_default());
         return;
     }
-    println!("reticle MCP tools（{} 个）", tools.len());
+    println!(
+        "reticle MCP tools（{} 个；tools={} allow_attach={}）",
+        tools.len(),
+        opts.tools.as_str(),
+        opts.allow_attach
+    );
     for tool in &tools {
         let name = tool["name"].as_str().unwrap_or("?");
         let required = tool["inputSchema"]["required"]
@@ -481,12 +612,45 @@ pub fn print_tools(json_out: bool) {
 
 /// `mcp --validate`：用 jsonschema 校验每个工具的 inputSchema，并核对名字清单。
 pub fn validate_tools() -> Result<u8> {
-    let tools = tools();
     let mut failures = 0usize;
-    if tools.len() != TOOL_NAMES.len() {
-        eprintln!("工具数量 {} != {}", tools.len(), TOOL_NAMES.len());
-        failures += 1;
+    // 三档：core 20 / full 24 / full + --allow-attach 25。
+    let tiers = [
+        (ToolsTier::Core, false, TOOL_NAMES.len()),
+        (
+            ToolsTier::Full,
+            false,
+            TOOL_NAMES.len() + FULL_TOOL_NAMES.len(),
+        ),
+        (
+            ToolsTier::Full,
+            true,
+            TOOL_NAMES.len() + FULL_TOOL_NAMES.len() + 1,
+        ),
+    ];
+    for (tier, attach, want) in tiers {
+        let opts = McpOptions {
+            tools: tier,
+            allow_attach: attach,
+        };
+        let names = tool_names(&opts);
+        if names.len() != want {
+            eprintln!(
+                "[FAIL] tools={} allow_attach={attach}: 工具数量 {} != {want}",
+                tier.as_str(),
+                names.len()
+            );
+            failures += 1;
+        } else {
+            println!(
+                "[PASS] tools={} allow_attach={attach}: {want} 个工具",
+                tier.as_str()
+            );
+        }
     }
+    let tools = tools(&McpOptions {
+        tools: ToolsTier::Full,
+        allow_attach: true,
+    });
     for expected in TOOL_NAMES {
         if !tools.iter().any(|t| t["name"] == expected) {
             eprintln!("缺少工具: {expected}");
@@ -508,7 +672,7 @@ pub fn validate_tools() -> Result<u8> {
         println!(
             "结果: {}/{} 工具 schema 通过 jsonschema 校验",
             tools.len(),
-            TOOL_NAMES.len()
+            tools.len()
         );
         Ok(0)
     } else {
@@ -524,16 +688,18 @@ pub(crate) struct McpState {
     space: String,
     policy: Policy,
     pool: Arc<SessionPool>,
+    opts: McpOptions,
 }
 
 impl McpState {
-    fn new(space: String, launch: LaunchOptions, policy: Policy) -> Arc<Self> {
+    fn new(space: String, launch: LaunchOptions, policy: Policy, opts: McpOptions) -> Arc<Self> {
         let pool = SessionPool::new(launch);
         pool.spawn_sweeper();
         Arc::new(Self {
             space,
             policy,
             pool,
+            opts,
         })
     }
 }
@@ -556,8 +722,13 @@ async fn write_json(out: &Arc<tokio::sync::Mutex<tokio::io::Stdout>>, value: &Va
 ///
 /// 并发模型：每个带 id 的请求 `tokio::spawn` 一个任务，响应经同一把 stdout 锁
 /// 串行写出；`notifications/cancelled` 会 abort 对应任务并回 `-32800`。
-pub async fn serve(space: String, launch: LaunchOptions, policy: Policy) -> Result<u8> {
-    let state = McpState::new(space, launch, policy);
+pub async fn serve(
+    space: String,
+    launch: LaunchOptions,
+    policy: Policy,
+    opts: McpOptions,
+) -> Result<u8> {
+    let state = McpState::new(space, launch, policy, opts);
     tracing::info!(space = %state.space, "MCP server 就绪（stdio）");
     let out: Arc<tokio::sync::Mutex<tokio::io::Stdout>> =
         Arc::new(tokio::sync::Mutex::new(tokio::io::stdout()));
@@ -612,7 +783,7 @@ pub async fn serve(space: String, launch: LaunchOptions, policy: Policy) -> Resu
         };
 
         // 不需要会话的快方法：就地返回。
-        if let Some(response) = fast_response(&method, &request, &id) {
+        if let Some(response) = fast_response(&state, &method, &request, &id) {
             write_json(&out, &response).await?;
             continue;
         }
@@ -633,7 +804,7 @@ pub async fn serve(space: String, launch: LaunchOptions, policy: Policy) -> Resu
 }
 
 /// 不碰浏览器的协议方法（initialize / 列表 / 资源 / skills）。
-fn fast_response(method: &str, request: &Value, id: &Value) -> Option<Value> {
+fn fast_response(st: &McpState, method: &str, request: &Value, id: &Value) -> Option<Value> {
     // tools/call 要走会话池（异步 + 可取消），不在这里就地处理。
     if method == "tools/call" {
         return None;
@@ -661,7 +832,7 @@ fn fast_response(method: &str, request: &Value, id: &Value) -> Option<Value> {
         "tools/list" => rpc_ok(
             id,
             json!({
-                "tools": tools(),
+                "tools": tools(&st.opts),
                 "resultType": "complete",
                 "cacheScope": "public",
                 "ttlMs": 60_000,
@@ -937,6 +1108,8 @@ async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) -> Value {
     let space = arg_str(&args, "space").unwrap_or(&st.space).to_string();
     let policy = st.policy.clone();
     let approval = approval_of(&args);
+    let since = reticle_core::events::now_ms();
+    let want_observe = arg_bool(&args, "observe");
 
     // click / dblclick：Deny 时先过 MRTR/危险闸门；Auto/Gui 直接交给 cmd 层。
     let mut effective = approval;
@@ -957,6 +1130,10 @@ async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) -> Value {
     let result: Result<Value> = match name {
         // 全机 Space 概览：不需要目标 Space 存活，也不该占一条会话。
         "spaces" => Ok(reticle_core::space::spaces_overview().await),
+        "tab" => tab_tool(st, &space, &policy, effective, &args).await,
+        "observe_query" => observe_query_tool(&space, &args),
+        "webmcp" => webmcp_tool(st, &space, &args).await,
+        "connect" => connect_tool(st, &space, &args).await,
         "snapshot" => snapshot_tool(st, &space, &policy, effective, &args).await,
         "screenshot" => screenshot_tool(st, &space, &args).await,
         _ => match op_from_tool(name, &args) {
@@ -972,6 +1149,11 @@ async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) -> Value {
 
     match result {
         Ok(mut value) => {
+            if want_observe {
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("observe".to_string(), observe_summary(&space, since));
+                }
+            }
             // 截图：把 base64 从文本 JSON 里摘出来，单独作为 image 内容返回。
             let image = value
                 .as_object_mut()
@@ -996,6 +1178,170 @@ async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) -> Value {
     }
 }
 
+/// `tab` 工具：统一走 `Op::Tab`（与 CLI 同一份实现）。
+async fn tab_tool(
+    st: &McpState,
+    space: &str,
+    policy: &Policy,
+    approval: Approval,
+    args: &Value,
+) -> Result<Value> {
+    let op = CmdOp::Tab {
+        action: arg_str(args, "action").unwrap_or("list").to_string(),
+        target: arg_str(args, "target").map(str::to_string),
+        url: arg_str(args, "url").map(str::to_string),
+    };
+    st.pool
+        .exec(space, policy, approval, op)
+        .await
+        .map(|reply| reply.json)
+}
+
+/// `observe_query`：network / console / errors 三合一。
+fn observe_query_tool(space: &str, args: &Value) -> Result<Value> {
+    let kind = arg_str(args, "kind").unwrap_or("network").to_string();
+    let wanted = match kind.as_str() {
+        "network" => Some("network"),
+        "console" => Some("console"),
+        "errors" | "error" => Some("error"),
+        _ => None,
+    };
+    if wanted.is_none() {
+        return Err(AbError::BadArg(format!(
+            "observe_query 的 kind 只支持 network / console / errors，收到: {kind}"
+        )));
+    }
+    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+    let failed_only = arg_bool(args, "failed_only");
+    let level = arg_str(args, "level");
+    let clear = arg_bool(args, "clear");
+    let events = reticle_core::events::read(space, wanted, reticle_core::events::CAP)
+        .map_err(|e| AbError::other(format!("读取事件失败: {e}")))?;
+    let mut items: Vec<Value> = events
+        .into_iter()
+        .filter(|e| {
+            if failed_only && kind == "network" {
+                e.get("error").is_some()
+                    || e.get("status")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|s| s >= 400)
+            } else {
+                true
+            }
+        })
+        .filter(|e| match level {
+            Some(want) => e.get("level").and_then(Value::as_str) == Some(want),
+            None => true,
+        })
+        .collect();
+    let total = items.len();
+    if items.len() > limit {
+        items = items.split_off(items.len() - limit);
+    }
+    if clear {
+        let _ = reticle_core::events::clear(space);
+    }
+    Ok(json!({
+        "ok": true,
+        "space": space,
+        "kind": kind,
+        "count": items.len(),
+        "total": total,
+        "cleared": clear,
+        "events": items,
+    }))
+}
+
+/// `webmcp`：list / invoke（与 CLI `webmcp` 同一份实现；invoke 走危险词闸门）。
+async fn webmcp_tool(st: &McpState, space: &str, args: &Value) -> Result<Value> {
+    let ctx = reticle_core::agent::Ctx::new(
+        space.to_string(),
+        st.pool.launch().clone(),
+        st.policy.clone(),
+    );
+    match arg_str(args, "action").unwrap_or("list") {
+        "list" => reticle_core::webmcp::list(&ctx).await,
+        "invoke" => {
+            let name = arg_str(args, "name")
+                .ok_or_else(|| AbError::BadArg("webmcp invoke 需要 name".to_string()))?;
+            let payload = args.get("args").cloned().unwrap_or_else(|| json!({}));
+            let allow_cross = arg_bool(args, "allow_cross_origin");
+            let approval = if arg_bool(args, "approve") {
+                Approval::Auto
+            } else {
+                Approval::Deny
+            };
+            reticle_core::webmcp::invoke(&ctx, name, &payload, allow_cross, approval).await
+        }
+        other => Err(AbError::BadArg(format!(
+            "webmcp 的 action 只支持 list / invoke，收到: {other}"
+        ))),
+    }
+}
+
+/// `connect`：接管已运行的浏览器（只有 `--allow-attach` 时才会注册到这个表里）。
+async fn connect_tool(st: &McpState, space: &str, args: &Value) -> Result<Value> {
+    if !st.opts.allow_attach {
+        return Err(AbError::Policy(
+            "connect 未启用：启动 MCP 时加 --allow-attach 才会注册这个工具".to_string(),
+        ));
+    }
+    let spec = if arg_bool(args, "auto") {
+        reticle_core::attach::AttachSpec::Auto {
+            user_data_dir: None,
+        }
+    } else {
+        let target = arg_str(args, "target").ok_or_else(|| {
+            AbError::BadArg("connect 需要 target（端口 9222 / host:port / ws://…）".to_string())
+        })?;
+        reticle_core::attach::AttachSpec::Explicit(target.to_string())
+    };
+    let opts = reticle_core::attach::AttachOptions {
+        pin_tab: arg_str(args, "pin_tab").map(str::to_string),
+        consent_timeout: None,
+    };
+    let report = reticle_core::attach::attach_space(space, &spec, &opts).await?;
+    Ok(report.to_json())
+}
+
+/// `observe: true` 时附带的观测摘要（自本次调用开始计数）。
+fn observe_summary(space: &str, since_ms: u64) -> Value {
+    let events =
+        reticle_core::events::read(space, None, reticle_core::events::CAP).unwrap_or_default();
+    let mut network_failed = 0u64;
+    let mut console_errors = 0u64;
+    let mut page_errors = 0u64;
+    for e in &events {
+        if e.get("ts").and_then(Value::as_u64).unwrap_or(0) < since_ms {
+            continue;
+        }
+        match e.get("kind").and_then(Value::as_str).unwrap_or("") {
+            "network" => {
+                if e.get("error").is_some()
+                    || e.get("status")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|s| s >= 400)
+                {
+                    network_failed += 1;
+                }
+            }
+            "console" => {
+                if e.get("level").and_then(Value::as_str) == Some("error") {
+                    console_errors += 1;
+                }
+            }
+            "error" => page_errors += 1,
+            _ => {}
+        }
+    }
+    json!({
+        "since_ms": since_ms,
+        "network_failed": network_failed,
+        "console_errors": console_errors,
+        "page_errors": page_errors,
+    })
+}
+
 /// 取一个必填字符串参数。
 fn req_str(args: &Value, key: &str, tool: &str) -> Result<String> {
     arg_str(args, key)
@@ -1014,6 +1360,9 @@ fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
             format: arg_str(args, "format").unwrap_or("text").to_string(),
             scope: arg_str(args, "scope").unwrap_or("page").to_string(),
             diff,
+            raw_clickable: arg_bool(args, "raw_clickable"),
+            root: arg_str(args, "root").map(str::to_string),
+            no_closed_shadow: arg_bool(args, "no_closed_shadow"),
         },
         "click" => CmdOp::Click {
             target: req_str(args, "target", "click")?,
@@ -1052,6 +1401,13 @@ fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
             method: req_str(args, "method", "cdp_raw")?,
             params: args.get("params").cloned().unwrap_or_else(|| json!({})),
             browser: matches!(arg_str(args, "session"), Some("browser")),
+        },
+        "highlight" => CmdOp::Highlight {
+            target: req_str(args, "target", "highlight")?,
+            duration_ms: args
+                .get("duration_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(1200),
         },
         "hover" => CmdOp::Hover {
             target: req_str(args, "target", "hover")?,
@@ -1138,6 +1494,9 @@ async fn snapshot_tool(
         format: format.clone(),
         scope: arg_str(args, "scope").unwrap_or("page").to_string(),
         diff: arg_bool(args, "diff"),
+        raw_clickable: arg_bool(args, "raw_clickable"),
+        root: arg_str(args, "root").map(str::to_string),
+        no_closed_shadow: arg_bool(args, "no_closed_shadow"),
     };
     let reply = st.pool.exec(space, policy, approval, op).await?;
     if format.eq_ignore_ascii_case("json") {
@@ -1195,9 +1554,10 @@ pub async fn serve_http(
     policy: Policy,
     port: u16,
     token: Option<String>,
+    opts: McpOptions,
 ) -> Result<u8> {
     let state = Arc::new(HttpState {
-        mcp: McpState::new(space, launch, policy),
+        mcp: McpState::new(space, launch, policy, opts),
         token,
     });
     let app = Router::new()
@@ -1334,7 +1694,7 @@ async fn http_mcp(
         "tools/list" => rpc_ok(
             id,
             json!({
-                "tools": tools(),
+                "tools": tools(&st.mcp.opts),
                 "resultType": "complete",
                 "cacheScope": "public",
                 "ttlMs": 60_000,
@@ -1544,8 +1904,8 @@ mod protocol_tests {
 
     #[test]
     fn every_tool_has_annotations_and_output_schema() {
-        let list = tools();
-        assert_eq!(list.len(), TOOL_NAMES.len());
+        let list = tools(&McpOptions::default());
+        assert_eq!(list.len(), TOOL_NAMES.len() + FULL_TOOL_NAMES.len());
         for tool in &list {
             let name = tool["name"].as_str().unwrap_or("?");
             assert!(
@@ -1566,7 +1926,7 @@ mod protocol_tests {
 
     #[test]
     fn read_only_flags_match_expectations() {
-        let list = tools();
+        let list = tools(&McpOptions::default());
         let get = |n: &str| {
             list.iter()
                 .find(|t| t["name"] == n)

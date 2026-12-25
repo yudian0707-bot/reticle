@@ -43,8 +43,8 @@ for f in "$FIX"/iw/*.html; do
   H="$WORK/home-$p"; mkdir -p "$H"
   export RETICLE_HOME="$(cygpath -m "$H" 2>/dev/null || echo "$H")"
   "$BIN" --space iw --headless open "http://127.0.0.1:$PORT/iw/$p.html" >/dev/null 2>&1
-  "$BIN" --space iw snapshot 2>/dev/null | norm > "$WORK/$p.1.txt"
-  "$BIN" --space iw snapshot 2>/dev/null | norm > "$WORK/$p.2.txt"
+  "$BIN" --space iw snapshot --raw-clickable 2>/dev/null | norm > "$WORK/$p.1.txt"
+  "$BIN" --space iw snapshot --raw-clickable 2>/dev/null | norm > "$WORK/$p.2.txt"
   "$BIN" --space iw space close iw >/dev/null 2>&1
   if [ ! -s "$WORK/$p.1.txt" ]; then bad "$p snapshot empty (open/snapshot failed?)"; continue; fi
   if diff -q "$WORK/$p.1.txt" "$WORK/$p.2.txt" >/dev/null; then ok "$p 同一文档两次 snapshot 一致"; else bad "$p 同一文档两次 snapshot 不一致"; fi
