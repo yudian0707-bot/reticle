@@ -1073,8 +1073,12 @@ async fn exec_open(
         },
         settle.describe()
     );
+    let ready_timed_out = session.client.ready_timed_out();
     for msg in &messages {
         human.push_str(&format!("\n注意: {msg}"));
+    }
+    if ready_timed_out {
+        human.push_str("\n注意: 页面 readyState 等待超时（ready_timed_out），内容可能仍在加载");
     }
     Ok(Reply {
         json: json!({
@@ -1085,6 +1089,7 @@ async fn exec_open(
             "kernel": kernel,
             "settle": settle.to_json(),
             "notices": notices.to_json(),
+            "ready_timed_out": ready_timed_out,
         }),
         human,
         raw: None,
@@ -1213,7 +1218,15 @@ async fn exec_wait_for(
     let started = Instant::now();
     let timeout = Duration::from_millis(timeout_ms);
     let deadline = started + timeout;
+    let mut last_touch = Instant::now();
+    // 保活间隔：最多 5s，且不超过 TTL 的一半（RETICLE_TTL_SECS=5 时每 2.5s 刷一次）。
+    let keepalive = Duration::from_secs(5).min(crate::reaper::ttl_from_env() / 2);
     loop {
+        // 长时间轮询时保活：RETICLE_TTL_SECS 很小时 reaper 会把正在 wait-for 的内核杀掉。
+        if last_touch.elapsed() >= keepalive {
+            session.touch()?;
+            last_touch = Instant::now();
+        }
         let expr = match &target {
             super::WaitTarget::Selector(sel) => format!(
                 "!!document.querySelector({})",
@@ -1233,12 +1246,30 @@ async fn exec_wait_for(
                 serde_json::to_string(substr).unwrap_or_else(|_| "\"\"".to_string())
             ),
         };
-        let found = session
-            .client
-            .evaluate(&expr)
-            .await?
-            .as_bool()
-            .unwrap_or(false);
+        // 用户 fn 跑主世界（例外，语义与 `reticle evaluate` 一致）；selector/text/url
+        // 只用标准 DOM API，走引擎 isolated world，不受页面主世界投毒影响。
+        // 单次求值最多占 min(剩余时间, 1s)：页面 JS 死循环时也能按时以超时（退出码 4）返回。
+        let budget = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_secs(1));
+        let evaluated: Option<crate::error::Result<Value>> =
+            match tokio::time::timeout(budget, async {
+                if matches!(&target, super::WaitTarget::Function(_)) {
+                    session.client.evaluate(&expr).await
+                } else {
+                    session.client.evaluate_isolated(&expr).await
+                }
+            })
+            .await
+            {
+                Ok(result) => Some(result),
+                Err(_) => None,
+            };
+        let found = match evaluated {
+            Some(Ok(value)) => value.as_bool().unwrap_or(false),
+            Some(Err(e)) => return Err(e),
+            None => false,
+        };
         if found {
             let waited_ms = started.elapsed().as_millis() as u64;
             session.touch()?;

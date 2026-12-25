@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>iw · 引擎依赖投毒</title></head>
+<body>
+  <h1>投毒回归页</h1>
+  <button id="btn" onclick="document.getElementById('out').textContent='clicked'">投毒页按钮</button>
+  <p id="out">idle</p>
+  <div style="height: 5000px"></div>
+  <script>
+    // 把引擎可能依赖的主世界全局全部打掉（页面自己的合法行为，引擎不该受影响）
+    window.MutationObserver = null;
+    window.requestAnimationFrame = null;
+    window.scrollTo = () => {};
+    // 页面伪造引擎全局：不可枚举，这样 Object.keys(window) 的 __ab 过滤断言仍为 []
+    Object.defineProperty(window, "__ab", {
+      value: { fake: true },
+      writable: true,
+      configurable: true,
+      enumerable: false
+    });
+    // 稍后出现的目标，给 wait-for --selector 用
+    setTimeout(function () {
+      var el = document.createElement("p");
+      el.id = "later";
+      el.textContent = "迟到元素";
+      document.body.appendChild(el);
+    }, 1500);
+  </script>
+</body>
+</html>

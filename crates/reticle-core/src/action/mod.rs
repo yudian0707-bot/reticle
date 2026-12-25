@@ -790,7 +790,7 @@ async fn settle(client: &CdpClient, before_url: &str) {
       requestAnimationFrame(() => setTimeout(finish, 0));
       setTimeout(finish, 120);
     })"#;
-    match client.evaluate(SETTLE_PROBE_JS).await {
+    match client.evaluate_isolated(SETTLE_PROBE_JS).await {
         Ok(v) => {
             let href = v.get("href").and_then(Value::as_str).unwrap_or_default();
             let ready = v.get("ready").and_then(Value::as_str).unwrap_or_default();
@@ -1855,7 +1855,7 @@ pub struct ScrollOutcome {
 /// 滚动页面。
 pub async fn scroll(client: &CdpClient, spec: ScrollSpec) -> Result<ScrollOutcome> {
     let viewport_hint = client
-        .evaluate("Number(window.innerHeight || 0)")
+        .evaluate_isolated("Number(window.innerHeight || 0)")
         .await
         .ok()
         .and_then(|v| v.as_f64())
@@ -1871,7 +1871,7 @@ pub async fn scroll(client: &CdpClient, spec: ScrollSpec) -> Result<ScrollOutcom
                 _ => spec.amount(viewport_hint).to_string(),
             },
         );
-    let value = client.evaluate(&js).await?;
+    let value = client.evaluate_isolated(&js).await?;
     let before = value.get("before").and_then(Value::as_f64).unwrap_or(0.0);
     let after = value.get("after").and_then(Value::as_f64).unwrap_or(0.0);
     let max = value.get("max").and_then(Value::as_f64).unwrap_or(0.0);
@@ -1907,7 +1907,7 @@ pub async fn scroll(client: &CdpClient, spec: ScrollSpec) -> Result<ScrollOutcom
     }
 
     let final_pos = client
-        .evaluate("Number(window.scrollY || (document.scrollingElement && document.scrollingElement.scrollTop) || 0)")
+        .evaluate_isolated("Number(window.scrollY || (document.scrollingElement && document.scrollingElement.scrollTop) || 0)")
         .await
         .ok()
         .and_then(|v| v.as_f64())
