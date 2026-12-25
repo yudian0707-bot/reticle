@@ -27,7 +27,11 @@ const NAVIGATE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_mill
 /// `ERR_NAME_NOT_RESOLVED`、`ERR_CONNECTION_REFUSED` 与内核错误页这类确定性失败
 /// 重试只会白等一轮超时，不重试。
 fn is_transient_navigate_error(message: &str) -> bool {
-    const NEEDLES: [&str; 3] = ["ERR_ABORTED", "ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED"];
+    const NEEDLES: [&str; 3] = [
+        "ERR_ABORTED",
+        "ERR_CONNECTION_RESET",
+        "ERR_CONNECTION_CLOSED",
+    ];
     NEEDLES.iter().any(|n| message.contains(n))
 }
 
@@ -119,7 +123,7 @@ impl CdpClient {
                 target_id: String::new(),
                 ws_url: ws_url.to_string(),
                 isolated_ctx: std::sync::Mutex::new(None),
-            ready_timed_out: AtomicBool::new(false),
+                ready_timed_out: AtomicBool::new(false),
             },
             issued,
         ))
@@ -547,7 +551,9 @@ mod tests {
 
     #[test]
     fn only_transient_navigate_errors_are_retried() {
-        assert!(is_transient_navigate_error("导航到 x 失败: net::ERR_ABORTED"));
+        assert!(is_transient_navigate_error(
+            "导航到 x 失败: net::ERR_ABORTED"
+        ));
         assert!(is_transient_navigate_error("net::ERR_CONNECTION_RESET"));
         assert!(!is_transient_navigate_error("net::ERR_NAME_NOT_RESOLVED"));
         assert!(!is_transient_navigate_error("net::ERR_CONNECTION_REFUSED"));

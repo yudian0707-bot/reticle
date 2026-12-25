@@ -1728,7 +1728,8 @@ async fn webmcp_cmd(ctx: &Ctx, action: WebmcpAction) -> Result<u8> {
             };
             let actx = agent::Ctx::new(ctx.space.clone(), ctx.launch.clone(), ctx.policy.clone());
             let value =
-                reticle_core::webmcp::invoke(&actx, &name, &args, allow_cross_origin, ctx.approve).await?;
+                reticle_core::webmcp::invoke(&actx, &name, &args, allow_cross_origin, ctx.approve)
+                    .await?;
             let human = serde_json::to_string(&value).unwrap_or_default();
             ctx.emit(value, human);
             Ok(0)
@@ -2722,7 +2723,9 @@ mod network_filter_tests {
 
     #[test]
     fn real_errors_and_4xx_still_failed() {
-        assert!(network_is_failed(&json!({"error": "net::ERR_NAME_NOT_RESOLVED"})));
+        assert!(network_is_failed(
+            &json!({"error": "net::ERR_NAME_NOT_RESOLVED"})
+        ));
         assert!(network_is_failed(&json!({"status": 500})));
         assert!(network_is_failed(&json!({"status": 404})));
         assert!(!network_is_failed(&json!({"status": 200})));

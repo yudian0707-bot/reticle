@@ -115,7 +115,10 @@ pub async fn capture_children(client: &CdpClient, base_seed: u64) -> Vec<FrameCa
 /// 这是 iframe 行 ↔ 子 frame 的**权威**对应关系：不再按 `src`/URL 或顺序猜。
 /// 取不到的槽位给空串，由上层退回 URL/顺序匹配。
 pub async fn iframe_frame_ids(client: &CdpClient) -> Vec<String> {
-    let Ok(doc) = client.page_call("DOM.getDocument", json!({ "depth": 0 })).await else {
+    let Ok(doc) = client
+        .page_call("DOM.getDocument", json!({ "depth": 0 }))
+        .await
+    else {
         return Vec::new();
     };
     let Some(root) = doc.pointer("/root/nodeId").and_then(Value::as_i64) else {

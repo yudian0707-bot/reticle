@@ -24,11 +24,9 @@ use crate::agent::Ctx;
 use crate::error::{AbError, Result};
 
 /// 页面是否提供 WebMCP（新旧两种入口任一存在即算）。
-pub const PROBE_JS: &str =
-    r#"(() => { const tm = window.toolManager || document.modelContext; return !!(tm && tm.getTools); })()"#;
+pub const PROBE_JS: &str = r#"(() => { const tm = window.toolManager || document.modelContext; return !!(tm && tm.getTools); })()"#;
 
-const NO_API: &str =
-    "WebMCP 不可用：启动内核时加 --chrome-arg=--enable-features=WebMCP";
+const NO_API: &str = "WebMCP 不可用：启动内核时加 --chrome-arg=--enable-features=WebMCP";
 
 /// 危险词（与 click 的闸门同一套词表口径）。
 const DANGEROUS: &[&str] = &[
@@ -213,7 +211,10 @@ mod tests {
     #[test]
     fn dangerous_word_matches_name_and_args() {
         assert_eq!(dangerous_word("pay_now", &json!({})), Some("pay"));
-        assert_eq!(dangerous_word("add", &json!({"title": "删除订单"})), Some("删除"));
+        assert_eq!(
+            dangerous_word("add", &json!({"title": "删除订单"})),
+            Some("删除")
+        );
         assert_eq!(dangerous_word("add", &json!({"a": 1, "b": 2})), None);
     }
 }
