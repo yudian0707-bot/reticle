@@ -25,9 +25,11 @@ All notable changes to this project are documented here.
 - `webmcp invoke` 补安全闸门：工具名/参数命中危险词（付款/删除…）需 `--approve true`（否则退出码 5）；配置 allowlist 时工具来源 origin 也要在白名单里。
 - `tests/webmcp.sh` 5 → **11** 项（新形态 list/invoke/字符串结果、危险词拒绝与放行）。
 
-### Pending — A 支线（MCP 连接池 / 去双实现 / serve dialog）
+### Partial — A 支线（MCP 连接池 / 去双实现 / serve dialog）
 
-- `SessionPool` 抽到 `reticle-core` 供 serve / MCP stdio / MCP http 共用；MCP stdio 并发化 + `notifications/cancelled`；删 `agent/mod.rs` 双实现（修 MCP `spaces` 字段、iframe refs、`approve:"gui"`、`click --json` 的 `danger`）；serve `dialog` 不抢 Space 互斥锁。
+已修（`ee68c4d`）：MCP `spaces` 补齐 `mode / attached / pinned / idle_ms / uptime / idle`（对齐 CLI `space list --json`）；`click --json` 带上 `danger` / `danger_reason`；MCP `approve:"gui"` 真正透传 `Approval::Gui`（不再被当拒绝）；`exec_op` 去掉 `cmd::exec` 之外多余的 `guard_after`（省一次 `location.href` 往返）。
+
+**仍未做**：`SessionPool` 抽到 `reticle-core` 供 serve / MCP stdio / MCP http 共用；MCP stdio 并发化 + `notifications/cancelled`；删 `agent/mod.rs` 双实现（iframe refs 分发也在其中）；serve `dialog` 不抢 Space 互斥锁。
 
 ## 0.5.0 — 2026-12-24
 
