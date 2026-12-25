@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>fp</title></head>
+<body>
+<pre id="out">pending</pre>
+<script>
+(async function () {
+  var out = {};
+  out.webdriver = navigator.webdriver;
+  out.webdriver_type = typeof navigator.webdriver;
+  out.languages = navigator.languages;
+  out.language = navigator.language;
+  out.plugins = navigator.plugins.length;
+  out.mimeTypes = navigator.mimeTypes.length;
+  out.chrome = typeof window.chrome + (window.chrome && window.chrome.runtime ? "+runtime" : "");
+  out.ua = navigator.userAgent;
+  out.platform = navigator.platform;
+  out.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  out.tzOff = new Date().getTimezoneOffset();
+  out.locale = Intl.DateTimeFormat().resolvedOptions().locale;
+  out.hw = navigator.hardwareConcurrency;
+  out.perm = (typeof Notification !== "undefined") ? Notification.permission : "n/a";
+  try {
+    var st = await navigator.permissions.query({ name: "notifications" });
+    out.permQuery = st.state;
+  } catch (e) { out.permQuery = "err:" + e.name; }
+  out.outer = [window.outerWidth, window.outerHeight];
+  out.inner = [window.innerWidth, window.innerHeight];
+  out.stealthFlag = !!window.__abStealth;
+  out.abKeys = Object.keys(window).filter(function (k) { return k.indexOf("__ab") === 0; });
+  try {
+    var c = document.createElement("canvas");
+    var g = c.getContext("webgl");
+    var e = g && g.getExtension("WEBGL_debug_renderer_info");
+    out.gl = g ? (e ? g.getParameter(e.UNMASKED_VENDOR_WEBGL) + " | " + g.getParameter(e.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.VENDOR)) : "no-webgl";
+  } catch (x) { out.gl = "err"; }
+  out.cdc = Object.keys(window).filter(function (k) { return k.indexOf("cdc_") === 0; }).length;
+  document.getElementById("out").textContent = "FPJSON:" + JSON.stringify(out);
+})();
+</script>
+</body></html>

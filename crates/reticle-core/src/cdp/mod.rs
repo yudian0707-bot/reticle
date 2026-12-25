@@ -7,6 +7,7 @@ pub mod protocol;
 pub mod transport;
 
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::{AbError, Result};
 use protocol::{TargetInfo, VersionInfo};
@@ -19,6 +20,16 @@ const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 const NAVIGATE_ATTEMPTS: u32 = 2;
 /// 两次导航尝试之间的间隔。
 const NAVIGATE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// 这个导航错误是不是瞬时错误（只有瞬时错误才值得重试一次）。
+///
+/// `ERR_ABORTED`（内核刚启动 / 与另一个实例抢启动时第一次导航被打断）是典型；
+/// `ERR_NAME_NOT_RESOLVED`、`ERR_CONNECTION_REFUSED` 与内核错误页这类确定性失败
+/// 重试只会白等一轮超时，不重试。
+fn is_transient_navigate_error(message: &str) -> bool {
+    const NEEDLES: [&str; 3] = ["ERR_ABORTED", "ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED"];
+    NEEDLES.iter().any(|n| message.contains(n))
+}
 
 /// 内置页 / 扩展页（`edge://`、`chrome-extension://` 等）：不是我们打开的网页。
 fn is_internal_page(url: &str) -> bool {
@@ -63,6 +74,8 @@ pub struct CdpClient {
     /// 引擎 isolated world 的缓存：`(frameId, executionContextId)`。
     /// 文档导航后 contextId 失效，`evaluate_isolated` 捕获到对应错误时清掉重建。
     isolated_ctx: std::sync::Mutex<Option<(String, i64)>>,
+    /// 最近一次导航里 `wait_ready` 是否超时（给 `open` 报告透出 `ready_timed_out`）。
+    ready_timed_out: AtomicBool,
 }
 
 impl CdpClient {
@@ -75,6 +88,7 @@ impl CdpClient {
             target_id: String::new(),
             ws_url: ws_url.to_string(),
             isolated_ctx: std::sync::Mutex::new(None),
+            ready_timed_out: AtomicBool::new(false),
         })
     }
 
@@ -105,6 +119,7 @@ impl CdpClient {
                 target_id: String::new(),
                 ws_url: ws_url.to_string(),
                 isolated_ctx: std::sync::Mutex::new(None),
+            ready_timed_out: AtomicBool::new(false),
             },
             issued,
         ))
@@ -220,6 +235,21 @@ impl CdpClient {
         if bring_to_front {
             // 让受控 tab 处于前台，保证截图与输入稳定。
             let _ = self.page_call("Page.bringToFront", Value::Null).await;
+        }
+        // 协议层去 headless 标记：内核自报 HeadlessChrome UA 时，用
+        // Emulation.setUserAgentOverride 换成同版本 Chrome UA（不写 JS 猴补丁）。
+        if let Ok(version) = self.browser_call("Browser.getVersion", Value::Null).await {
+            if let Some(ua) = version.get("userAgent").and_then(Value::as_str) {
+                if ua.contains("HeadlessChrome") {
+                    let cleaned = ua.replace("HeadlessChrome", "Chrome");
+                    let _ = self
+                        .page_call(
+                            "Emulation.setUserAgentOverride",
+                            json!({ "userAgent": cleaned }),
+                        )
+                        .await;
+                }
+            }
         }
 
         tracing::debug!(target_id = %self.target_id, session_id = %self.session_id, bring_to_front, "已 attach page target");
@@ -410,25 +440,32 @@ impl CdpClient {
 
     /// 导航到 `url`，等页面就绪，并确认内核没有渲染「错误页」。
     ///
-    /// 失败会重试一次：内核刚启动时（或与另一个实例抢启动时）第一次导航很容易被
-    /// 打断（`net::ERR_ABORTED` 之类），表现出来就是「open 退出码 1、随后 title
-    /// 读到的是 URL 原文」——那是内核的 neterror 页把 `document.title` 设成了 URL，
-    /// 不是页面标题。重试一次能把这一类瞬时失败消掉，也避免把错误页当成成功。
+    /// 只对瞬时错误（`ERR_ABORTED` 等）重试一次；`ERR_NAME_NOT_RESOLVED` 与内核
+    /// 错误页这类确定性失败不重试（省掉一整轮 20s+ 的就绪超时）。
     pub async fn navigate(&self, url: &str) -> Result<()> {
+        self.ready_timed_out.store(false, Ordering::Relaxed);
         let mut last = None;
         for attempt in 1..=NAVIGATE_ATTEMPTS {
             match self.navigate_once(url).await {
                 Ok(()) => return Ok(()),
                 Err(e) => {
-                    tracing::warn!(attempt, url, error = %e, "导航失败");
-                    if attempt < NAVIGATE_ATTEMPTS {
+                    let transient = is_transient_navigate_error(&e.to_string());
+                    tracing::warn!(attempt, url, error = %e, transient, "导航失败");
+                    if attempt < NAVIGATE_ATTEMPTS && transient {
                         tokio::time::sleep(NAVIGATE_RETRY_DELAY).await;
+                        last = Some(e);
+                        continue;
                     }
-                    last = Some(e);
+                    return Err(e);
                 }
             }
         }
         Err(last.unwrap_or_else(|| AbError::cdp(format!("导航到 {url} 失败"))))
+    }
+
+    /// 最近一次导航里 `wait_ready` 是否超时（`open` 报告透出 `ready_timed_out`）。
+    pub fn ready_timed_out(&self) -> bool {
+        self.ready_timed_out.load(Ordering::Relaxed)
     }
 
     /// 单次导航：`Page.navigate` → 等就绪 → 检查是否落在内核错误页。
@@ -448,7 +485,7 @@ impl CdpClient {
     /// 请求的 URL 原文，`snapshot` 也只能拿到「重新加载」按钮。
     async fn reject_error_page(&self, url: &str) -> Result<()> {
         let probe = self
-            .evaluate(
+            .evaluate_isolated(
                 "(() => ({ \
                    err: !!document.querySelector('#main-frame-error'), \
                    title: String(document.title || ''), \
@@ -469,12 +506,13 @@ impl CdpClient {
     pub async fn wait_ready(&self) -> Result<()> {
         let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
         loop {
-            match self.evaluate("document.readyState").await {
+            match self.evaluate_isolated("document.readyState").await {
                 Ok(Value::String(state)) if state == "complete" => return Ok(()),
                 Ok(_) => {}
                 Err(e) => tracing::debug!("就绪轮询中: {e}"),
             }
             if tokio::time::Instant::now() >= deadline {
+                self.ready_timed_out.store(true, Ordering::Relaxed);
                 tracing::warn!("页面 readyState 未在超时内变为 complete，继续执行");
                 return Ok(());
             }
@@ -485,7 +523,7 @@ impl CdpClient {
     /// 当前页面 url / title。
     pub async fn current_url(&self) -> Result<String> {
         Ok(self
-            .evaluate("location.href")
+            .evaluate_isolated("location.href")
             .await?
             .as_str()
             .unwrap_or_default()
@@ -495,10 +533,24 @@ impl CdpClient {
     /// 当前页面标题。
     pub async fn current_title(&self) -> Result<String> {
         Ok(self
-            .evaluate("document.title")
+            .evaluate_isolated("document.title")
             .await?
             .as_str()
             .unwrap_or_default()
             .to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_transient_navigate_error;
+
+    #[test]
+    fn only_transient_navigate_errors_are_retried() {
+        assert!(is_transient_navigate_error("导航到 x 失败: net::ERR_ABORTED"));
+        assert!(is_transient_navigate_error("net::ERR_CONNECTION_RESET"));
+        assert!(!is_transient_navigate_error("net::ERR_NAME_NOT_RESOLVED"));
+        assert!(!is_transient_navigate_error("net::ERR_CONNECTION_REFUSED"));
+        assert!(!is_transient_navigate_error("内核渲染了错误页"));
     }
 }

@@ -168,7 +168,7 @@ pub async fn wait(client: &CdpClient, opts: SettleOptions) -> SettleReport {
     let js = SETTLE_JS
         .replace("__QUIET__", &opts.quiet_ms.to_string())
         .replace("__CAP__", &opts.cap_ms.to_string());
-    match client.evaluate(&js).await {
+    match client.evaluate_isolated(&js).await {
         Ok(value) => SettleReport {
             quiet: value.get("quiet").and_then(Value::as_bool).unwrap_or(false),
             capped: value.get("capped").and_then(Value::as_bool).unwrap_or(true),
@@ -274,7 +274,7 @@ const NOTICES_JS: &str = r#"(() => {
 
 /// 探测页面当下的「可能不是最终形态」信号。
 pub async fn notices(client: &CdpClient) -> Result<PageNotices> {
-    let value = client.evaluate(NOTICES_JS).await?;
+    let value = client.evaluate_isolated(NOTICES_JS).await?;
     Ok(PageNotices {
         ready_state: value
             .get("readyState")
