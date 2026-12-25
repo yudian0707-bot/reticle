@@ -51,6 +51,8 @@
 
 规则：强调色只给「准星点 / 主按钮 / 代码高亮」，一屏不超过 3 处；语义色只用 ok/danger 两个。
 
+> 落地：`reticle-gui` 2.0 的 `html[data-theme="light"]` 直接使用上表 token（跟随系统或手动切换）。
+
 ## 4. 字体
 
 - 标题：neo-grotesk（Inter / Geist / system-ui），600，`letter-spacing: -0.03em`

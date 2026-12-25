@@ -22,6 +22,7 @@ pub mod lock;
 pub mod logging;
 pub mod observe;
 pub mod paths;
+pub mod pause;
 pub mod proc;
 pub mod profile;
 pub mod reaper;

@@ -40,6 +40,9 @@ pub enum AbError {
     /// JSON 编解码错误（退出码 1）
     #[error("JSON 错误: {0}")]
     Json(#[from] serde_json::Error),
+    /// 人工接管（GUI 暂停 Agent）期间动作等待超时（退出码 1，kind=paused_by_human）
+    #[error("已被人工接管（暂停 Agent）: {0}")]
+    Paused(String),
     /// 其他错误（退出码 1）
     #[error("{0}")]
     Other(String),
@@ -107,8 +110,67 @@ impl AbError {
             AbError::Cdp(_) => "cdp",
             AbError::Io(_) => "io",
             AbError::Json(_) => "json",
+            AbError::Paused(_) => "paused_by_human",
             AbError::Other(_) => "error",
             AbError::Remote { kind, .. } => kind,
+        }
+    }
+
+    /// 用户可见的一句话：把嵌套前缀折平（`内核不可用: CDP 错误: …` → `内核不可用: …`）。
+    pub fn user_message(&self) -> String {
+        const PREFIXES: [&str; 9] = [
+            "参数错误: ",
+            "内核不可用: ",
+            "元素未找到: ",
+            "安全闸门拒绝: ",
+            "标签页已关闭: ",
+            "标签页被锁定: ",
+            "CDP 错误: ",
+            "IO 错误: ",
+            "JSON 错误: ",
+        ];
+        let text = self.to_string();
+        for head in PREFIXES {
+            if let Some(rest) = text.strip_prefix(head) {
+                let mut inner = rest;
+                loop {
+                    let before = inner;
+                    for p in PREFIXES {
+                        if let Some(r) = inner.strip_prefix(p) {
+                            inner = r;
+                        }
+                    }
+                    if inner == before {
+                        break;
+                    }
+                }
+                return format!("{head}{inner}");
+            }
+        }
+        text
+    }
+
+    /// 「下一步建议」：按 kind 给一条可执行建议（没有就给 None）。
+    pub fn advice(&self) -> Option<&'static str> {
+        match self.kind() {
+            "kernel_unavailable" => Some(
+                "先跑 `reticle doctor` 看内核/数据目录；仍失败时 `reticle space close <name> --purge` 后重试",
+            ),
+            "element_not_found" => Some(
+                "页面可能已变化：重新 `reticle snapshot` 拿新 ref；或先用 `reticle tabs` 确认标签页",
+            ),
+            "blocked" => Some(
+                "确认动作安全后加 `--approve true`；或 `--approve gui` 让 GUI 里人工批准",
+            ),
+            "tab_gone" => Some("`reticle tabs` 看现有标签页，或重新 `open`"),
+            "tab_locked" => Some("该标签页被别的 Space 钉住：换一个 target，或等它释放"),
+            "consent_timeout" | "consent_denied" => Some(
+                "在浏览器弹窗里点允许；长期免弹框用 `reticle profile launch <name>`",
+            ),
+            "paused_by_human" => Some("在 GUI 顶栏点『交还 Agent』后重试"),
+            "cdp" => Some("重试一次；持续失败跑 `reticle doctor`（可能是页面已导航或内核无响应）"),
+            "bad_arg" => Some("跑 `reticle --help` 或 `reticle <命令> --help` 看参数"),
+            _ => None,
         }
     }
 

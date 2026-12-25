@@ -96,16 +96,23 @@ fn main() -> ExitCode {
     let code = match outcome {
         Ok(code) => u32::from(code),
         Err(err) => {
+            let message = err.user_message();
             if json {
-                let payload = serde_json::json!({
+                let mut payload = serde_json::json!({
                     "ok": false,
-                    "error": err.to_string(),
+                    "error": message,
                     "kind": err.kind(),
                     "exit_code": err.exit_code(),
                 });
+                if let Some(advice) = err.advice() {
+                    payload["advice"] = serde_json::json!(advice);
+                }
                 println!("{payload}");
             } else {
-                eprintln!("错误: {err}");
+                eprintln!("错误: {message}");
+                if let Some(advice) = err.advice() {
+                    eprintln!("建议: {advice}");
+                }
             }
             tracing::debug!("命令失败: {err}");
             u32::try_from(err.exit_code()).unwrap_or(1)

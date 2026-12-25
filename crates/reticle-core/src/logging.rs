@@ -33,10 +33,11 @@ pub fn init_with_file(level: Option<&str>, json: bool, file_logging: bool) -> Lo
     let env_filter = std::env::var("RUST_LOG")
         .ok()
         .filter(|v| !v.trim().is_empty());
+    // 默认只打 warn（0.6.0）：短命令的 stderr 应该是安静的，`-v` 才看 info/debug。
     let console_filter = EnvFilter::new(
         env_filter
             .clone()
-            .unwrap_or_else(|| level.unwrap_or("info").to_string()),
+            .unwrap_or_else(|| level.unwrap_or("warn").to_string()),
     );
     let file_filter = EnvFilter::new(env_filter.unwrap_or_else(|| "debug".to_string()));
 

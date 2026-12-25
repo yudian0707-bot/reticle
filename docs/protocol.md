@@ -379,8 +379,9 @@ S9 补充的边界（如实记录）：
   的 Space 内核被 `taskkill /T /F` 关闭（连渲染器一起；**profile 保留**），状态文件删除
   （`space list` 不再显示；下次 `open` 起全新内核复用旧 profile）。不做 CDP `Browser.close`：
   reap 是纯同步进程、不建 tokio runtime，与 CDP 的异步环境隔离（见 reports/TTL.md §2）。
-- `space reap --once`：扫一轮就退出，stdout 打每行一个 Space 的处置
-  （`{"reap":"reaped|reaped_failed|cleanup_stale_state|skip_fresh|skip_locked|skip_attached","space","pid","idle_ms"}`）。
+- `space reap --once`：扫一轮就退出。**默认输出可读表格**（ACTION / SPACE / PID / IDLE_MS）；
+  `--json` 才输出 JSONL：`{"reap":"reaped|reaped_failed|cleanup_stale_state|skip_fresh|skip_locked|skip_attached","space","pid","idle_ms"}`
+  （脚本解析请显式加 `--json`）。
 - **attached Space 一律 `skip_attached`**：不回收、不 taskkill、不删状态（那是用户自己的浏览器）。
 - 不属于 20 工具契约，MCP 不暴露；它是部署侧的常驻进程（与 `serve`/GUI 同级）。
 - doctor 增加「TTL 回收器」检查：心跳 `reaper.heartbeat` 5 s 内更新 = ok，否则 warn（不 fail）。
@@ -473,12 +474,25 @@ S9 补充的边界（如实记录）：
 
 | 端点 | 说明 |
 |------|------|
-| `GET /api/state` | Space、URL、title、kernel、frames、`frame_age_ms`、`approval_shown` |
-| `GET /api/frame.jpg` | 最近一帧 JPEG |
-| `GET /ws` | 推流：`frame` / `log` 事件 |
-| `POST /api/input` | `{type:"mouse"|"key"|"text", …}` → `Input.dispatch*` |
-| `POST /api/click` | `{x,y}` 点击 |
+| `GET /api/state` | Space、URL、title、pid/port、`spaces`（含 `mode/attached/pinned/alive`）、`paused`、frames、`screencast_starts`、`frame_age_ms`、`approval_shown` |
+| `GET /api/frame.jpg` | 最近一帧 JPEG（内部用 `watch` 只保最新一帧） |
+| `GET /ws` | 推流：`hello` / `frame` / `log` / `event`（事件流）/ `ripple` / `paused` / `space` |
+| `POST /api/input` | `{type:"mouse"|"wheel"|"key"|"text", …}` → `Input.dispatch*`（mouse 支持 `button/buttons/clickCount`） |
+| `POST /api/click` | `{x,y,button?}` 点击（含右键；会广播一次 `ripple`） |
 | `POST /api/typing` | `{text}` → `Input.insertText` |
+| `POST /api/switch` | `{space}` 切换所监控的 Space（重开会话 + 重启推流） |
+| `POST /api/pause` | `{paused, space?}` 人工接管（写/删 `spaces/<space>.paused`） |
+| `POST /api/ripple` | `{x,y,kind?}` 广播一次 300ms 准星涟漪 |
+| `POST /api/screencast/restart` | 手动重启推流（resize 用；正常挂机不会自己重启） |
 | `GET /api/approvals` | 待审批列表 |
 | `POST /api/approval` | `{id,approved}` 写答复 |
 | `POST /api/approval-seen` | 前端弹窗渲染完成回调（验收用） |
+
+### 7.1 人工接管（Pause Agent）
+
+- GUI 顶栏「接管中 / 交还 Agent」→ 写/删 `spaces/<space>.paused`。
+- `cmd::exec` 在执行**有副作用**的动作前检查该标记：暂停期间动作挂起等待；
+  超时（`RETICLE_PAUSE_TIMEOUT_SECS`，默认 60s）返回 `kind=paused_by_human`
+  （退出码 1，建议「在 GUI 顶栏点交还」）。读操作（title/snapshot/evaluate）不受影响。
+- 手工恢复：删掉 `spaces/<space>.paused` 即可。
+- 验收：`tests/gui.sh`（暂停期间 CLI 动作挂起、交还后立即成功）。

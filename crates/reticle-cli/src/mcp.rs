@@ -608,6 +608,9 @@ pub fn print_tools(opts: &McpOptions, json_out: bool) {
             tool["description"].as_str().unwrap_or("")
         );
     }
+    println!();
+    println!("接入：在 MCP 客户端里把 command 指向 `reticle mcp`（stdio），或 `reticle mcp --http --port 8788 --token <t>`。");
+    println!("档位：`--tools core` 回到 20 工具；`--allow-attach` 额外注册 connect（接管已在运行的浏览器）。");
 }
 
 /// `mcp --validate`：用 jsonschema 校验每个工具的 inputSchema，并核对名字清单。

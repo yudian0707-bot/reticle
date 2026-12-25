@@ -40,6 +40,37 @@ All notable changes to this project are documented here.
 - 实测（本机，v0.5.1 `52be5f8` vs 本版，各 3 轮）：`snapshot` 374 → 357ms、`scroll` 93–110 → 86–88ms、
   `open`（复用内核）471–482 → 447–465ms、`title` 68–87 → 62–73ms、`--version` 48–76 → 47–69ms。
 
+### Added — 动作探针收口到 `window.__ab`（0.6.0 Part 2）
+
+- 目标解析（ref / CSS / `role=` / `href=` / `text=` / `xpath=`）搬进注入脚本的
+  `window.__ab.resolveTarget`；`click` / `type` / `hover` / `dblclick` / `drag` / `select` / `upload`
+  单次动作只传轻量 spec（不再每次重发 13KB `QUERY_HELPER_JS`）。
+- 页面里还没有引擎时自动补注一次（`ensure_query_api`），行为与旧内联解析逐条对齐；子 frame 仍用内联版。
+
+### Added — reticle-gui 2.0（人机协同控制台）
+
+- **推流止血**：帧改 `tokio::sync::watch`（只保最新一帧，不积压内存）；删掉「静态页每 2 秒 stop/start」的
+  盲重启，只在断连 / 切 Space / 手动 resize 时重启；`/api/state` 暴露 `screencast_starts` 供验收。
+- **交互补全**：三栏 `SPACES` / `VIEWPORT` / `EVENTS` 标题；左栏列出 Space（`owned`/`attached`/`pinned`/`dead`
+  徽章）并点击切换；滚轮（`mouseWheel`）、右键、Ctrl 组合键转发；欢迎页在 `about:blank` 时显示并列出
+  CLI + MCP 两种接入；Light/Dark 主题（跟随系统 + 手动切换，落地 `docs/DESIGN.md` 的 Light 色板）。
+- **人机协同**：顶栏「接管中 / 交还 Agent」→ 落盘 `spaces/<space>.paused`；`cmd::exec` 在执行有副作用的
+  动作前等待交还（`RETICLE_PAUSE_TIMEOUT_SECS`，默认 60s，超时 `kind=paused_by_human`）；
+  右栏实时接 `spaces/<space>.events.jsonl`（网络失败 / console 错误高亮）；点击/高亮在画面坐标闪 300ms
+  琥珀准星涟漪。
+
+### Changed — CLI「第一英里」与 doctor
+
+- `--help`：`bin_name = reticle`、about 用一句话定位、14 个全局参数统一归入「全局参数」。
+- `--approve` 支持裸写（`--approve` / `--approve true` / `--approve gui`，写在子命令前后都行）。
+- 默认 stderr 只打 warn（`-v` 才 debug）；短命令不再起文件日志线程（只保留 7 个日志文件）。
+- `doctor`：结论三档（全部通过 / 通过（N 个警告）/ 存在失败项），`--json` 带
+  `status / warn_count / fail_count / conclusion`；活跃 Space 加 1s `Browser.getVersion` CDP 探活；
+  去掉 `Space X: X:` 重复前缀；内核只探测一次。
+- `space reap --once` 默认输出可读表格，`--json` 才输出 JSONL（`tests/attach.sh` 已同步加 `--json`）。
+- `mcp --list` 末尾附 2 行接入指引；错误输出折平嵌套前缀并附「下一步建议」；`install.ps1` 结尾自动跑 `doctor`。
+- 两版 README 加回折叠版「常见排查速查表」。
+
 ## 0.5.1 — 2026-12-26
 
 ### Fixed — 稳健性（D 支线，已合并）

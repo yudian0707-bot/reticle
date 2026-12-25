@@ -428,8 +428,54 @@ const SCROLL_JS: &str = r#"(() => {
 })()"#;
 
 fn with_target(template: &str, target: &Target, expect_doc: Option<&str>) -> String {
+    // 0.6.0：目标解析搬进 isolated world 的 `window.__ab.resolveTarget`，
+    // 单次动作只传 spec（~100B），不再每次重发 13KB 的 QUERY_HELPER_JS。
+    let spec = match target {
+        Target::Ref(n) => serde_json::to_string(&n.to_string()).unwrap_or_else(|_| "\"\"".into()),
+        Target::Selector(s) => serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into()),
+        Target::Text(t) => {
+            serde_json::to_string(&format!("text={t}")).unwrap_or_else(|_| "\"\"".into())
+        }
+        Target::XPath(x) => {
+            serde_json::to_string(&format!("xpath={x}")).unwrap_or_else(|_| "\"\"".into())
+        }
+    };
+    let expect = match expect_doc {
+        Some(doc) => serde_json::to_string(&serde_json::json!({ "docId": doc }))
+            .unwrap_or_else(|_| "null".into()),
+        None => "null".to_string(),
+    };
+    let snippet = format!(
+        "  let el = null;
+  {{
+    const __api = window.__ab;
+             if (!__api || !__api.resolveTarget) return {{ ok: false, reason: 'no-query-api', hint: '查询助手未注入' }};
+             const __t = __api.resolveTarget({spec}, {expect});
+             if (!__t || !__t.ok) return {{ ok: false, reason: (__t && __t.reason) || 'not-found', hint: (__t && __t.hint) || '未匹配到目标' }};
+             el = __t.el;
+  }}"
+    );
+    template.replace("/*TARGET*/", &snippet)
+}
+
+/// 子 frame 用：把 13KB 查询助手内联进去（frame 里不一定有最新引擎，且这里不是热路径）。
+fn with_target_inline(template: &str, target: &Target, expect_doc: Option<&str>) -> String {
     let snippet = format!("{QUERY_HELPER_JS}{}", resolve_snippet(target, expect_doc));
     template.replace("/*TARGET*/", &snippet)
+}
+
+/// 确保页面（isolated world）里有 `window.__ab.resolveTarget`；没有就把引擎补注一次。
+pub async fn ensure_query_api(client: &CdpClient) -> Result<()> {
+    let has = client
+        .evaluate_isolated("!!(window.__ab && window.__ab.resolveTarget)")
+        .await?;
+    if has.as_bool() == Some(true) {
+        return Ok(());
+    }
+    client
+        .evaluate_isolated(crate::snapshot::INJECTED_JS)
+        .await?;
+    Ok(())
 }
 
 /// 一次注入里解析**两个**目标（拖拽的 from / to）。
@@ -529,8 +575,12 @@ pub async fn click_in_frame(
     space: &str,
 ) -> Result<ClickOutcome> {
     use crate::snapshot::frames;
-    let probe =
-        frames::eval_in_frame(client, frame_id, &with_target(CLICK_PROBE_JS, target, None)).await?;
+    let probe = frames::eval_in_frame(
+        client,
+        frame_id,
+        &with_target_inline(CLICK_PROBE_JS, target, None),
+    )
+    .await?;
     if probe.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&probe, "click", target));
     }
@@ -541,8 +591,12 @@ pub async fn click_in_frame(
         )));
     }
     let (danger, danger_reason) = danger_gate(&probe, target, approval, space, "CLICK").await?;
-    let clicked =
-        frames::eval_in_frame(client, frame_id, &with_target(FRAME_CLICK_JS, target, None)).await?;
+    let clicked = frames::eval_in_frame(
+        client,
+        frame_id,
+        &with_target_inline(FRAME_CLICK_JS, target, None),
+    )
+    .await?;
     if clicked.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&clicked, "click", target));
     }
@@ -673,8 +727,12 @@ pub async fn probe_danger_in_frame(
     target: &Target,
 ) -> Result<(bool, String)> {
     use crate::snapshot::frames;
-    let probe =
-        frames::eval_in_frame(client, frame_id, &with_target(CLICK_PROBE_JS, target, None)).await?;
+    let probe = frames::eval_in_frame(
+        client,
+        frame_id,
+        &with_target_inline(CLICK_PROBE_JS, target, None),
+    )
+    .await?;
     if probe.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&probe, "click", target));
     }
@@ -1752,7 +1810,7 @@ pub async fn type_in_frame(
 ) -> Result<String> {
     use crate::snapshot::frames;
     let literal = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
-    let js = with_target(TYPE_FRAME_JS, target, None).replace("/*TEXT*/", &literal);
+    let js = with_target_inline(TYPE_FRAME_JS, target, None).replace("/*TEXT*/", &literal);
     let value = frames::eval_in_frame(client, frame_id, &js).await?;
     if value.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&value, "type", target));

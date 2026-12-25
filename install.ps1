@@ -74,6 +74,14 @@ if (-not $NoSkill) {
 }
 
 Write-Host ''
+Write-Host '  Doctor (self-check):' -ForegroundColor Green
+try {
+  & (Join-Path $Dir 'reticle.exe') doctor
+} catch {
+  Write-Host "  doctor 未跑起来: $($_.Exception.Message)" -ForegroundColor Yellow
+}
+
+Write-Host ''
 Write-Host '  Done. Try it:' -ForegroundColor Green
 Write-Host '    reticle --space work open https://example.com'
 Write-Host '    reticle --space work snapshot'

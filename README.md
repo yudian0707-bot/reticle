@@ -129,6 +129,22 @@ See [`CHANGELOG.md`](CHANGELOG.md) for details and [`docs/ROADMAP.md`](docs/ROAD
 | [`docs/build-chromium.md`](docs/build-chromium.md) | How the bundled kernel is built |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release notes |
 
+<details>
+<summary><b>Troubleshooting quick table</b></summary>
+
+| Symptom | First thing to try |
+|---|---|
+| `内核不可用` / kernel won't start | `reticle doctor`; then `reticle space close <name> --purge` and retry |
+| `元素未找到` / ref-stale | the page changed: `reticle snapshot` again (refs are per-document) |
+| `安全闸门拒绝` (exit 5) | confirm the action, then `--approve true`; or `--approve gui` and approve in the GUI |
+| Chrome 144+ asks "allow remote debugging?" | click allow once; for a persistent no-prompt setup use `reticle profile launch <name>` |
+| MCP client shows `Not connected` | check `reticle mcp --list` works in a shell; the host must launch `reticle mcp` (stdio) |
+| GUI shows no frames | Space is on `about:blank`; run `reticle --space <name> open <url>` |
+| Human typing conflicts with the agent | GUI top bar: **Take over (Pause Agent)** → agent actions wait → **Hand back** |
+| Stale kernels / ports piling up | `reticle space reap --once` (readable table) or `reticle space reap` (daemon) |
+
+</details>
+
 ## Repository layout
 
 ```text

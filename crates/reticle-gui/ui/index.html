@@ -8,32 +8,53 @@
     color-scheme: dark;
     --bg:#0C0E10; --surface:#14171A; --surface2:#1A1E22; --line:#22262B;
     --text:#ECEAE4; --muted:#7C838A; --faint:#5E646A; --accent:#D7A052;
-    --ok:#3E8E6A; --danger:#C8543F;
+    --ok:#3E8E6A; --danger:#C8543F; --ripple:#D7A052;
+  }
+  /* docs/DESIGN.md §3 的 Light 色板（GUI 2.0 落地） */
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg:#F5F3EE; --surface:#FFFFFF; --surface2:#EFEBE2; --line:#DDD8CC;
+    --text:#14161A; --muted:#6B6A64; --faint:#8A867C; --accent:#A9691F;
+    --ok:#3E8E6A; --danger:#C8543F; --ripple:#A9691F;
   }
   * { box-sizing: border-box; }
   body { margin:0; font:13px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; letter-spacing:.005em; }
-  header { padding:7px 14px; background:var(--surface); border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:center; }
+  header { padding:7px 14px; background:var(--surface); border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:center; }
   .brand { display:flex; align-items:center; gap:7px; font-weight:600; letter-spacing:-.02em; }
   .brand svg { display:block; }
-  header b { color:var(--text); font-weight:600; }
   #title { color:var(--text); }
-  #url { color:var(--muted); }
+  #url { color:var(--muted); max-width:46vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #fps { margin-left:auto; color:var(--faint); font-variant-numeric:tabular-nums; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
-  main { flex:1; display:grid; grid-template-columns: 210px 1fr 300px; min-height:0; }
-  #spaces { border-right:1px solid var(--line); overflow:auto; padding:8px; }
-  #spaces div { padding:5px 8px; border-radius:6px; cursor:default; color:var(--muted); }
-  #spaces div.active { background:var(--surface2); color:var(--text); }
+  .btn { background:var(--surface2); border:1px solid var(--line); color:var(--text); padding:4px 10px; border-radius:6px; cursor:pointer; font-size:12px; }
+  .btn:hover { border-color:var(--accent); }
+  .btn.on { background:var(--accent); color:#14161A; border-color:var(--accent); font-weight:600; }
+  main { flex:1; display:grid; grid-template-columns: 230px 1fr 300px; min-height:0; }
+  .pane { display:flex; flex-direction:column; min-height:0; min-width:0; }
+  .pane-head { height:26px; display:flex; align-items:center; padding:0 10px; color:var(--faint);
+    font:600 11px/1 ui-monospace,Consolas,monospace; letter-spacing:.14em; border-bottom:1px solid var(--line); }
+  #spaces { border-right:1px solid var(--line); }
+  #space-list { overflow:auto; padding:6px; }
+  .space { display:flex; align-items:center; gap:6px; padding:6px 8px; border-radius:6px; cursor:pointer; color:var(--muted); }
+  .space:hover { background:var(--surface2); }
+  .space.active { background:var(--surface2); color:var(--text); }
+  .space .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badge { font:600 9px/1 ui-monospace,Consolas,monospace; letter-spacing:.06em; padding:2px 4px; border-radius:4px; border:1px solid var(--line); color:var(--faint); }
+  .badge.attached { color:var(--accent); border-color:var(--accent); }
+  .badge.pinned { color:var(--ok); border-color:var(--ok); }
+  .badge.dead { color:var(--danger); border-color:var(--danger); }
   #stage { position:relative; overflow:hidden; background:var(--bg); display:flex; align-items:center; justify-content:center; }
-  #screen { display:block; max-width:100%; cursor:default; }
-  #badge { position:absolute; right:10px; bottom:10px; background:rgba(12,14,16,.82); border:1px solid var(--line); padding:2px 8px; border-radius:6px; font-variant-numeric:tabular-nums; color:var(--muted); font-family:ui-monospace,Consolas,monospace; font-size:11px; }
-  #log { border-left:1px solid var(--line); overflow:auto; padding:8px; font:12px/1.5 ui-monospace,Consolas,monospace; }
-  #log div { white-space:pre-wrap; word-break:break-word; color:var(--muted); }
-  #log div.hit { color:var(--accent); }
+  #screen, #overlay { display:block; max-width:100%; max-height:100%; }
+  #overlay { position:absolute; pointer-events:none; }
+  #badge { position:absolute; right:10px; bottom:10px; background:color-mix(in srgb, var(--bg) 82%, transparent); border:1px solid var(--line); padding:2px 8px; border-radius:6px; font-variant-numeric:tabular-nums; color:var(--muted); font-family:ui-monospace,Consolas,monospace; font-size:11px; }
+  #events { border-left:1px solid var(--line); }
+  #event-list { overflow:auto; padding:6px 8px; font:12px/1.5 ui-monospace,Consolas,monospace; }
+  #event-list div { white-space:pre-wrap; word-break:break-word; color:var(--muted); }
+  #event-list div.bad { color:var(--danger); }
+  #event-list div.hit { color:var(--accent); }
   #bar { padding:6px 12px; background:var(--surface); border-top:1px solid var(--line); display:flex; gap:8px; align-items:center; }
   #bar input { flex:1; background:var(--bg); border:1px solid var(--line); color:var(--text); padding:5px 10px; border-radius:6px; outline:none; }
   #bar input:focus { border-color:var(--accent); }
   #bar button { background:var(--accent); border:0; color:#14161A; padding:6px 14px; border-radius:6px; cursor:pointer; font-weight:600; }
-  #bar button:hover { filter:brightness(1.06); }
   #modal { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; }
   #modal.show { display:flex; }
   #modal .box { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:20px 22px; width:min(520px,90vw); }
@@ -42,33 +63,50 @@
   #modal button { padding:6px 14px; border-radius:6px; border:0; cursor:pointer; font-weight:600; }
   #modal .ok { background:var(--ok); color:#fff; }
   #modal .no { background:transparent; border:1px solid var(--line); color:var(--text); }
-  #welcome { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; padding:24px; pointer-events:none; }
+  #welcome { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; text-align:center; padding:24px; pointer-events:none; }
   #welcome.hide { display:none; }
   #welcome h1 { margin:0; font-size:28px; font-weight:600; letter-spacing:-.03em; }
-  #welcome p { margin:0; color:var(--muted); font-size:13px; max-width:420px; line-height:1.7; }
-  #welcome code { display:block; margin-top:4px; color:var(--accent); font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  #welcome p { margin:0; color:var(--muted); font-size:13px; max-width:480px; line-height:1.7; }
+  #welcome code { display:block; margin-top:2px; color:var(--accent); font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .kbd { font-family:ui-monospace,Consolas,monospace; font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 4px; color:var(--muted); }
 </style>
 </head>
 <body>
 <header>
   <span class="brand"><svg width="18" height="18" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="2" stroke-linecap="round"/><circle cx="48" cy="48" r="3.2" fill="#D7A052"/></svg><b>reticle</b></span>
   <span id="title">…</span>
-  <span id="url" style="opacity:.6"></span>
-  <span id="fps" style="margin-left:auto;font-variant-numeric:tabular-nums"></span>
+  <span id="url"></span>
+  <button class="btn" id="pause" title="人工接管：暂停 agent 的页面动作">接管中</button>
+  <button class="btn" id="theme" title="切换 Light / Dark">主题</button>
+  <span id="fps"></span>
 </header>
 <main>
-  <div id="spaces"></div>
-  <div id="stage"><canvas id="screen"></canvas><div id="badge">–</div>
-    <div id="welcome">
-      <svg width="72" height="72" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="2" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="#C9C7C0" stroke-width="1.4" opacity=".55"/><circle cx="48" cy="48" r="3.2" fill="#D7A052"/></svg>
-      <h1>reticle</h1>
-      <p>让 agent 看得准、点得准的浏览器。<br>还没有页面 — 用 CLI 或 MCP 打开一个：</p>
-      <code>reticle --space work open https://example.com</code>
-    </div></div>
-  <div id="log"></div>
+  <section class="pane" id="spaces">
+    <div class="pane-head">SPACES</div>
+    <div id="space-list"></div>
+  </section>
+  <section class="pane" id="stage">
+    <div class="pane-head">VIEWPORT</div>
+    <div style="position:relative;flex:1;display:flex;align-items:center;justify-content:center;min-height:0;overflow:hidden">
+      <canvas id="screen"></canvas>
+      <canvas id="overlay"></canvas>
+      <div id="badge">–</div>
+      <div id="welcome">
+        <svg width="72" height="72" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="2" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="#C9C7C0" stroke-width="1.4" opacity=".55"/><circle cx="48" cy="48" r="3.2" fill="#D7A052"/></svg>
+        <h1>reticle</h1>
+        <p>让 agent 看得准、点得准的浏览器。<br>还没有页面 —— 用 CLI 或 MCP 打开一个：</p>
+        <code>reticle --space work open https://example.com</code>
+        <code>MCP: reticle mcp --space work</code>
+      </div>
+    </div>
+  </section>
+  <section class="pane" id="events">
+    <div class="pane-head">EVENTS</div>
+    <div id="event-list"></div>
+  </section>
 </main>
 <div id="bar">
-  <input id="text" placeholder="在这里输入，回车发到页面（人工接管）">
+  <input id="text" placeholder="人工输入：在这里打字，回车发到页面（不会抢 agent 的点击）">
   <button id="send">发送</button>
 </div>
 <div id="modal"><div class="box">
@@ -81,57 +119,115 @@
 (() => {
   const canvas = document.getElementById('screen');
   const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const octx = overlay.getContext('2d');
   const badge = document.getElementById('badge');
-  const logBox = document.getElementById('log');
+  const logBox = document.getElementById('event-list');
   const titleEl = document.getElementById('title');
   const urlEl = document.getElementById('url');
   const fpsEl = document.getElementById('fps');
-  const spacesEl = document.getElementById('spaces');
+  const spacesEl = document.getElementById('space-list');
   const modal = document.getElementById('modal');
   const modalBody = document.getElementById('modal-body');
+  const pauseBtn = document.getElementById('pause');
+  const themeBtn = document.getElementById('theme');
 
   let currentApproval = null;
   let frames = 0, lastFpsAt = performance.now(), scale = { x: 1, y: 1 };
-  let lastFrameAt = 0;
+  let paused = false;
+  let ripples = [];
 
-  const log = (text, hit) => {
+  // ---- 主题：跟随系统 + 手动切换 ----
+  const applyTheme = (mode) => {
+    const dark = mode === 'dark' || (mode !== 'light' && !window.matchMedia('(prefers-color-scheme: light)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    themeBtn.textContent = dark ? '浅色' : '深色';
+  };
+  const savedTheme = localStorage.getItem('reticle-theme') || 'system';
+  applyTheme(savedTheme);
+  themeBtn.addEventListener('click', () => {
+    const now = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('reticle-theme', now);
+    applyTheme(now);
+  });
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+    if (!localStorage.getItem('reticle-theme')) applyTheme('system');
+  });
+
+  const log = (text, cls) => {
     const div = document.createElement('div');
     div.textContent = text;
-    if (hit) div.className = 'hit';
+    if (cls) div.className = cls;
     logBox.appendChild(div);
     while (logBox.childNodes.length > 400) logBox.removeChild(logBox.firstChild);
     logBox.scrollTop = logBox.scrollHeight;
   };
 
-  const drawFrame = (dataUrl, meta) => {
+  const syncOverlay = () => {
+    const box = canvas.getBoundingClientRect();
+    const stage = canvas.parentElement.getBoundingClientRect();
+    overlay.style.left = `${box.left - stage.left}px`;
+    overlay.style.top = `${box.top - stage.top}px`;
+    overlay.style.width = `${box.width}px`;
+    overlay.style.height = `${box.height}px`;
+  };
+  const drawFrame = (dataUrl) => {
     const img = new Image();
     img.onload = () => {
       if (canvas.width !== img.width || canvas.height !== img.height) {
-        canvas.width = img.width;
-        canvas.height = img.height;
+        canvas.width = img.width; canvas.height = img.height;
+        overlay.width = img.width; overlay.height = img.height;
       }
       ctx.drawImage(img, 0, 0);
+      syncOverlay();
       const box = canvas.getBoundingClientRect();
-      scale = { x: img.width / box.width, y: img.height / box.height };
-      lastFrameAt = performance.now();
+      scale = { x: img.width / Math.max(1, box.width), y: img.height / Math.max(1, box.height) };
       frames++;
       const now = performance.now();
       if (now - lastFpsAt >= 1000) {
         fpsEl.textContent = `${((frames * 1000) / (now - lastFpsAt)).toFixed(1)} fps`;
         frames = 0; lastFpsAt = now;
       }
-      badge.textContent = meta || `${img.width}×${img.height}`;
+      badge.textContent = `${img.width}×${img.height}`;
     };
     img.src = dataUrl;
   };
 
   const post = async (path, body) => {
     const resp = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    if (!resp.ok) log(`请求失败 ${path}: ${await resp.text()}`, true);
+    if (!resp.ok) log(`请求失败 ${path}: ${await resp.text()}`, 'bad');
     return resp;
   };
 
-  // --- 画面鼠标 ---
+  // ---- 准星涟漪（点击/高亮 300ms）----
+  const ripple = (x, y, kind) => {
+    ripples.push({ x, y, at: performance.now(), kind: kind || 'click' });
+  };
+  const tick = () => {
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    const now = performance.now();
+    ripples = ripples.filter((r) => now - r.at < 300);
+    for (const r of ripples) {
+      const t = (now - r.at) / 300;
+      const rad = 6 + 34 * t;
+      octx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--ripple').trim() || '#D7A052';
+      octx.globalAlpha = 0.9 * (1 - t);
+      octx.lineWidth = 2;
+      octx.beginPath();
+      octx.arc(r.x, r.y, rad, 0, Math.PI * 2);
+      octx.stroke();
+      octx.globalAlpha = 0.9 * (1 - t);
+      octx.fillStyle = octx.strokeStyle;
+      octx.beginPath();
+      octx.arc(r.x, r.y, 2.5, 0, Math.PI * 2);
+      octx.fill();
+    }
+    octx.globalAlpha = 1;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+
+  // ---- 画面鼠标 ----
   const toPage = (ev) => {
     const box = canvas.getBoundingClientRect();
     return { x: (ev.clientX - box.left) * scale.x, y: (ev.clientY - box.top) * scale.y };
@@ -143,14 +239,29 @@
   canvas.addEventListener('mousedown', (ev) => {
     ev.preventDefault();
     const p = toPage(ev);
-    post('/api/input', { type: 'mouse', event: 'mousePressed', x: p.x, y: p.y });
+    const button = ev.button === 2 ? 'right' : 'left';
+    post('/api/input', {
+      type: 'mouse', event: 'mousePressed', x: p.x, y: p.y,
+      button, buttons: ev.button === 2 ? 2 : 1, clickCount: 1,
+    });
   });
   canvas.addEventListener('mouseup', (ev) => {
     const p = toPage(ev);
-    post('/api/input', { type: 'mouse', event: 'mouseReleased', x: p.x, y: p.y });
+    const button = ev.button === 2 ? 'right' : 'left';
+    post('/api/input', { type: 'mouse', event: 'mouseReleased', x: p.x, y: p.y, button, buttons: 0, clickCount: 1 });
   });
+  canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  canvas.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    const p = toPage(ev);
+    post('/api/input', {
+      type: 'wheel', x: p.x, y: p.y,
+      deltaX: ev.deltaX, deltaY: ev.deltaY,
+    });
+  }, { passive: false });
 
-  // --- 键盘：把 keydown 转给页面；对单个可见字符用 Input.insertText 更可靠 ---
+  // ---- 键盘：可打印字符走 insertText；Ctrl+C/V/A 等转发组合键 ----
+  const modsOf = (ev) => (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 1 : 0) | (ev.shiftKey ? 8 : 0) | (ev.metaKey ? 4 : 0);
   const isPrintable = (ev) => ev.key && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey;
   document.addEventListener('keydown', async (ev) => {
     if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
@@ -162,7 +273,7 @@
     await post('/api/input', {
       type: 'key', event: 'keyDown', key: ev.key, code: ev.code,
       windowsVirtualKeyCode: ev.keyCode, nativeVirtualKeyCode: ev.keyCode,
-      modifiers: (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 1 : 0) | (ev.shiftKey ? 8 : 0) | (ev.metaKey ? 4 : 0),
+      modifiers: modsOf(ev),
     });
     if (['Enter', 'Tab', 'Backspace', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) {
       ev.preventDefault();
@@ -174,10 +285,11 @@
     post('/api/input', {
       type: 'key', event: 'keyUp', key: ev.key, code: ev.code,
       windowsVirtualKeyCode: ev.keyCode, nativeVirtualKeyCode: ev.keyCode,
+      modifiers: modsOf(ev),
     });
   });
 
-  // --- 底部输入条（人工接管的最短路径）---
+  // ---- 底部输入条 ----
   const textInput = document.getElementById('text');
   const sendText = async () => {
     const text = textInput.value;
@@ -191,28 +303,32 @@
     if (ev.key === 'Enter') { ev.preventDefault(); sendText(); }
   });
 
-  // --- 审批 ---
+  // ---- 人工接管（Pause / Resume）----
+  const setPausedUi = (next) => {
+    paused = !!next;
+    pauseBtn.classList.toggle('on', paused);
+    pauseBtn.textContent = paused ? '交还 Agent' : '接管中';
+  };
+  pauseBtn.addEventListener('click', async () => {
+    const next = !paused;
+    const resp = await post('/api/pause', { paused: next });
+    if (resp.ok) {
+      setPausedUi(next);
+      log(next ? '已接管：agent 的页面动作会挂起等待' : '已交还：agent 动作立刻继续', 'hit');
+    }
+  });
+
+  // ---- 审批 ----
   const showApproval = (req) => {
     currentApproval = req;
     modalBody.innerHTML = '';
-    const lines = [
-      `Space: ${req.space}`,
-      `目标: ${req.target}`,
-      `原因: ${req.reason}`,
-      '批准后动作才会真正执行；拒绝会让 agent 立刻收到错误。',
-    ];
-    lines.forEach((line) => {
-      const p = document.createElement('div');
-      p.textContent = line;
-      modalBody.appendChild(p);
-    });
+    [`Space: ${req.space}`, `目标: ${req.target}`, `原因: ${req.reason}`, '批准后动作才会真正执行；拒绝会让 agent 立刻收到错误。']
+      .forEach((line) => { const p = document.createElement('div'); p.textContent = line; modalBody.appendChild(p); });
     modal.classList.add('show');
-    log(`待审批: ${req.target}（${req.reason}）`, true);
-    // 弹窗真的画出来了再回报；验收（判据 3）据此确认「出现」而不只是服务端收到请求。
+    log(`待审批: ${req.target}（${req.reason}）`, 'hit');
     requestAnimationFrame(() => {
       fetch('/api/approval-seen', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: req.id }),
       }).catch(() => {});
     });
@@ -223,7 +339,7 @@
     currentApproval = null;
     modal.classList.remove('show');
     const resp = await post('/api/approval', { id, approved });
-    if (resp.ok) log(approved ? `已批准 ${id}` : `已拒绝 ${id}`, true);
+    if (resp.ok) log(approved ? `已批准 ${id}` : `已拒绝 ${id}`, 'hit');
   };
   document.getElementById('approve').addEventListener('click', () => answer(true));
   document.getElementById('deny').addEventListener('click', () => answer(false));
@@ -237,22 +353,50 @@
     setTimeout(pollApprovals, 600);
   };
 
-  // --- 状态 ---
+  // ---- 状态（Space 列表 / 标题 / welcome / fps 徽标）----
+  const renderSpaces = (data) => {
+    spacesEl.innerHTML = '';
+    (data.spaces || []).forEach((s) => {
+      const row = document.createElement('div');
+      row.className = 'space' + (s.name === data.space ? ' active' : '');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = s.name;
+      row.appendChild(name);
+      const mode = document.createElement('span');
+      mode.className = 'badge' + (s.attached ? ' attached' : '');
+      mode.textContent = s.attached ? 'attached' : 'owned';
+      row.appendChild(mode);
+      if (s.pinned) {
+        const pin = document.createElement('span');
+        pin.className = 'badge pinned'; pin.textContent = 'pinned';
+        row.appendChild(pin);
+      }
+      if (!s.alive) {
+        const dead = document.createElement('span');
+        dead.className = 'badge dead'; dead.textContent = 'dead';
+        row.appendChild(dead);
+      }
+      row.addEventListener('click', async () => {
+        if (s.name === data.space) return;
+        const resp = await post('/api/switch', { space: s.name });
+        if (resp.ok) log(`已切换到 ${s.name}`, 'hit');
+      });
+      spacesEl.appendChild(row);
+    });
+  };
+
   const pollState = async () => {
     try {
       const resp = await fetch('/api/state');
       const data = await resp.json();
       const welcome = document.getElementById('welcome');
-      if (welcome) welcome.classList.toggle('hide', !!(data.title || data.url));
+      const blank = !data.url || data.url === 'about:blank';
+      if (welcome) welcome.classList.toggle('hide', !blank);
       titleEl.textContent = data.title || '(无标题)';
       urlEl.textContent = data.url || '';
-      spacesEl.innerHTML = '';
-      (data.spaces || []).forEach((s) => {
-        const div = document.createElement('div');
-        div.textContent = `${s.name}${s.alive ? '' : ' (dead)'}`;
-        if (s.name === data.space) div.className = 'active';
-        spacesEl.appendChild(div);
-      });
+      setPausedUi(!!data.paused);
+      renderSpaces(data);
       if (data.frame_age_ms !== null && data.frame_age_ms > 1500) {
         badge.textContent = `帧延迟 ${data.frame_age_ms} ms`;
       }
@@ -260,7 +404,7 @@
     setTimeout(pollState, 1000);
   };
 
-  // --- WebSocket 推流 ---
+  // ---- WebSocket：帧（watch 最新）+ 日志 + 事件流 + 涟漪 ----
   const connect = () => {
     const ws = new WebSocket(`ws://${location.host}/ws`);
     ws.onmessage = (ev) => {
@@ -269,11 +413,18 @@
         drawFrame(`data:image/${msg.format};base64,${msg.data}`);
       } else if (msg.type === 'log') {
         log(msg.text);
+      } else if (msg.type === 'event') {
+        log(msg.text, msg.bad ? 'bad' : '');
+      } else if (msg.type === 'ripple') {
+        ripple(msg.x, msg.y, msg.kind);
+      } else if (msg.type === 'paused') {
+        setPausedUi(msg.paused);
       } else if (msg.type === 'hello') {
+        setPausedUi(!!msg.paused);
         log(`GUI 已连接 Space ${msg.space}`);
       }
     };
-    ws.onclose = () => { log('推流断开，3 秒后重连'); setTimeout(connect, 3000); };
+    ws.onclose = () => { log('推流断开，3 秒后重连', 'bad'); setTimeout(connect, 3000); };
   };
 
   connect();

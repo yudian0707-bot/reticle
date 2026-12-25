@@ -247,6 +247,21 @@ impl Op {
             | Op::CdpRaw { .. } => false,
         }
     }
+
+    /// 需要 `window.__ab.resolveTarget` 的动作（0.6.0：目标解析收口到注入脚本）。
+    pub fn needs_query_api(&self) -> bool {
+        matches!(
+            self,
+            Op::Click { .. }
+                | Op::Type { .. }
+                | Op::Hover { .. }
+                | Op::Highlight { .. }
+                | Op::DblClick { .. }
+                | Op::Drag { .. }
+                | Op::Select { .. }
+                | Op::Upload { .. }
+        )
+    }
 }
 
 /// 执行结果：CLI 只按 `want_json` 选一种写法，不做二次加工。
@@ -588,6 +603,15 @@ pub async fn exec(
     approve: Approval,
     op: Op,
 ) -> Result<Reply> {
+    // 人工接管（0.6.0）：GUI 里点了「接管中」时，有副作用的动作先挂起等交还，
+    // 超时返回 paused_by_human（绝不偷偷点下去抢用户的鼠标）。
+    if op.has_side_effect() {
+        crate::pause::wait_if_paused(space).await?;
+    }
+    // 动作探针收口：确保页面里有 `window.__ab.resolveTarget`（没有就补注一次引擎）。
+    if op.needs_query_api() {
+        action::ensure_query_api(&session.client).await?;
+    }
     guard_landing(policy, session).await?;
     // `--observe`：动作前订阅 CDP 事件，动作后把「期间发生了什么」折进返回体。
     let observer = if policy.observe {

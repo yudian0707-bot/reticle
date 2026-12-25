@@ -1058,6 +1058,127 @@
 
   // 把任意元素解析成 ref（closed shadow root 的宿主用：Rust 侧先把 backendNodeId
   // 解析成 DOM 对象，再 callFunctionOn 到这里拿 ref）。
+
+  // 目标解析（0.6.0）：动作探针统一走这里，单次动作只传 spec（~100B），不再带 13KB 助手。
+  // 规则与旧 QUERY_HELPER_JS 逐条对齐：ref / CSS / role= / href= / text= / xpath=。
+  function queryBySpec(spec) {
+    const norm = (s) => String(s == null ? '' : s).replace(/[\s\u00a0\u200b-\u200f]+/g, ' ').trim();
+    const visible = (el) => {
+      if (!el || !el.isConnected) return false;
+      let cs = null;
+      try { cs = window.getComputedStyle(el); } catch (e) { return false; }
+      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
+      const r = el.getBoundingClientRect();
+      return r.width >= 1 && r.height >= 1;
+    };
+    if (spec.slice(0, 5) === 'href=') {
+      const want = spec.slice(5);
+      for (const a of document.querySelectorAll('a[href]')) {
+        if (String(a.href) === want || String(a.getAttribute('href')) === want) return a;
+      }
+      return null;
+    }
+    if (spec.slice(0, 5) === 'text=') {
+      let want = spec.slice(5).trim();
+      if (want.length > 1) {
+        const q = want[0];
+        if ((q === '"' || q === "'") && want[want.length - 1] === q) want = want.slice(1, -1);
+      }
+      const needle = norm(want);
+      if (!needle) return null;
+      const pick = (selector) => {
+        let best = null;
+        let bestLen = Infinity;
+        for (const el of document.querySelectorAll(selector)) {
+          if (!visible(el)) continue;
+          const text = norm(el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '');
+          if (!text || text.indexOf(needle) < 0) continue;
+          if (text.length < bestLen) { best = el; bestLen = text.length; }
+        }
+        return best;
+      };
+      return pick('a,button,input,select,textarea,label,summary,option,[role],[onclick],[contenteditable]')
+        || pick('h1,h2,h3,h4,h5,h6,div,span,p,li,td,th,img,svg');
+    }
+    if (spec.slice(0, 6) === 'xpath=') {
+      const node = document.evaluate(spec.slice(6), document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      if (!node) return null;
+      if (node.nodeType === 3) return node.parentElement;
+      if (node.nodeType !== 1) return null;
+      return node;
+    }
+    if (spec.slice(0, 5) !== 'role=') return null;
+    let rest = spec.slice(5);
+    let namePart = null;
+    const open = rest.indexOf('[name');
+    if (open >= 0 && rest.charAt(rest.length - 1) === ']') {
+      namePart = rest.slice(open + 5, -1);
+      rest = rest.slice(0, open);
+    }
+    const role = rest.toLowerCase();
+    let fuzzy = false;
+    let want = '';
+    if (namePart != null) {
+      if (namePart.charAt(0) === '*') { fuzzy = true; namePart = namePart.slice(1); }
+      const eq = namePart.indexOf('=');
+      if (eq < 0) return null;
+      const raw = namePart.slice(eq + 1).trim();
+      try { want = JSON.parse(raw); } catch (e) { want = raw.replace(/^"|"$/g, ''); }
+      want = norm(want);
+    }
+    const implicit = (el) => {
+      const t = el.tagName;
+      if (t === 'A') return 'link';
+      if (t === 'BUTTON' || t === 'SUMMARY') return 'button';
+      if (t === 'SELECT') return 'combobox';
+      if (t === 'TEXTAREA') return 'textbox';
+      if (t === 'INPUT') {
+        const ty = String(el.type || 'text').toLowerCase();
+        if (ty === 'submit' || ty === 'button' || ty === 'reset') return 'button';
+        if (ty === 'checkbox') return 'checkbox';
+        if (ty === 'radio') return 'radio';
+        return 'textbox';
+      }
+      return '';
+    };
+    for (const el of document.querySelectorAll('a[href],button,input,select,textarea,summary,[role],[onclick],[contenteditable]')) {
+      const r = (el.getAttribute('role') || implicit(el) || '').toLowerCase();
+      if (r !== role) continue;
+      if (!want) return el;
+      const name = norm(el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || '');
+      if (fuzzy ? name.indexOf(want) >= 0 : name === want) return el;
+    }
+    return null;
+  }
+
+  function resolveTarget(spec, expect) {
+    if (spec == null) return { ok: false, reason: 'bad-selector', hint: 'target 不能为空' };
+    const s = String(spec).trim();
+    if (!s) return { ok: false, reason: 'bad-selector', hint: 'target 不能为空' };
+    if (/^[0-9]+$/.test(s)) {
+      const r = api.resolve(Number(s), expect);
+      if (r && r.ok) return { ok: true, el: r.el };
+      const reason = r ? r.reason : 'unknown';
+      return {
+        ok: false,
+        reason: reason === 'stale' ? 'ref-stale' : 'ref-' + reason,
+        hint: (r && r.hint) || '请重新执行 snapshot'
+      };
+    }
+    try {
+      if (s.slice(0, 5) === 'role=' || s.slice(0, 5) === 'href=' || s.slice(0, 5) === 'text=' || s.slice(0, 6) === 'xpath=') {
+        const el = queryBySpec(s);
+        if (!el) return { ok: false, reason: 'not-found', hint: '选择器未匹配到元素: ' + s };
+        return { ok: true, el };
+      }
+      const el = document.querySelector(s);
+      if (!el) return { ok: false, reason: 'not-found', hint: '选择器未匹配到元素: ' + s };
+      return { ok: true, el };
+    } catch (e) {
+      return { ok: false, reason: 'bad-selector', hint: String((e && e.message) || e) };
+    }
+  }
+
   function refOf(el) {
     if (!el || el.nodeType !== 1) return 0;
     return refFor(el);
@@ -1080,6 +1201,7 @@
   const api = {
     v: V,
     refOf,
+    resolveTarget,
     renderMerged,
     get epoch() {
       return state.epoch;

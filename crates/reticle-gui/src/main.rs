@@ -23,6 +23,8 @@ pub struct GuiConfig {
     pub control_dir: PathBuf,
     /// 本地服务端口；`None` 时从 18100 起找一个空闲的
     pub port: Option<u16>,
+    /// 验收模式：不创建窗口，只跑本地服务 + 推流（脚本用它测端点）
+    pub no_window: bool,
 }
 
 impl GuiConfig {
@@ -31,6 +33,7 @@ impl GuiConfig {
         let mut kernel: Option<PathBuf> = None;
         let mut headless = false;
         let mut port: Option<u16> = None;
+        let mut no_window = false;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             // 同时支持 `--chrome PATH` 与 `--chrome=PATH`：后者在命令行里
@@ -52,6 +55,7 @@ impl GuiConfig {
                 }
                 "--chrome" => kernel = args.next().map(PathBuf::from),
                 "--headless" => headless = true,
+                "--no-window" => no_window = true,
                 "--headful" | "--headed" => headless = false,
                 "--port" => port = args.next().and_then(|v| v.parse().ok()),
                 other => {
@@ -68,6 +72,7 @@ impl GuiConfig {
             },
             control_dir: control::control_dir(),
             port,
+            no_window,
         }
     }
 }

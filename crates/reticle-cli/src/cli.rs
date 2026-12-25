@@ -42,66 +42,107 @@ use serde_json::{json, Value};
 
 /// 专供 AI agent 使用的浏览器外壳。
 #[derive(Debug, Parser)]
-#[command(name = "reticle", version, about, long_about = None)]
+#[command(
+    name = "reticle",
+    bin_name = "reticle",
+    version,
+    about = "专供 AI agent 使用的浏览器外壳 · The browser an agent can aim",
+    long_about = None,
+    subcommand_precedence_over_arg = true
+)]
 pub struct Cli {
     /// Space 名（每个 Space = 独立内核进程 + 独立 user-data-dir + 独立端口）
-    #[arg(long, global = true, default_value = "default", value_name = "NAME")]
+    #[arg(
+        long,
+        global = true,
+        default_value = "default",
+        value_name = "NAME",
+        help_heading = "全局参数"
+    )]
     pub space: String,
 
     /// 输出单行 JSON 到 stdout
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "全局参数")]
     pub json: bool,
 
     /// 显式指定内核可执行文件（默认优先 Chrome，回退 Edge）
-    #[arg(long, global = true, value_name = "PATH")]
+    #[arg(long, global = true, value_name = "PATH", help_heading = "全局参数")]
     pub chrome: Option<PathBuf>,
 
     /// 追加给内核的参数（可重复；例如 --chrome-arg=--enable-features=WebMCP）
-    #[arg(long = "chrome-arg", global = true, value_name = "ARG")]
+    #[arg(
+        long = "chrome-arg",
+        global = true,
+        value_name = "ARG",
+        help_heading = "全局参数"
+    )]
     pub chrome_args: Vec<String>,
 
     /// 显示内核窗口（默认无头 headless；需要人工接管/看画面时显式传）
-    #[arg(long = "headful", alias = "headed", global = true)]
+    #[arg(
+        long = "headful",
+        alias = "headed",
+        global = true,
+        help_heading = "全局参数"
+    )]
     pub headful: bool,
 
     /// 已废弃的兼容参数：现默认已 headless，传入为 no-op
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "全局参数")]
     pub headless: bool,
 
     /// 输出调试日志
-    #[arg(long, global = true, short = 'v')]
+    #[arg(long, global = true, short = 'v', help_heading = "全局参数")]
     pub verbose: bool,
 
     /// 允许导航的域名（可重复；自动包含子域）。不传 = 不限制
-    #[arg(long = "allow-domain", global = true, value_name = "HOST")]
+    #[arg(
+        long = "allow-domain",
+        global = true,
+        value_name = "HOST",
+        help_heading = "全局参数"
+    )]
     pub allow_domain: Vec<String>,
 
     /// allowlist 文件（每行一个域名，`#` 开头为注释）
-    #[arg(long, global = true, value_name = "PATH")]
+    #[arg(long, global = true, value_name = "PATH", help_heading = "全局参数")]
     pub allowlist: Option<PathBuf>,
 
     /// 文件日志写成 JSON Lines（结构化日志，S6）
-    #[arg(long = "log-json", global = true)]
+    #[arg(long = "log-json", global = true, help_heading = "全局参数")]
     pub log_json: bool,
 
     /// 跳过常驻 serve，强制走直连（排查用）
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "全局参数")]
     pub direct: bool,
 
     /// 让该 Space 接管已在运行的浏览器（等价于先执行 `connect <target>`；Space 已 attach 时直接复用）
-    #[arg(long, global = true, value_name = "PORT|URL|WS")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "PORT|URL|WS",
+        help_heading = "全局参数"
+    )]
     pub cdp: Option<String>,
 
     /// 自动发现本机 Chrome/Edge 并接管（等价 `connect --auto-connect`；仅当 Space 尚未 attach 时执行）
-    #[arg(long = "auto-connect", global = true)]
+    #[arg(long = "auto-connect", global = true, help_heading = "全局参数")]
     pub auto_connect: bool,
 
     /// 动作后附带页面观测：网络失败 / console / 页面异常（折进 --json 的 observe 字段）
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "全局参数")]
     pub observe: bool,
 
     /// 危险动作审批：true=直接放行，gui=等 GUI 里人工确认；不传=拒绝
-    #[arg(long, global = true, value_name = "true|gui")]
+    /// （`--approve` 裸写等价于 true；写在子命令前/后都行）
+    #[arg(
+        long,
+        global = true,
+        value_name = "true|gui",
+        num_args = 0..=1,
+        default_missing_value = "true",
+        help_heading = "全局参数"
+    )]
     pub approve: Option<String>,
 
     #[command(subcommand)]
@@ -630,7 +671,7 @@ pub fn run_reap(cli: Cli) -> Result<u8> {
     match cli.cmd {
         Command::Space {
             action: SpaceAction::Reap { once },
-        } => space_reap(once),
+        } => space_reap(once, cli.json),
         _ => unreachable!("main.rs 只把 space reap 路由到这里"),
     }
 }
@@ -914,9 +955,10 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
         )),
     }
 
-    // 内核
+    // 内核（只探测一次：下面「记录版本 vs 当前版本」也复用它，避免重复一行日志）
     let mut kernel_failed = false;
-    match detect::detect_kernel(ctx.launch.kernel_path.as_deref()) {
+    let detected = detect::detect_kernel(ctx.launch.kernel_path.as_deref());
+    match &detected {
         Ok(k) => checks.push((
             "内核".to_string(),
             "ok",
@@ -984,20 +1026,38 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
     }
 
     // 已落盘的 Space 存活情况；顺带核对「记录的内核版本 vs 当前探测到的版本」
-    let detected_version = detect::detect_kernel(ctx.launch.kernel_path.as_deref())
-        .ok()
-        .map(|k| k.version);
+    let detected_version = detected.as_ref().ok().map(|k| k.version.clone());
     let spaces = SpaceState::list_all();
     if spaces.is_empty() {
         checks.push(("Space".to_string(), "warn", "还没有任何 Space".to_string()));
     }
     for space in spaces {
         let alive = reticle_core::kernel::is_alive(space.port, &space.ws_url).await;
-        let status = if alive { "ok" } else { "warn" };
         let attached = space.is_attached();
+        // 活跃 Space 再做一次真实 CDP 探活（1s 超时）：is_alive 只看端口/实例 uuid，
+        // 有时候内核还在、CDP 已经被别的东西占死，这种「假活」要报出来。
+        let mut cdp_note = String::new();
+        if alive && !space.ws_url.is_empty() {
+            let probe = async {
+                let client = CdpClient::connect(&space.ws_url).await.ok()?;
+                client
+                    .browser_call("Browser.getVersion", Value::Null)
+                    .await
+                    .ok()
+            };
+            match tokio::time::timeout(Duration::from_secs(1), probe).await {
+                Ok(Some(_)) => {}
+                Ok(None) => cdp_note = " CDP 探活失败（端口通但命令不应答）".to_string(),
+                Err(_) => cdp_note = " CDP 探活超时（1s）".to_string(),
+            }
+        }
+        let status = if alive && cdp_note.is_empty() {
+            "ok"
+        } else {
+            "warn"
+        };
         let detail = format!(
-            "{}: pid={} port={} kernel={} v{} {}{}",
-            space.name,
+            "pid={} port={} kernel={} v{} {}{}{}",
             space.pid,
             space.port,
             if space.kernel_kind.is_empty() {
@@ -1013,7 +1073,8 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
                 "已失效（浏览器已退出；attach 不会自动重启，需要重新 connect）".to_string()
             } else {
                 "已失效（下次命令会自动重启）".to_string()
-            }
+            },
+            cdp_note
         );
         checks.push((format!("Space {}", space.name), status, detail));
         if attached {
@@ -1037,14 +1098,27 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
         }
     }
 
-    let failed: Vec<&(String, &'static str, String)> =
-        checks.iter().filter(|c| c.1 == "fail").collect();
+    let fail_count = checks.iter().filter(|c| c.1 == "fail").count();
+    let warn_count = checks.iter().filter(|c| c.1 == "warn").count();
     let code = if kernel_failed {
         3
-    } else if failed.is_empty() {
+    } else if fail_count == 0 {
         0
     } else {
         1
+    };
+    // 三档结论：全部通过 / 通过（N 个警告） / 存在失败项。
+    let status = if fail_count > 0 {
+        "fail"
+    } else if warn_count > 0 {
+        "warn"
+    } else {
+        "ok"
+    };
+    let conclusion = match status {
+        "ok" => "全部通过".to_string(),
+        "warn" => format!("通过（{warn_count} 个警告）"),
+        _ => format!("存在失败项（{fail_count} 个失败 / {warn_count} 个警告）"),
     };
 
     if ctx.json {
@@ -1054,6 +1128,10 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
             .collect();
         ctx.emit_json(&json!({
             "ok": code == 0,
+            "status": status,
+            "warn_count": warn_count,
+            "fail_count": fail_count,
+            "conclusion": conclusion,
             "version": reticle_core::VERSION,
             "checks": items,
         }));
@@ -1061,14 +1139,7 @@ async fn doctor(ctx: &Ctx) -> Result<u8> {
         for (name, status, detail) in &checks {
             println!("[{status:4}] {name}: {detail}");
         }
-        println!(
-            "结论: {}",
-            match code {
-                0 => "全部通过",
-                3 => "内核不可用",
-                _ => "存在失败项",
-            }
-        );
+        println!("结论: {conclusion}");
     }
     Ok(code)
 }
@@ -2061,7 +2132,7 @@ async fn space_cmd(ctx: &Ctx, action: SpaceAction) -> Result<u8> {
     match action {
         SpaceAction::New { name, copy_from } => space_new(ctx, &name, copy_from.as_deref()).await,
         SpaceAction::List => space_list(ctx).await,
-        SpaceAction::Reap { once } => space_reap(once),
+        SpaceAction::Reap { once } => space_reap(once, ctx.json),
         SpaceAction::Close { name, purge } => space_close(&name, purge).await,
     }
 }
@@ -2226,12 +2297,12 @@ async fn space_list(ctx: &Ctx) -> Result<u8> {
 
 /// TTL 回收器：`--once` 单轮扫描（验收断言用），缺省常驻（每 [`reticle_core::reaper::SCAN_INTERVAL`] 一轮）。
 /// 是常驻服务，main.rs 已把它列进看门狗豁免名单。
-fn space_reap(once: bool) -> Result<u8> {
+fn space_reap(once: bool, json: bool) -> Result<u8> {
     let ttl = reticle_core::reaper::ttl_from_env();
     if once {
         // --once 是给验收/排查用的：这一轮每个 Space 的处置都要可见（skip_* 也是证据）。
         let outcomes = reticle_core::reaper::reap_pass(ttl)?;
-        print_reap_outcomes(&outcomes, true);
+        print_reap_outcomes(&outcomes, true, json);
         return Ok(0);
     }
     let started = std::time::Instant::now();
@@ -2242,7 +2313,7 @@ fn space_reap(once: bool) -> Result<u8> {
         paths::root_dir().display()
     );
     reticle_core::reaper::run_forever(ttl, |outcomes| {
-        print_reap_outcomes(outcomes, true);
+        print_reap_outcomes(outcomes, true, json);
     })?;
     tracing::debug!(elapsed = ?started.elapsed(), "reaper 退出");
     Ok(0)
@@ -2250,15 +2321,38 @@ fn space_reap(once: bool) -> Result<u8> {
 
 /// 打印一轮处置结果：只报 `reaped*` / `cleanup_stale_state`（skip_* 属于正常无操作，
 /// 常驻模式下打出来只会刷屏；`--once` 模式由调用方决定要不要全部展开）。
-fn print_reap_outcomes(outcomes: &[reticle_core::reaper::ReapOutcome], show_all: bool) {
-    for o in outcomes {
-        let interesting =
-            o.action != "skip_fresh" && o.action != "skip_locked" && o.action != "skip_attached";
-        if !interesting && !show_all {
-            continue;
+fn print_reap_outcomes(outcomes: &[reticle_core::reaper::ReapOutcome], show_all: bool, json: bool) {
+    let rows: Vec<&reticle_core::reaper::ReapOutcome> = outcomes
+        .iter()
+        .filter(|o| {
+            show_all
+                || (o.action != "skip_fresh"
+                    && o.action != "skip_locked"
+                    && o.action != "skip_attached")
+        })
+        .collect();
+    if json {
+        // --json：一行一个对象（JSONL），给脚本/验收解析。
+        for o in rows {
+            println!(
+                "{{\"reap\":\"{}\",\"space\":\"{}\",\"pid\":{},\"idle_ms\":{}}}",
+                o.action, o.name, o.pid, o.idle_ms
+            );
         }
+        return;
+    }
+    // 默认：可读表格（0.6.0）。
+    if rows.is_empty() {
+        println!("（没有 Space 需要处理）");
+        return;
+    }
+    println!(
+        "{:<22} {:<24} {:>8} {:>10}",
+        "ACTION", "SPACE", "PID", "IDLE_MS"
+    );
+    for o in rows {
         println!(
-            "{{\"reap\":\"{}\",\"space\":\"{}\",\"pid\":{},\"idle_ms\":{}}}",
+            "{:<22} {:<24} {:>8} {:>10}",
             o.action, o.name, o.pid, o.idle_ms
         );
     }

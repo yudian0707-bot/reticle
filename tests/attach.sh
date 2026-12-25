@@ -127,7 +127,7 @@ has "space list marks attached" "attached"
 # ---------------------------------------------------------------- 2. reap
 echo
 echo "-- 2. space reap --once：attached 只 skip_attached，进程存活 --"
-LAST="$(RETICLE_TTL_SECS=1 "$BIN" space reap --once 2>/dev/null)"; RC=$?
+LAST="$(RETICLE_TTL_SECS=1 "$BIN" --json space reap --once 2>/dev/null)"; RC=$?
 if [ "$RC" = "0" ]; then ok "space reap --once (rc=0)"; else bad "space reap --once rc=$RC"; fi
 has "reap reports skip_attached for space att" '"reap":"skip_attached","space":"att"'
 sleep 0.3

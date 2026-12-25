@@ -129,6 +129,22 @@ codex mcp add  reticle -- reticle mcp --space work
 | [`docs/build-chromium.md`](docs/build-chromium.md) | 自带内核怎么编 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 更新日志 |
 
+<details>
+<summary><b>常见排查速查表</b></summary>
+
+| 现象 | 先试什么 |
+|---|---|
+| `内核不可用` / 内核起不来 | `reticle doctor`；再 `reticle space close <name> --purge` 后重试 |
+| `元素未找到` / ref-stale | 页面变了：重新 `reticle snapshot`（ref 只在同一文档内有效） |
+| `安全闸门拒绝`（退出码 5） | 确认动作安全后 `--approve true`；或 `--approve gui` 到 GUI 里批 |
+| Chrome 144+ 弹「要允许远程调试吗」 | 点一次允许；要长期免弹框用 `reticle profile launch <name>` |
+| MCP 客户端显示 `Not connected` | 先在 shell 里跑 `reticle mcp --list`；宿主必须自己拉起 `reticle mcp`（stdio） |
+| GUI 没有画面 | Space 停在 `about:blank`：`reticle --space <name> open <url>` |
+| 人机抢鼠标 | GUI 顶栏点「接管中（Pause Agent）」→ agent 动作挂起 → 点「交还 Agent」 |
+| 内核/端口越积越多 | `reticle space reap --once`（可读表格）或 `reticle space reap`（常驻） |
+
+</details>
+
 ## 仓库结构
 
 ```text
