@@ -141,5 +141,97 @@ if grep -q '"ok":false' "$WORK/boom-out.json" 2>/dev/null; then ok "--strict-obs
 if grep -q '500' "$WORK/boom-out.json" 2>/dev/null; then ok "--strict-observe 报错里带 500"; else bad "--strict-observe 报错里没有 500"; fi
 kill "$BOOM_PID" >/dev/null 2>&1 || true
 echo
-echo "flow: $pass passed, $fail failed"
 [ "$fail" = 0 ]
+
+# ---- flow 2.0：录制 hover / dblclick / upload / tab ----
+cat > "$WORK/site/g.html" <<'EOF2'
+<!doctype html><html><head><meta charset="utf-8"><title>G</title></head><body>
+<button id="save" data-testid="save">Save</button>
+<input id="q" placeholder="query">
+<input id="file" type="file">
+<button id="中文">中</button>
+</body></html>
+EOF2
+URL2="http://127.0.0.1:$PORT/g.html"
+F2="$(cygpath -m "$WORK/flow2.json")"
+printf 'upload-payload' > "$WORK/upload.txt"
+"$BIN" --space fl --record "$F2" open "$URL2" >/dev/null 2>&1
+"$BIN" --space fl --record "$F2" hover "#save" >/dev/null 2>&1
+"$BIN" --space fl --record "$F2" dblclick "#save" >/dev/null 2>&1
+"$BIN" --space fl --record "$F2" upload "#file" "$(cygpath -m "$WORK/upload.txt")" >/dev/null 2>&1
+"$BIN" --space fl --record "$F2" tab list >/dev/null 2>&1
+OPS="$(PYTHONIOENCODING=utf-8 python -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print(','.join(s['op'] for s in d['steps']))" "$F2")"
+eq "flow 2.0 录制 op 序列" "$OPS" "open,hover,dblclick,upload,tab"
+
+# ---- flow 2.0：断言三件套（通过 + 失败分支）----
+AFLOW="$(cygpath -m "$WORK/assert.json")"
+cat > "$WORK/assert.json" <<EOF2
+{"version":1,"created_ms":1,"steps":[
+ {"op":"open","url":"$URL2"},
+ {"op":"assert-text","target":"#save","text":"Save"},
+ {"op":"assert-url","contains":"g.html"},
+ {"op":"assert-selector","target":"#save","state":"visible"},
+ {"op":"assert-selector","target":"#nope","state":"exists","negate":true},
+ {"op":"evaluate","expression":"1+1"}
+]}
+EOF2
+"$BIN" --space fl --json flow run "$AFLOW" > "$WORK/assert-out.json" 2> "$WORK/assert-err.txt"; RC=$?
+eq "断言三件套全通过 rc" "$RC" "0"
+has "断言回放动作数含 evaluate" "$(cat "$WORK/assert-out.json")" '"op":"evaluate"'
+cat > "$WORK/assert-bad.json" <<EOF2
+{"version":1,"created_ms":1,"steps":[
+ {"op":"open","url":"$URL2"},
+ {"op":"assert-text","target":"#save","text":"绝不该出现的文本"}
+]}
+EOF2
+"$BIN" --space fl flow run "$(cygpath -m "$WORK/assert-bad.json")" >/dev/null 2> "$WORK/assert-bad.err"; RC=$?
+eq "assert-text 失败退出码" "$RC" "1"
+has "assert-text 失败原因" "$(cat "$WORK/assert-bad.err")" "assert-text"
+
+# ---- flow inspect：总览 + 变量清单（human / --json）----
+INSP="$(RETICLE_FORCE_COLOR=0 "$BIN" flow inspect "$F2" 2>&1)"
+has "flow inspect 标题" "$INSP" "FLOW INSPECT"
+has "flow inspect 列 op" "$INSP" "hover"
+IJ="$("$BIN" --json flow inspect "$F2" 2>&1)"
+eq "flow inspect --json 步数" "$(printf '%s' "$IJ" | jget "len(d['items'])")" "5"
+
+# ---- --from-step：1-indexed 断点续跑 ----
+"$BIN" --space fl --json flow run "$F2" --from-step 3 > "$WORK/from3.json" 2>/dev/null; RC=$?
+eq "from-step 3 rc" "$RC" "0"
+eq "from-step 3 只跑 3 步" "$(cat "$WORK/from3.json" | jget "len(d['actions'])")" "3"
+"$BIN" --space fl flow run "$F2" --from-step 99 >/dev/null 2> "$WORK/from99.err"; RC=$?
+eq "from-step 越界退出码" "$RC" "2"
+has "from-step 越界提示" "$(cat "$WORK/from99.err")" "from-step"
+
+# ---- --report：单文件 HTML 回放报告（通过 / 失败带截图）----
+REP="$(cygpath -m "$WORK/report.html")"
+"$BIN" --space fl flow run "$AFLOW" --report "$REP" >/dev/null 2>&1; RC=$?
+eq "生成通过报告 rc" "$RC" "0"
+if [ -f "$WORK/report.html" ]; then ok "通过报告文件存在"; else bad "通过报告文件缺失"; fi
+RH="$(cat "$WORK/report.html" 2>/dev/null)"
+has "报告含仪器总览" "$RH" "FLOW REPORT"
+has "报告含步骤表头" "$RH" "TARGET"
+has "报告状态 PASSED" "$RH" "PASSED"
+BADREP="$(cygpath -m "$WORK/report-bad.html")"
+"$BIN" --space fl flow run "$(cygpath -m "$WORK/assert-bad.json")" --report "$BADREP" >/dev/null 2>&1; RC=$?
+eq "生成失败报告 rc" "$RC" "1"
+BH="$(cat "$WORK/report-bad.html" 2>/dev/null)"
+has "失败报告状态 FAILED" "$BH" "FAILED"
+has "失败报告内嵌截图" "$BH" "data:image/png;base64,"
+
+# ---- Windows 中文 UTF-8：--target-file / @file 免疫 ----
+printf '#q' > "$WORK/sel.txt"
+printf '中文输入' > "$WORK/body.txt"
+"$BIN" --space fl open "$URL2" >/dev/null 2>&1
+"$BIN" --space fl --target-file "$(cygpath -m "$WORK/sel.txt")" type ignored "@$(cygpath -m "$WORK/body.txt")" >/dev/null 2>&1; RC=$?
+eq "--target-file + @file 输入 rc" "$RC" "0"
+VAL="$("$BIN" --space fl --json evaluate "document.querySelector('#q').value" 2>/dev/null)"
+has "中文文本按 UTF-8 写入" "$VAL" "中文输入"
+"$BIN" --space fl type "#q" "@@literal" >/dev/null 2>&1
+VAL2="$("$BIN" --space fl --json evaluate "document.querySelector('#q').value" 2>/dev/null)"
+has "@@ 转义成字面量 @" "$VAL2" "@literal"
+printf '#中文' > "$WORK/sel2.txt"
+"$BIN" --space fl --target-file "$(cygpath -m "$WORK/sel2.txt")" click ignored >/dev/null 2>&1; RC=$?
+eq "中文定位符点击 rc" "$RC" "0"
+
+echo "flow: $pass passed, $fail failed"

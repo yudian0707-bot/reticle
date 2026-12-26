@@ -38,27 +38,46 @@ pub(crate) fn network_cmd(
             ctx.space
         )
     } else {
-        items
-            .iter()
-            .map(|e| {
-                let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
-                let status = e
-                    .get("status")
-                    .and_then(Value::as_u64)
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "-".to_string());
-                let method = e.get("method").and_then(Value::as_str).unwrap_or("?");
-                let url = e.get("url").and_then(Value::as_str).unwrap_or("");
-                let ms = e
-                    .get("ms")
-                    .and_then(Value::as_u64)
-                    .map(|m| format!("{m}ms"))
-                    .unwrap_or_default();
-                let err = e.get("error").and_then(Value::as_str).unwrap_or("");
-                format!("#{seq}  {status:>3}  {method:<6} {url}  {ms}  {err}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        let st = Style::detect();
+        let mut out = format!(
+            "{}  {}
+{}",
+            st.bold(&st.accent("NETWORK")),
+            st.muted(&format!("{} · {} 条", ctx.space, items.len())),
+            st.hr(78)
+        );
+        for e in &items {
+            let seq = e.get("seq").and_then(Value::as_u64).unwrap_or(0);
+            let code = e.get("status").and_then(Value::as_u64);
+            let status = match code {
+                Some(c) if c >= 500 => st.danger(&format!("{c}")),
+                Some(c) if c >= 400 => st.danger(&format!("{c}")),
+                Some(c) if c >= 300 => st.accent(&format!("{c}")),
+                Some(c) => st.ok(&format!("{c}")),
+                None => st.muted("---"),
+            };
+            let method = e.get("method").and_then(Value::as_str).unwrap_or("?");
+            let url = e.get("url").and_then(Value::as_str).unwrap_or("");
+            let ms = e
+                .get("ms")
+                .and_then(Value::as_u64)
+                .map(|m| format!("{m}ms"))
+                .unwrap_or_default();
+            let err = e.get("error").and_then(Value::as_str).unwrap_or("");
+            out.push_str(&format!(
+                "
+{} {} {} {} {}",
+                st.muted(&format!("#{seq}")),
+                st.pad_left(&status, 3),
+                st.pad(method, 6),
+                st.trunc(url, 46),
+                st.muted(&ms)
+            ));
+            if !err.is_empty() {
+                out.push_str(&format!(" {}", st.danger(err)));
+            }
+        }
+        out
     };
     ctx.emit(
         json!({"ok": true, "space": ctx.space, "count": total, "events": items}),

@@ -1,0 +1,96 @@
+use super::*;
+use reticle_core::action::Approval;
+use reticle_core::error::{AbError, Result};
+use serde_json::{json, Value};
+
+/// MCP `tools/call`：全部工具经 `SessionPool` + `cmd::exec` 执行。
+pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) -> Value {
+    let Some(params) = params else {
+        return rpc_error(id, -32602, "tools/call 缺少 params".to_string());
+    };
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !args.is_object() {
+        return rpc_error(id, -32602, "arguments 必须是 JSON 对象".to_string());
+    }
+    // 官方 conformance 夹具（默认不注册；只有 RETICLE_MCP_TEST_FIXTURES=1 才走到）
+    if crate::mcp_mrtr::fixtures_enabled() {
+        if let Some(response) = crate::mcp_mrtr::fixture_call(name, params, &id) {
+            return response;
+        }
+    }
+    let space = arg_str(&args, "space").unwrap_or(&st.space).to_string();
+    let policy = st.policy.clone();
+    let approval = approval_of(&args);
+    let since = reticle_core::events::now_ms();
+    let want_observe = arg_bool(&args, "observe");
+
+    // click / dblclick：Deny 时先过 MRTR/危险闸门；Auto/Gui 直接交给 cmd 层。
+    let mut effective = approval;
+    if matches!(name, "click" | "dblclick") && approval == Approval::Deny {
+        let Some(target) = arg_str(&args, "target") else {
+            return rpc_ok(
+                id,
+                tool_error(&AbError::BadArg(format!("{name} 缺少 target"))),
+            );
+        };
+        match gate_action(st, &space, &id, params, name, target).await {
+            Ok(Gated::Execute) => effective = Approval::Auto,
+            Ok(Gated::Respond(response)) => return response,
+            Err(e) => return rpc_ok(id, tool_error(&e)),
+        }
+    }
+
+    let result: Result<Value> = match name {
+        // 全机 Space 概览：不需要目标 Space 存活，也不该占一条会话。
+        "spaces" => Ok(reticle_core::space::spaces_overview().await),
+        "tab" => tab_tool(st, &space, &policy, effective, &args).await,
+        "observe_query" => observe_query_tool(&space, &args),
+        "webmcp" => webmcp_tool(st, &space, &args).await,
+        "connect" => connect_tool(st, &space, &args).await,
+        "snapshot" => snapshot_tool(st, &space, &policy, effective, &args).await,
+        "screenshot" => screenshot_tool(st, &space, &args).await,
+        _ => match op_from_tool(name, &args) {
+            Ok(Some(op)) => st
+                .pool
+                .exec(&space, &policy, effective, op)
+                .await
+                .map(|reply| reply.json),
+            Ok(None) => Err(AbError::BadArg(format!("未知工具: {name}"))),
+            Err(e) => Err(e),
+        },
+    };
+
+    match result {
+        Ok(mut value) => {
+            if want_observe {
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("observe".to_string(), observe_summary(&space, since));
+                }
+            }
+            // 截图：把 base64 从文本 JSON 里摘出来，单独作为 image 内容返回。
+            let image = value
+                .as_object_mut()
+                .and_then(|obj| obj.remove("_image"))
+                .and_then(|v| v.as_str().map(str::to_string));
+            let text = serde_json::to_string(&value).unwrap_or_default();
+            let mut content = vec![json!({"type": "text", "text": text})];
+            if let Some(data) = image {
+                content.push(json!({"type": "image", "data": data, "mimeType": "image/png"}));
+            }
+            rpc_ok(
+                id,
+                json!({
+                    "content": content,
+                    "isError": false,
+                    "resultType": "complete",
+                    "structuredContent": value,
+                }),
+            )
+        }
+        Err(e) => rpc_ok(id, tool_error(&e)),
+    }
+}

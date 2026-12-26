@@ -14,6 +14,17 @@ no()  { if printf '%s' "$2" | grep -qF -- "$3"; then bad "$1 — unexpected: $3"
 eq()  { if [ "$2" = "$3" ]; then ok "$1 ($2)"; else bad "$1 — want '$3' got '$2'"; fi; }
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
+ansi_count() { PYTHONIOENCODING=utf-8 python -c "import sys;print(sys.stdin.buffer.read().count(b''))"; }
+
+# ---- 零 ANSI 铁律：--json / 管道 / NO_COLOR ----
+eq "ANSI: --json 零转义" "$(printf '%s' "$("$BIN" --json doctor 2>&1)" | ansi_count)" "0"
+eq "ANSI: 非 TTY 管道零转义" "$(printf '%s' "$("$BIN" doctor 2>&1 | cat)" | ansi_count)" "0"
+eq "ANSI: NO_COLOR 压过 FORCE_COLOR" "$(printf '%s' "$(RETICLE_FORCE_COLOR=1 NO_COLOR=1 "$BIN" doctor 2>&1)" | ansi_count)" "0"
+FORCED="$(RETICLE_FORCE_COLOR=1 "$BIN" doctor 2>&1)"
+if [ "$(printf '%s' "$FORCED" | ansi_count)" -gt 0 ]; then ok "ANSI: FORCE_COLOR 下 TTY 配色生效"; else bad "ANSI: FORCE_COLOR 没上色"; fi
+has "ANSI: 精密体检表头" "$FORCED" "内核"
+SPACES_FORCED="$(RETICLE_FORCE_COLOR=1 "$BIN" spaces 2>&1)"
+has "space list 精密表头" "$SPACES_FORCED" "SPACES"
 
 HELP="$("$BIN" --help 2>&1)"
 has "--help 带一句话定位" "$HELP" "专供 AI agent 使用的浏览器外壳"
@@ -26,7 +37,11 @@ for args in "--approve click" "click --approve" "--approve gui click" "--approve
   OUT="$("$BIN" $args --json 2>&1)"; RC=$?
   eq "approve 解析: reticle $args (rc)" "$RC" "2"
   no  "approve 解析: reticle $args (clap 没把 --approve 当未知参数)" "$OUT" "unexpected argument"
-  has "approve 解析: reticle $args (缺 <TARGET> 由 clap 报)" "$OUT" "<TARGET>"
+  if printf '%s' "$OUT" | grep -qE '<TARGET>|目标不能为空'; then
+    ok "approve 解析: reticle $args (缺目标有明确提示)"
+  else
+    bad "approve 解析: reticle $args (缺目标提示缺失): $OUT"
+  fi
 done
 
 # 默认 stderr 安静
@@ -35,7 +50,7 @@ eq "--version 默认 stderr 为空" "$ERR" ""
 
 # doctor
 DOC="$("$BIN" doctor 2>&1)"
-case "$DOC" in *"结论: 全部通过"*|*"结论: 通过（"*|*"结论: 存在失败项"*) ok "doctor 三档结论";; *) bad "doctor 结论格式: $(printf '%s' "$DOC" | tail -1)";; esac
+case "$DOC" in *"全部通过"*|*"通过（"*|*"存在失败项"*) ok "doctor 三档结论";; *) bad "doctor 结论格式: $(printf '%s' "$DOC" | tail -1)";; esac
 DJ="$("$BIN" --json doctor 2>&1)"
 for key in status warn_count fail_count conclusion; do
   if printf '%s' "$DJ" | grep -q "\"$key\""; then ok "doctor --json 有 $key"; else bad "doctor --json 缺 $key"; fi

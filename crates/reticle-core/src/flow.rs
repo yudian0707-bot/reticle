@@ -173,7 +173,7 @@ pub fn render(value: &Value, vars: &std::collections::BTreeMap<String, String>) 
 
 /// 从 step 构造 `Op`：`target` 为空时用 `targets[0]`；给 `override_target` 时用它（降级重试）。
 pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate::agent::cmd::Op> {
-    use crate::agent::cmd::Op;
+    use crate::agent::cmd::{AssertMode, Op, SelectorState};
     let op = step.get("op").and_then(Value::as_str).unwrap_or("");
     let target = override_target
         .map(str::to_string)
@@ -258,6 +258,87 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
                 .get("timeout_ms")
                 .and_then(Value::as_u64)
                 .unwrap_or(10_000),
+        },
+        "upload" => Op::Upload {
+            target: need_target(target)?,
+            files: step
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            diff,
+        },
+        "evaluate" => Op::Evaluate {
+            expression: step
+                .get("expression")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        },
+        "screenshot" => Op::Screenshot {
+            out: step.get("out").and_then(Value::as_str).map(str::to_string),
+        },
+        "tab" => Op::Tab {
+            action: step
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("list")
+                .to_string(),
+            target: step
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            url: step.get("url").and_then(Value::as_str).map(str::to_string),
+        },
+        "assert-text" => Op::AssertText {
+            target: step
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            text: step
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            mode: match step
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("contains")
+            {
+                "exact" => AssertMode::Exact,
+                _ => AssertMode::Contains,
+            },
+            negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
+        },
+        "assert-url" => Op::AssertUrl {
+            contains: step
+                .get("contains")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            regex: step
+                .get("regex")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
+        },
+        "assert-selector" => Op::AssertSelector {
+            target: need_target(target)?,
+            state: match step
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("exists")
+            {
+                "visible" => SelectorState::Visible,
+                "count" => SelectorState::Count,
+                _ => SelectorState::Exists,
+            },
+            count: step.get("count").and_then(Value::as_u64),
+            negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
         },
         other => return Err(AbError::BadArg(format!("流程里不支持的步骤 op: {other}"))),
     };

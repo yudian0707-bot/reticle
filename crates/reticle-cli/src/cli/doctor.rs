@@ -212,10 +212,33 @@ pub(crate) async fn doctor(ctx: &Ctx) -> Result<u8> {
             "checks": items,
         }));
     } else {
+        let st = Style::detect();
+        let kernel = detected
+            .as_ref()
+            .map(|k| format!("{} · v{}", k.kind.as_str(), k.version))
+            .unwrap_or_else(|_| "未检测到".to_string());
+        println!(
+            "{}  {}   {}",
+            st.bold(&st.accent("reticle")),
+            st.muted(&format!("v{}", reticle_core::VERSION)),
+            st.muted(&format!("内核 {kernel}"))
+        );
+        println!("{}", st.hr(78));
         for (name, status, detail) in &checks {
-            println!("[{status:4}] {name}: {detail}");
+            let tag = match *status {
+                "ok" => st.ok("PASS"),
+                "warn" => st.accent("WARN"),
+                _ => st.danger("FAIL"),
+            };
+            println!("{}  {}  {}", tag, st.pad(name, 22), st.muted(detail));
         }
-        println!("结论: {conclusion}");
+        println!("{}", st.hr(78));
+        let verdict = match status {
+            "ok" => st.ok(&conclusion),
+            "warn" => st.accent(&conclusion),
+            _ => st.danger(&conclusion),
+        };
+        println!("{}  {}", st.muted("结论"), verdict);
     }
     Ok(code)
 }

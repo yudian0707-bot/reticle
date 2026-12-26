@@ -288,10 +288,10 @@ pub async fn highlight_point(client: &CdpClient, x: f64, y: f64) -> Result<()> {
     };
     client.page_call("Overlay.enable", json!({})).await?;
     let config = json!({
-        "showInfo": false,
-        "contentColor": { "r": 215, "g": 160, "b": 82, "a": 0.16 },
+        "showInfo": true,
+        "contentColor": { "r": 215, "g": 160, "b": 82, "a": 0.14 },
         "borderColor": { "r": 215, "g": 160, "b": 82, "a": 0.95 },
-        "paddingColor": { "r": 215, "g": 160, "b": 82, "a": 0.08 },
+        "paddingColor": { "r": 215, "g": 160, "b": 82, "a": 0.06 },
     });
     client
         .page_call(
@@ -326,10 +326,10 @@ pub async fn highlight_selector(client: &CdpClient, selector: &str) -> Result<()
     }
     client.page_call("Overlay.enable", json!({})).await?;
     let config = json!({
-        "showInfo": false,
-        "contentColor": { "r": 215, "g": 160, "b": 82, "a": 0.16 },
-        "borderColor": { "r": 227, "g": 179, "b": 106, "a": 0.98 },
-        "paddingColor": { "r": 215, "g": 160, "b": 82, "a": 0.08 },
+        "showInfo": true,
+        "contentColor": { "r": 215, "g": 160, "b": 82, "a": 0.14 },
+        "borderColor": { "r": 215, "g": 160, "b": 82, "a": 0.95 },
+        "paddingColor": { "r": 215, "g": 160, "b": 82, "a": 0.06 },
     });
     client
         .page_call(

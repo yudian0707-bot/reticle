@@ -127,34 +127,58 @@ pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
         ctx.emit_json(&json!({"ok": true, "count": rows.len(), "spaces": rows}));
         return Ok(0);
     }
+    let st = Style::detect();
     println!(
-        "{:<16} {:>8} {:>6} {:>5} {:>10}  KERNEL",
-        "NAME", "PID", "PORT", "TABS", "UPTIME"
+        "{}  {}",
+        st.bold(&st.accent("SPACES")),
+        st.muted(&format!(
+            "{} 个 · {}",
+            rows.len(),
+            paths::root_dir().display()
+        ))
+    );
+    println!("{}", st.hr(78));
+    println!(
+        "{} {} {} {} {} {}  {}",
+        st.muted(&st.pad("NAME", 16)),
+        st.muted(&st.pad("MODE", 7)),
+        st.muted(&st.pad_left("PID", 7)),
+        st.muted(&st.pad_left("PORT", 6)),
+        st.muted(&st.pad_left("TABS", 4)),
+        st.muted(&st.pad_left("UPTIME", 9)),
+        st.muted("FLAGS")
     );
     for row in &rows {
+        let alive = row["alive"].as_bool().unwrap_or(false);
+        let name = row["name"].as_str().unwrap_or("?");
+        let name = if alive {
+            st.pad(name, 16)
+        } else {
+            st.muted(&st.pad(name, 16))
+        };
         let tabs = row["tabs"]
             .as_u64()
             .map(|v| v.to_string())
             .unwrap_or_else(|| "-".to_string());
+        let mut flags: Vec<String> = Vec::new();
+        if row["attached"].as_bool().unwrap_or(false) {
+            flags.push(st.accent("attached"));
+        }
+        if row["pinned"].as_bool().unwrap_or(false) {
+            flags.push(st.accent("pinned"));
+        }
+        if !alive {
+            flags.push(st.danger("dead"));
+        }
         println!(
-            "{:<16} {:>8} {:>6} {:>5} {:>10}  {}{}",
-            row["name"].as_str().unwrap_or("?"),
-            row["pid"].as_u64().unwrap_or(0),
-            row["port"].as_u64().unwrap_or(0),
-            tabs,
-            row["uptime"].as_str().unwrap_or("-"),
-            row["kernel"].as_str().unwrap_or("?"),
-            match (
-                row["attached"].as_bool().unwrap_or(false),
-                row["alive"].as_bool().unwrap_or(false),
-                row["pinned"].as_bool().unwrap_or(false),
-            ) {
-                (true, true, true) => " attached pinned",
-                (true, true, false) => " attached",
-                (true, false, _) => " attached (dead)",
-                (false, true, _) => "",
-                (false, false, _) => " (dead)",
-            },
+            "{} {} {} {} {} {}  {}",
+            name,
+            st.pad(row["mode"].as_str().unwrap_or("?"), 7),
+            st.pad_left(&row["pid"].as_u64().unwrap_or(0).to_string(), 7),
+            st.pad_left(&row["port"].as_u64().unwrap_or(0).to_string(), 6),
+            st.pad_left(&tabs, 4),
+            st.pad_left(row["uptime"].as_str().unwrap_or("-"), 9),
+            flags.join(" ")
         );
     }
     Ok(0)
