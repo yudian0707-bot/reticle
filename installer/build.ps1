@@ -36,6 +36,8 @@ if (-not (Test-Path $stage)) {
 # 2) refresh staged files from the repo / cargo output
 $exe = Join-Path $root 'target\release\reticle.exe'
 if (Test-Path $exe) { Copy-Item $exe $stage -Force }
+$gui = Join-Path $root 'target\release\reticle-gui.exe'
+if (Test-Path $gui) { Copy-Item $gui $stage -Force } else { Write-Warning 'target\release\reticle-gui.exe missing - installer ships without GUI' }
 foreach ($f in 'README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md') {
   Copy-Item (Join-Path $root $f) $stage -Force
 }

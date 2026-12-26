@@ -231,3 +231,118 @@ pub(crate) fn to_error(value: &Value, action: &str, target: &Target) -> AbError 
         _ => AbError::Other(detail),
     }
 }
+
+/// GUI Aim 模式（0.8.0）：按视口坐标取元素并返回检视信息（tag / role / name / ref / targets / rect）。
+///
+/// 坐标是页面 CSS 像素（GUI 已经把画布坐标按缩放换算好）。
+pub async fn inspect_point(client: &CdpClient, x: f64, y: f64) -> Result<Value> {
+    ensure_query_api(client).await?;
+    let js = format!(
+        r#"JSON.stringify((window.__ab && window.__ab.inspectAt) ? window.__ab.inspectAt({x}, {y}) : null)"#
+    );
+    let value = client.evaluate_isolated(&js).await?;
+    let parsed: Value = match value.as_str() {
+        Some(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        None => value,
+    };
+    if parsed.is_null() {
+        return Err(AbError::Other(
+            "inspectAt 不可用（页面尚未注入查询引擎，或注入脚本版本过旧）".to_string(),
+        ));
+    }
+    Ok(parsed)
+}
+
+/// GUI Aim 模式：用品牌琥珀色 Overlay 高亮坐标处的元素。
+///
+/// 零 DOM 注入；高亮一直保留到下一次 `highlight_point` / `clear_highlight`。
+pub async fn highlight_point(client: &CdpClient, x: f64, y: f64) -> Result<()> {
+    ensure_query_api(client).await?;
+    let js = format!(
+        r#"(() => {{ const el = (window.__ab && window.__ab.elementAtPoint) ? window.__ab.elementAtPoint({x}, {y}) : null; return el || null; }})()"#
+    );
+    let object_id = client.evaluate_isolated_object(&js, "ab-inspect").await?;
+    let Some(object_id) = object_id else {
+        return Ok(());
+    };
+    let described = client
+        .page_call("DOM.describeNode", json!({ "objectId": object_id }))
+        .await;
+    // 句柄用完就放，别把页面对象钉在 CDP 的 objectGroup 里。
+    let _ = client
+        .page_call(
+            "Runtime.releaseObjectGroup",
+            json!({ "objectGroup": "ab-inspect" }),
+        )
+        .await;
+    let described = described?;
+    let node_type = described
+        .pointer("/node/nodeType")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let backend = described
+        .pointer("/node/backendNodeId")
+        .and_then(Value::as_u64);
+    let Some(backend) = backend.filter(|_| node_type == 1) else {
+        return Ok(());
+    };
+    client.page_call("Overlay.enable", json!({})).await?;
+    let config = json!({
+        "showInfo": false,
+        "contentColor": { "r": 215, "g": 160, "b": 82, "a": 0.16 },
+        "borderColor": { "r": 215, "g": 160, "b": 82, "a": 0.95 },
+        "paddingColor": { "r": 215, "g": 160, "b": 82, "a": 0.08 },
+    });
+    client
+        .page_call(
+            "Overlay.highlightNode",
+            json!({ "backendNodeId": backend, "highlightConfig": config }),
+        )
+        .await?;
+    Ok(())
+}
+
+/// 按选择器高亮（Aim 检视卡与琥珀框必须是同一个元素）。
+pub async fn highlight_selector(client: &CdpClient, selector: &str) -> Result<()> {
+    if selector.trim().is_empty() {
+        return Err(AbError::BadArg("空选择器".to_string()));
+    }
+    let doc = client
+        .page_call("DOM.getDocument", json!({ "depth": 0 }))
+        .await?;
+    let root = doc
+        .pointer("/root/nodeId")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| AbError::BadArg("DOM.getDocument 没有 root".to_string()))?;
+    let found = client
+        .page_call(
+            "DOM.querySelector",
+            json!({ "nodeId": root, "selector": selector }),
+        )
+        .await?;
+    let node = found.get("nodeId").and_then(Value::as_u64).unwrap_or(0);
+    if node == 0 {
+        return Err(AbError::BadArg(format!("选择器没命中: {selector}")));
+    }
+    client.page_call("Overlay.enable", json!({})).await?;
+    let config = json!({
+        "showInfo": false,
+        "contentColor": { "r": 215, "g": 160, "b": 82, "a": 0.16 },
+        "borderColor": { "r": 227, "g": 179, "b": 106, "a": 0.98 },
+        "paddingColor": { "r": 215, "g": 160, "b": 82, "a": 0.08 },
+    });
+    client
+        .page_call(
+            "Overlay.highlightNode",
+            json!({ "nodeId": node, "highlightConfig": config }),
+        )
+        .await?;
+    Ok(())
+}
+
+/// 清除 Aim 高亮。
+pub async fn clear_highlight(client: &CdpClient) -> Result<()> {
+    let _ = client.page_call("Overlay.hideHighlight", json!({})).await;
+    let _ = client.page_call("Overlay.disable", json!({})).await;
+    Ok(())
+}

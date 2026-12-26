@@ -182,7 +182,7 @@ async fn screencast(hub: Arc<Hub>) {
                             .await;
                         if last_log.elapsed() > Duration::from_secs(10) {
                             let fps = count as f64 / last_log.elapsed().as_secs_f64();
-                            hub.log(format!("推流 {fps:.1} fps（累计 {count} 帧）"));
+                            hub.log(format!("推流 {fps:.1} fps（10s 均值）"));
                             last_log = std::time::Instant::now();
                         }
                     }

@@ -92,7 +92,10 @@ impl Target {
 /// - `xpath=//button[1]`（XPath 表达式，命中元素或文本节点——文本节点取宿主元素）。
 mod probes;
 use probes::*;
-pub use probes::{describe_targets, ensure_query_api};
+pub use probes::{
+    clear_highlight, describe_targets, ensure_query_api, highlight_point, highlight_selector,
+    inspect_point,
+};
 const QUERY_HELPER_JS: &str = r#"
   const __abQuery = (spec) => {
     if (!spec) return null;

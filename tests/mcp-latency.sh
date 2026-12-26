@@ -11,8 +11,8 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${RETICLE_BIN:-$ROOT/target/release/reticle.exe}"
-PORT="${MCP_LAT_PORT:-8792}"
-SERVE_PORT="${MCP_LAT_SERVE_PORT:-8793}"
+PORT="${MCP_LAT_PORT:-18792}"
+SERVE_PORT="${MCP_LAT_SERVE_PORT:-18793}"
 WORK="$(mktemp -d 2>/dev/null || echo /tmp/mcp-latency.$$)"
 export RETICLE_HOME="$(cygpath -m "$WORK/home" 2>/dev/null || echo "$WORK/home")"
 mkdir -p "$RETICLE_HOME" "$WORK/site"

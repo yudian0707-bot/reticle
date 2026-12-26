@@ -40,8 +40,10 @@ use reticle_core::snapshot::{self, Scope};
 use reticle_core::space::{Session, SpaceState};
 mod doctor;
 mod flow;
+mod gui;
 use doctor::*;
 use flow::*;
+use gui::*;
 mod connect;
 mod cookies;
 mod observe;
@@ -504,6 +506,15 @@ pub enum Command {
         #[arg(long)]
         allow_attach: bool,
     },
+    /// 图形控制台（reticle-gui）：实时画面 + 地址栏 + 标签页 + Aim 准星取元素
+    Gui {
+        /// GUI 本地服务端口（默认从 18100 起找空闲）
+        #[arg(long)]
+        port: Option<u16>,
+        /// 验收模式：不创建窗口，只跑本地服务（脚本用）
+        #[arg(long, hide = true)]
+        no_window: bool,
+    },
     /// 轻录放：validate / run 流程文件
     Flow {
         #[command(subcommand)]
@@ -773,6 +784,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
             | Command::Doctor
             | Command::Serve { .. }
             | Command::Mcp { .. }
+            | Command::Gui { .. }
             | Command::TestServer { .. }
     );
     if !skip_pre_attach && (cdp_flag.is_some() || auto_connect_flag) {
@@ -937,6 +949,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
             )
             .await
         }
+        Command::Gui { port, no_window } => gui_cmd(&ctx, port, no_window).await,
         Command::TestServer { port } => crate::testserver::serve(port).await,
     }
 }

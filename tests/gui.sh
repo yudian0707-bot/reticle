@@ -49,7 +49,7 @@ sleep 2.5
 
 jq_get() { PYTHONIOENCODING=utf-8 python -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$1"; }
 
-# 页面结构（GUI 2.0 的三栏标题 / 主题 / 接入示例）
+# 页面结构（GUI 3.0 的三栏标题 / 主题 / 接入示例）
 HTML="$(curl -s --max-time 5 "http://127.0.0.1:$PORT/")"
 for token in SPACES VIEWPORT EVENTS 'data-theme="light"' 'prefers-color-scheme' 'reticle mcp --space'; do
   if printf '%s' "$HTML" | grep -qF -- "$token"; then ok "页面含 $token"; else bad "页面缺 $token"; fi
@@ -157,6 +157,66 @@ sleep 1.5
 CODE="$(curl -s -o "$WORK/f2.jpg" -w '%{http_code}' --max-time 5 "http://127.0.0.1:$PORT/api/frame.jpg")"
 eq "切换后 frame.jpg 200" "$CODE" "200"
 
+# ---- 导航：goto / back / forward / reload（GUI 3.0 地址栏）----
+R="$(curl -s --max-time 10 -X POST -H 'content-type: application/json' -d "{\"action\":\"goto\",\"url\":\"$URL_A\"}" "http://127.0.0.1:$PORT/api/navigate")"
+eq "navigate goto ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+sleep 1.2
+eq "goto 后 title=GUI-A" "$(state | jq_get "d['title']")" "GUI-A"
+eq "goto 后 can_back=True" "$(state | jq_get "d['history']['can_back']")" "True"
+R="$(curl -s --max-time 10 -X POST -H 'content-type: application/json' -d '{"action":"back"}' "http://127.0.0.1:$PORT/api/navigate")"
+eq "navigate back ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+sleep 1.2
+eq "back 后 title=GUI-B" "$(state | jq_get "d['title']")" "GUI-B"
+R="$(curl -s --max-time 10 -X POST -H 'content-type: application/json' -d '{"action":"forward"}' "http://127.0.0.1:$PORT/api/navigate")"
+eq "navigate forward ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+sleep 1.2
+eq "forward 后 title=GUI-A" "$(state | jq_get "d['title']")" "GUI-A"
+R="$(curl -s --max-time 10 -X POST -H 'content-type: application/json' -d '{"action":"reload"}' "http://127.0.0.1:$PORT/api/navigate")"
+eq "navigate reload ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+sleep 1.0
+
+# ---- 标签页：list / new / switch / close ----
+T="$(curl -s --max-time 5 "http://127.0.0.1:$PORT/api/tabs")"
+eq "tabs list ok" "$(printf '%s' "$T" | jq_get "d['ok']")" "True"
+eq "tabs list count>=1" "$(printf '%s' "$T" | jq_get "1 if d['count'] >= 1 else 0")" "1"
+R="$(curl -s --max-time 10 -X POST -H 'content-type: application/json' -d "{\"action\":\"new\",\"url\":\"$URL_B\"}" "http://127.0.0.1:$PORT/api/tabs")"
+eq "tab new ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+eq "tab new 后 count=2" "$(printf '%s' "$R" | jq_get "len(d['tabs'])")" "2"
+sleep 1.3
+eq "新标签页成为当前（title=GUI-B）" "$(state | jq_get "d['title']")" "GUI-B"
+OTHER="$(curl -s --max-time 5 "http://127.0.0.1:$PORT/api/tabs" | jq_get "[t['id'] for t in d['tabs'] if not t['current']][0]")"
+R="$(curl -s --max-time 10 -X POST -H 'content-type: application/json' -d "{\"action\":\"switch\",\"id\":\"$OTHER\"}" "http://127.0.0.1:$PORT/api/tabs")"
+eq "tab switch ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+sleep 1.3
+eq "tab switch 后 title=GUI-A" "$(state | jq_get "d['title']")" "GUI-A"
+CUR="$(curl -s --max-time 5 "http://127.0.0.1:$PORT/api/tabs" | jq_get "[t['id'] for t in d['tabs'] if t['current']][0]")"
+R="$(curl -s --max-time 10 -X POST -H 'content-type: application/json' -d "{\"action\":\"close\",\"id\":\"$CUR\"}" "http://127.0.0.1:$PORT/api/tabs")"
+eq "tab close ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+sleep 1.3
+eq "close 当前页后落到剩余标签（GUI-B）" "$(state | jq_get "d['title']")" "GUI-B"
+
+# ---- Aim 准星：/api/inspect 返回 ref/role/name/targets 链 ----
+"$BIN" --space gui2 snapshot >/dev/null 2>&1
+REF_B="$("$BIN" --space gui2 snapshot 2>/dev/null | grep '按钮B' | sed -n 's/.*ref=\([0-9]*\).*/\1/p' | head -1)"
+RECT_JSON="$("$BIN" --space gui2 evaluate 'JSON.stringify((() => { const r = document.getElementById("bb").getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })())' 2>/dev/null)"
+IX="$(printf '%s' "$RECT_JSON" | jq_get "d['x']")"
+IY="$(printf '%s' "$RECT_JSON" | jq_get "d['y']")"
+R="$(curl -s --max-time 10 -X POST -H 'content-type: application/json' -d "{\"x\":$IX,\"y\":$IY}" "http://127.0.0.1:$PORT/api/inspect")"
+eq "inspect ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+eq "inspect 命中 BUTTON" "$(printf '%s' "$R" | jq_get "d['info']['tag']")" "BUTTON"
+eq "inspect role=button" "$(printf '%s' "$R" | jq_get "d['info']['role']")" "button"
+eq "inspect name=按钮B" "$(printf '%s' "$R" | jq_get "d['info']['name']")" "按钮B"
+eq "inspect 带回 snapshot ref" "$(printf '%s' "$R" | jq_get "str(d['info']['ref'])")" "$REF_B"
+eq "inspect targets[0]=#bb" "$(printf '%s' "$R" | jq_get "d['info']['targets'][0]")" "#bb"
+eq "inspect targets 含 role 链" "$(printf '%s' "$R" | jq_get "1 if any('role=button' in t for t in d['info']['targets']) else 0")" "1"
+R="$(curl -s --max-time 5 -X POST "http://127.0.0.1:$PORT/api/inspect/clear")"
+eq "inspect clear ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+
+# ---- Aim 检视卡：追加步骤到 flow.json ----
+R="$(curl -s --max-time 5 -X POST -H 'content-type: application/json' -d '{"op":"click","targets":["#bb","role=button"]}' "http://127.0.0.1:$PORT/api/flow/append")"
+eq "flow append ok" "$(printf '%s' "$R" | jq_get "d['ok']")" "True"
+if [ -f "$RETICLE_HOME/flow.json" ] && grep -q '"op": "click"' "$RETICLE_HOME/flow.json"; then ok "flow.json 已落盘（含 click 步骤）"; else bad "flow.json 没写出来"; fi
+
 # ---- 人工接管：Pause 阻塞 CLI 动作，Resume 立即放行 ----
 "$BIN" --space gui2 snapshot >/dev/null 2>&1
 REF="$("$BIN" --space gui2 snapshot 2>/dev/null | grep '按钮B' | sed -n 's/.*ref=\([0-9]*\).*/\1/p' | head -1)"
@@ -182,6 +242,20 @@ if [ -z "$REF" ]; then bad "拿不到 gui2 的按钮 ref"; else
     eq "点击返回 ok" "$(cat "$WORK/click.json" 2>/dev/null | jq_get "d['ok']")" "True"
   fi
 fi
+
+# ---- CLI：reticle gui 一键拉起同目录 reticle-gui.exe ----
+taskkill //PID "$GUI_PID" //F >/dev/null 2>&1 || true
+sleep 1
+PORT_CLI="${GUI_CLI_PORT:-18397}"
+"$BIN" --space gui2 gui --no-window --port "$PORT_CLI" >"$WORK/gui-cli.log" 2>&1 &
+CLI_PID=$!
+sleep 3
+S2="$(curl -s --max-time 5 "http://127.0.0.1:$PORT_CLI/api/state")"
+eq "reticle gui 拉起成功（/api/state ok）" "$(printf '%s' "$S2" | jq_get "d['ok']")" "True"
+taskkill //PID "$CLI_PID" //T //F >/dev/null 2>&1 || true
+for pid in $(netstat -ano 2>/dev/null | grep -E ":$PORT_CLI " | grep LISTENING | awk '{print $5}' | sort -u); do
+  taskkill //PID "$pid" //F >/dev/null 2>&1 || true
+done
 
 echo
 echo "gui: $pass passed, $fail failed"

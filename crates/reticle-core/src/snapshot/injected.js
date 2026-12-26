@@ -1361,12 +1361,76 @@
     });
   }
 
+  // ── GUI Aim 模式（0.8.0）：按视口坐标取元素 + 检视信息 ─────────────────────
+  // elementAtPoint 会穿透 shadow root；inspectAt 在命中后向上找最近的可交互祖先，
+  // 再借用 describeTarget 的稳定候选链（data-testid > #id > role+name > text= > CSS）。
+  function elementAtPoint(x, y) {
+    let el = document.elementFromPoint(x, y);
+    while (el && el.shadowRoot && el.shadowRoot.elementFromPoint) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el || null;
+  }
+  function cssPathFor(el) {
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1 && node !== document.body && parts.length < 6) {
+      let part = node.tagName.toLowerCase();
+      if (node.id) { parts.unshift('#' + node.id); break; }
+      const parent = node.parentElement;
+      if (parent) {
+        const idx = Array.prototype.indexOf.call(parent.children, node) + 1;
+        part += ':nth-of-type(' + idx + ')';
+      }
+      parts.unshift(part);
+      node = node.parentElement;
+    }
+    if (node === document.body) parts.unshift('body');
+    return parts.length ? parts.join(' > ') : el.tagName.toLowerCase();
+  }
+  function inspectAt(x, y) {
+    const hit = elementAtPoint(x, y);
+    if (!hit) return { ok: false, reason: 'no-element' };
+    const SEL = 'a,button,input,select,textarea,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="switch"],[onclick],[tabindex],[data-testid]';
+    let el = hit;
+    try { const up = hit.closest ? hit.closest(SEL) : null; if (up) el = up; } catch (e) {}
+    const r = el.getBoundingClientRect();
+    const d = describeTarget(cssPathFor(el), null);
+    let role = '';
+    try { role = String((el.getAttribute && el.getAttribute('role')) || (typeof implicitRole === 'function' ? implicitRole(el) : '') || '').toLowerCase(); } catch (e) {}
+    let name = (d && d.name) ? String(d.name) : '';
+    if (!name) { try { name = String((typeof accessibleName === 'function' ? accessibleName(el) : '') || '').trim(); } catch (e) {} }
+    let text = String(el.innerText || el.value || '').trim();
+    text = text.split('\n').join(' ').slice(0, 120);
+    let ref = null;
+    for (const pair of state.refs) {
+      if (pair[1] === el || pair[1] === hit) { ref = pair[0]; break; }
+    }
+    return {
+      ok: true,
+      tag: String(el.tagName || ''),
+      role: role,
+      name: name.slice(0, 80),
+      text: text,
+      ref: ref,
+      targets: (d && d.targets) || [],
+      rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+      hitTag: String(hit.tagName || ''),
+      clickable: el !== hit || !!(el.matches && el.matches(SEL)),
+      viewport: { w: window.innerWidth, h: window.innerHeight }
+    };
+  }
+
   const api = {
     v: V,
     refOf,
     resolveTarget,
     describeTarget,
     probeClick,
+    elementAtPoint,
+    inspectAt,
     renderMerged,
     get epoch() {
       return state.epoch;

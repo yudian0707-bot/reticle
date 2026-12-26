@@ -15,7 +15,7 @@ use std::time::Duration;
 use clap::Parser;
 
 fn main() -> ExitCode {
-    let parsed = cli::Cli::parse();
+    let parsed = cli::Cli::parse_from(normalize_argv());
     // 常驻服务 / 显式要求才写文件日志；短命令只打控制台（0.6.0）。
     let resident = matches!(
         parsed.cmd,
@@ -129,6 +129,28 @@ fn main() -> ExitCode {
     // 直接结束进程，别给后台任务拖住的机会。
     drop(runtime);
     std::process::exit(i32::try_from(code).unwrap_or(1));
+}
+
+/// clap 的 `subcommand_precedence_over_arg` 会把 `--approve gui click` 里的 `gui` 当成子命令
+/// （0.8.0 新增了 `reticle gui`）。这里把「`--approve` 紧跟 `gui`」改写成等号形式
+/// `--approve=gui`，老写法继续可用，其余参数原样不动。
+fn normalize_argv() -> Vec<std::ffi::OsString> {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        if args[i].as_os_str() == "--approve"
+            && i + 1 < args.len()
+            && args[i + 1].as_os_str() == "gui"
+        {
+            out.push(std::ffi::OsString::from("--approve=gui"));
+            i += 2;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    out
 }
 
 /// 命令硬上限：`max(120s, 命令预算 + 15s)`。

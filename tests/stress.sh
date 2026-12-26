@@ -250,16 +250,16 @@ echo
 echo "-- 9b. allowlist landing guard (needs local HTTP server) --"
 if command -v python >/dev/null 2>&1; then
   SP4="stress-$$-guard"
-  ( cd "$WORK" && exec python -m http.server 8796 --bind 127.0.0.1 ) >/dev/null 2>&1 &
+  ( cd "$WORK" && exec python -m http.server 18796 --bind 127.0.0.1 ) >/dev/null 2>&1 &
   HTTP_PID=$!
   sleep 1
-  printf '<!doctype html><meta charset="utf-8"><title>link</title><a id="go" href="http://localhost:8796/sel.html">go out</a>' > "$WORK/link.html"
-  printf '<!doctype html><meta charset="utf-8"><title>redir</title><script>setTimeout(function(){location.href="http://localhost:8796/sel.html"},600)</script>' > "$WORK/redirect.html"
-  run "allowlist: open allowed"  0 "$AB" --space "$SP4" --headless --allow-domain 127.0.0.1 open "http://127.0.0.1:8796/link.html"
+  printf '<!doctype html><meta charset="utf-8"><title>link</title><a id="go" href="http://localhost:18796/sel.html">go out</a>' > "$WORK/link.html"
+  printf '<!doctype html><meta charset="utf-8"><title>redir</title><script>setTimeout(function(){location.href="http://localhost:18796/sel.html"},600)</script>' > "$WORK/redirect.html"
+  run "allowlist: open allowed"  0 "$AB" --space "$SP4" --headless --allow-domain 127.0.0.1 open "http://127.0.0.1:18796/link.html"
   run "allowlist: click out-of-scope blocked" 5 "$AB" --space "$SP4" --allow-domain 127.0.0.1 click "#go"
   LAST="$("$AB" --space "$SP4" --allow-domain 127.0.0.1 url 2>&1)"
   has "allowlist: pulled back to about:blank" "about:blank"
-  run "allowlist: open redirect page" 0 "$AB" --space "$SP4" --allow-domain 127.0.0.1 open "http://127.0.0.1:8796/redirect.html"
+  run "allowlist: open redirect page" 0 "$AB" --space "$SP4" --allow-domain 127.0.0.1 open "http://127.0.0.1:18796/redirect.html"
   sleep 2
   run "allowlist: js redirect then cmd blocked" 5 "$AB" --space "$SP4" --allow-domain 127.0.0.1 snapshot
   "$AB" --space "$SP4" space close "$SP4" > /dev/null 2>&1
