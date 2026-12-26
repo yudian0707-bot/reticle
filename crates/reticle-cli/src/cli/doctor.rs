@@ -35,11 +35,14 @@ pub(crate) async fn doctor(ctx: &Ctx) -> Result<u8> {
     let mut kernel_failed = false;
     let detected = detect::detect_kernel(ctx.launch.kernel_path.as_deref());
     match &detected {
-        Ok(k) => checks.push((
-            "内核".to_string(),
-            "ok",
-            format!("{} ({}, v{})", k.path.display(), k.kind.as_str(), k.version),
-        )),
+        Ok(k) => checks.push(("内核".to_string(), "ok", {
+            let version = k.version.trim();
+            if version.is_empty() || version.eq_ignore_ascii_case("unknown") {
+                format!("{} ({})", k.path.display(), k.kind.as_str())
+            } else {
+                format!("{} ({}, v{})", k.path.display(), k.kind.as_str(), version)
+            }
+        })),
         Err(e) => {
             kernel_failed = true;
             checks.push(("内核".to_string(), "fail", e.to_string()));
@@ -215,7 +218,14 @@ pub(crate) async fn doctor(ctx: &Ctx) -> Result<u8> {
         let st = Style::detect();
         let kernel = detected
             .as_ref()
-            .map(|k| format!("{} · v{}", k.kind.as_str(), k.version))
+            .map(|k| {
+                let version = k.version.trim();
+                if version.is_empty() || version.eq_ignore_ascii_case("unknown") {
+                    k.kind.as_str().to_string()
+                } else {
+                    format!("{} · v{}", k.kind.as_str(), version)
+                }
+            })
             .unwrap_or_else(|_| "未检测到".to_string());
         println!(
             "{}  {}   {}",

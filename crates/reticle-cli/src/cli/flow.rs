@@ -198,6 +198,7 @@ pub(crate) struct StepRecord {
     pub(crate) ms: u128,
     pub(crate) error: Option<String>,
     pub(crate) shot: Option<String>,
+    pub(crate) summary: Option<String>,
 }
 
 pub(crate) async fn flow_run(
@@ -305,6 +306,22 @@ pub(crate) async fn flow_run(
             targets.iter().cloned().map(Some).collect()
         };
         let step_started = Instant::now();
+        let summary = match op_name.as_str() {
+            "open" => step
+                .get("url")
+                .and_then(Value::as_str)
+                .map(|u| u.to_string()),
+            "assert-text" => step
+                .get("text")
+                .and_then(Value::as_str)
+                .map(|t| format!("期望文本 {t:?}")),
+            "assert-url" => step
+                .get("contains")
+                .or_else(|| step.get("regex"))
+                .and_then(Value::as_str)
+                .map(|u| format!("URL 匹配 {u}")),
+            _ => None,
+        };
         let mut record = StepRecord {
             index: step_no,
             op: op_name.clone(),
@@ -314,6 +331,7 @@ pub(crate) async fn flow_run(
             ms: 0,
             error: None,
             shot: None,
+            summary,
         };
         let mut ok = false;
         let mut last_err: Option<AbError> = None;
