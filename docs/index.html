@@ -42,8 +42,11 @@
     background: var(--surface); color: var(--text); font: 11.5px/1 var(--mono); letter-spacing: .06em; cursor: pointer; }
   .icon-btn:hover { border-color: var(--accent); }
   .icon-btn svg { width: 14px; height: 14px; }
-  [data-theme="dark"] .sun { display: none; } [data-theme="dark"] .moon { display: block; }
-  [data-theme="light"] .sun { display: block; } [data-theme="light"] .moon { display: none; }
+  .sun, .moon, .lbl-dark, .lbl-light { display: none; }
+  [data-theme="dark"] .moon, [data-theme="dark"] .lbl-dark { display: inline; }
+  [data-theme="dark"] .sun, [data-theme="dark"] .lbl-light { display: none; }
+  [data-theme="light"] .sun, [data-theme="light"] .lbl-light { display: inline; }
+  [data-theme="light"] .moon, [data-theme="light"] .lbl-dark { display: none; }
   main { display: block; }
   section { padding: 84px 0; border-bottom: 1px solid var(--line); }
   section:last-of-type { border-bottom: 0; }
@@ -56,9 +59,10 @@
   h1 { margin-top: 12px; font: 400 clamp(30px, 3.2vw, 42px)/1.08 var(--serif); letter-spacing: -.02em; }
   h1 em { font-style: italic; color: var(--accent); }
   .hero p.sub { margin-top: 14px; max-width: 640px; color: var(--muted); font-size: 16px; }
-  .install { margin-top: 20px; display: flex; align-items: center; gap: 0; max-width: 1100px;
+  .install { margin-top: 20px; display: flex; align-items: center; gap: 0; max-width: 100%;
     border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); overflow: hidden; }
   .install code { flex: 1; min-width: 0; padding: 13px 14px; font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nw { white-space: nowrap; }
   .install button { flex: none; min-height: 46px; align-self: stretch; padding: 0 16px; border: 0; border-left: 1px solid var(--line); background: var(--slot);
     color: var(--accent); font: 600 11px/1 var(--mono); letter-spacing: .1em; cursor: pointer; }
   .install button:hover { color: var(--text); }
@@ -139,8 +143,9 @@
     .hero { padding: 64px 0 52px; }
     .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     h2 { font-size: 30px; }
-    .install code { white-space: normal; overflow-wrap: anywhere; font-size: 10.5px; line-height: 1.6; }
-    .install button { font-size: 10px; padding: 0 12px; }
+    .install { flex-direction: column; align-items: stretch; }
+    .install code { white-space: normal; overflow-wrap: break-word; font-size: 10.5px; line-height: 1.6; padding: 11px 12px; }
+    .install button { border-left: 0; border-top: 1px solid var(--line); min-height: 38px; width: 100%; font-size: 10.5px; }
   }
 </style>
 </head>
@@ -148,7 +153,7 @@
 <header class="top">
   <div class="wrap topbar">
     <a class="brand" href="#top" aria-label="reticle home">
-      <svg width="22" height="22" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="var(--surface)" stroke="var(--line-2)"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="var(--muted)" stroke-width="4.5" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="var(--muted)" stroke-width="2.4" opacity=".55"/><circle cx="48" cy="48" r="3.6" fill="var(--accent)"/></svg>
+      <svg width="22" height="22" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="4.5" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="#C9C7C0" stroke-width="2.4" opacity=".55"/><circle cx="48" cy="48" r="3.6" fill="#D7A052"/></svg>
       <b>reticle</b><span class="ver">v0.8</span>
     </a>
     <nav class="main">
@@ -161,7 +166,7 @@
       <button class="icon-btn" id="theme-btn" aria-label="Toggle theme">
         <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>
         <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1z"/></svg>
-        <span id="theme-label">DARK</span>
+        <span id="theme-label"><span class="lbl-dark">DARK</span><span class="lbl-light">LIGHT</span></span>
       </button>
       <a class="icon-btn" href="https://github.com/yudian0707-bot/reticle" target="_blank" rel="noreferrer">
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.8a10.2 10.2 0 0 0-3.2 19.9c.5.1.7-.2.7-.5v-1.9c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5a3.9 3.9 0 0 1 1-2.7 3.6 3.6 0 0 1 .1-2.7s.8-.3 2.8 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1a3.6 3.6 0 0 1 .1 2.7 3.9 3.9 0 0 1 1 2.7c0 3.9-2.4 4.7-4.6 5 .3.3.6.9.6 1.8v2.7c0 .3.2.6.7.5A10.2 10.2 0 0 0 12 1.8z"/></svg>
@@ -179,7 +184,7 @@
         <h1>The browser<br>an agent can <em>aim</em>.</h1>
         <p class="sub">Real Chrome / Edge over CDP. A compact, stable snapshot with <code>ref</code> targets. Invisible to the page, gated for dangerous clicks, isolated per Space.</p>
         <div class="install">
-          <code id="install-cmd">powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/install.ps1 | iex"</code>
+          <code id="install-cmd">powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">install.ps1</span> | iex"</code>
           <button id="copy-btn" aria-label="Copy install command">COPY</button>
         </div>
         <div class="hero-meta">Windows x64 · Rust 1.80+ · MCP 2026-07-28 · MIT</div>
@@ -324,8 +329,8 @@ fetch script tab observe_query webmcp highlight</pre></div>
         <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">PORTABLE</div><b>reticle-win-x64.zip</b><p>Unzip anywhere and run either binary. Keep <code>kernel-permissions.cmd</code> handy.</p><div class="meta">~400 MB · no install</div></a>
       </div>
       <div class="install" style="margin-top: 26px;">
-        <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/install.ps1 | iex"</code>
-        <button class="icon-btn" id="copy-btn-2" style="height:44px;border:0;border-left:1px solid var(--line);border-radius:0;">COPY</button>
+        <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">install.ps1</span> | iex"</code>
+        <button id="copy-btn-2" aria-label="Copy install command">COPY</button>
       </div>
       <div class="docs">
         <a href="protocol.md">protocol</a>
@@ -351,11 +356,12 @@ fetch script tab observe_query webmcp highlight</pre></div>
 (function () {
   var root = document.documentElement;
   var btn = document.getElementById('theme-btn');
-  var label = document.getElementById('theme-label');
-  function apply(t) { root.setAttribute('data-theme', t); if (label) label.textContent = t.toUpperCase(); }
+  function apply(t) { root.setAttribute('data-theme', t === 'light' ? 'light' : 'dark'); }
+  var param = null;
+  try { param = new URLSearchParams(location.search).get('theme'); } catch (e) {}
   var saved = null;
   try { saved = localStorage.getItem('reticle-theme'); } catch (e) {}
-  apply(saved === 'light' ? 'light' : 'dark');
+  apply(param === 'light' || param === 'dark' ? param : (saved === 'light' ? 'light' : 'dark'));
   if (btn) btn.addEventListener('click', function () {
     var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     apply(next);
