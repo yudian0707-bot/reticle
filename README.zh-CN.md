@@ -68,11 +68,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | 文件 | 说明 |
 |------|------|
-| `reticle-setup-0.8.0.exe` | **完整安装包**（~295 MB）—— 自带 Chromium 162 内核**与 `reticle-gui.exe`**；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
-| `reticle-setup-0.8.0-lite.exe` | **精简安装包**（~16 MB）—— `reticle.exe` + `reticle-gui.exe`，用系统的 Chrome / Edge |
-| `reticle-win-x64.zip` | **免安装便携包**（~400 MB）—— 解压即用；**三种包都内置 GUI** |
+| `reticle-setup-0.8.0.exe` | **完整安装包**（~327 MB）—— 自带 Chromium 162 内核**与 `reticle-gui.exe`**；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
+| `reticle-setup-0.8.0-lite.exe` | **精简安装包**（~9.5 MB）—— `reticle.exe` + `reticle-gui.exe`，用系统的 Chrome / Edge |
+| `reticle-win-x64.zip` | **免安装便携包**（~443 MB）—— 解压即用；**三种包都内置 GUI** |
 
-上表为 0.8.0 构建的估算体积，发版时以实测字节为准。
+上表为 0.8.0 实测发布字节（`327,100,688` / `9,507,192` / `442,824,730`）。
 
 <details>
 <summary>沙箱权限 · 代码签名 · 从源码构建</summary>

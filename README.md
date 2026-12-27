@@ -68,11 +68,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | File | What it is |
 |------|------------|
-| `reticle-setup-0.8.0.exe` | **Full installer** (~295 MB) — bundles the Chromium 162 kernel **and `reticle-gui.exe`**; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
-| `reticle-setup-0.8.0-lite.exe` | **Lite installer** (~16 MB) — `reticle.exe` + `reticle-gui.exe`; uses the system Chrome / Edge |
-| `reticle-win-x64.zip` | **Portable zip** (~400 MB) — unzip and run either binary; **both include the GUI** |
+| `reticle-setup-0.8.0.exe` | **Full installer** (~327 MB) — bundles the Chromium 162 kernel **and `reticle-gui.exe`**; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
+| `reticle-setup-0.8.0-lite.exe` | **Lite installer** (~9.5 MB) — `reticle.exe` + `reticle-gui.exe`; uses the system Chrome / Edge |
+| `reticle-win-x64.zip` | **Portable zip** (~443 MB) — unzip and run either binary; **both include the GUI** |
 
-Volumes are estimates for the 0.8.0 build and are re-measured at release.
+Volumes are the measured 0.8.0 release bytes (`327,100,688` / `9,507,192` / `442,824,730`).
 
 <details>
 <summary>Sandbox permissions · code signing · building from source</summary>

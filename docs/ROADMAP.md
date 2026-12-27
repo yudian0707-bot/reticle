@@ -98,7 +98,7 @@
 | 发版 | 合并 `v0.5.1 + v0.6.0 + v0.7.0` 为 **`v0.7.0`** 正式 Release（不补发过渡版；`v0.5.0` tag/资产不动） | ✅ 2026-12-26 |
 | 3.3 测试 / CI / Canary | remote/pool/api/mcp-validate 单测；全部 `tests/*.sh` 带 trap；`scripts/conformance.sh`；CI 加 validate + 四套无头烟雾；`scripts/canary.sh` + 首份基线 `reports/canary-latest.md` | ✅ |
 
-## 2.9 0.8.0 —— Craft & Precision（✅ 代码 / 门面 / 运维收口，盲审 8.6 签收；tag 与 Release 待终局）
+## 2.9 0.8.0 —— Craft & Precision（✅ 2026-12-27 发布，tag `v0.8.0`）
 
 | 波次 | 内容 | 状态 |
 |---|---|---|

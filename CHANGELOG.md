@@ -2,9 +2,9 @@
 
 All notable changes to this project are documented here.
 
-## 0.8.0 — Craft & Precision（进行中）
+## 0.8.0 — 2026-12-27
 
-> 本轮把「对外门面 / 控制台 / 终端 / 录放」统一到同一套精密仪器语言；版本号在终局发版时统一 bump。
+> **Craft & Precision**：把「对外门面 / 控制台 / 终端 / 录放」统一到同一套精密仪器语言。
 
 ### Added — GUI 3.0（光学取景器控制台）
 
