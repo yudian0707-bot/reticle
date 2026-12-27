@@ -133,6 +133,23 @@ PYTHONIOENCODING=utf-8 python scripts/canary-record.py
   触发时脚本自动向 `~/.config/alma/reticle-maint/state.json` 的 `pending_actions` 追加带 `⚠️` 的条目。
 - 只读检测 + 记账，不改代码、不发打扰消息。
 
+## 11. 双远端发版铁律（先 550D Gitea → 再 GitHub）
+
+> 用户长期硬要求：**「需要去本地 550D 电脑的 git 仓库更新，然后再在 GitHub 上更新。」**
+
+| 远端 | URL | 角色 |
+|---|---|---|
+| `origin` | `http://192.168.3.231:3000/yudia/reticle.git` | **550D Gitea**（private）—— 先推这里，含 Release 与附件 |
+| `github` | `https://github.com/yudian0707-bot/reticle.git` | GitHub —— 在上一步全部成功后推 `main` + `--tags` |
+
+- 统一入口：`scripts\publish-remotes.ps1`（纯 ASCII、PS 5.1；`git credential fill` 内存取凭证，不落盘不回显；永不 `--force`）。
+  - 日常同步：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-remotes.ps1`
+  - 发版同步：`... publish-remotes.ps1 -Version 0.8.0 -WithGiteaRelease`（推 origin → 建/更新 Gitea Release 并上传 `dist\` 7 资产 → 推 github → 核验 `origin/main == github/main` 且两端 tags 逐行一致）
+  - 可选：`-SkipGithub`（只推 550D）、`-Title "..."`（Release 标题，默认 `reticle <Version>`）。
+- Gitea Release 正文取 `docs/releases/v<Version>.md`（缺失时回退 CHANGELOG 对应章节）；同名附件重复运行会先删后传。
+- `gh` 的默认仓库已 `gh repo set-default yudian0707-bot/reticle` 固定指向 GitHub；**裸 `gh release …` 永远指 GitHub，550D 的 Release 只走脚本 / Gitea API**。
+- 巡检：日检 / 周检必须核对 `origin/main` 与 `github/main` 同 SHA、两端 `--tags` 一致，且不得把 `origin` 误当 GitHub。
+
 ## 官方 MCP conformance（0.2.0）复跑
 
 ```bash

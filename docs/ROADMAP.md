@@ -126,7 +126,10 @@
 - [ ] 版本号 bump（Cargo.toml / tauri.conf.json / installer.iss / README 安装包名）+ CHANGELOG 定稿
 - [ ] `installer/build.ps1 -All` 出 full + lite；`installer/sign.ps1` 签名
 - [ ] `.22` 上重打 zip（带内核）+ 拉回；`dist/reticle-gui.exe` 一并入包；`sha256sum` 生成 `dist/SHA256SUMS.txt`
-- [ ] `gh release create vX` 上传 **7 个资产**（zip / setup / setup-lite / reticle.exe / **reticle-gui.exe** / install.ps1 / SHA256SUMS.txt）；`gh release view` 核对齐全
+- [ ] **双远端铁律（先 550D Gitea → 后 GitHub）**：`origin` = `http://192.168.3.231:3000/yudia/reticle.git`，`github` = GitHub；
+      `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-remotes.ps1 -Version X.Y.Z -WithGiteaRelease`
+      （推 origin main+tags → 建/更新 Gitea Release 并上传 7 资产 → 再推 github main+tags → 自动核验两端 main/tags 一致）
+- [ ] GitHub Release：`gh release create vX --draft` 上传 **7 个资产**（zip / setup / setup-lite / reticle.exe / **reticle-gui.exe** / install.ps1 / SHA256SUMS.txt），逐个核对 size 与 digest，再 `--draft=false --latest`；确认 0 残留 draft
 - [ ] 本机装新 exe（`~/bin/reticle.exe` + `Programs\reticle`），`reticle --version` 对
 - [ ] 次日日检确认 `state.json.last_tag` 已更新
 
