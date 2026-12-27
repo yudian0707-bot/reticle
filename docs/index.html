@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>reticle — the browser an agent can aim</title>
+<meta name="description" content="reticle drives a real Chrome or Edge kernel over CDP and hands the page to an agent as a compact, stable snapshot with ref targets.">
+<style>
+  :root, [data-theme="dark"] {
+    --bg: #0C0E10; --surface: #111418; --slot: #171B21; --line: #22272E; --line-2: #2E353E;
+    --text: #ECEAE4; --muted: #9AA1A8; --faint: #7C838A;
+    --accent: #D7A052; --ok: #3E8E6A; --danger: #E0694F;
+    --shot-frame: #1A1F25; --scrim: rgba(6,8,10,.74);
+    --mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+    --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --serif: Georgia, "Times New Roman", serif;
+  }
+  [data-theme="light"] {
+    --bg: #F3F0E9; --surface: #FFFFFF; --slot: #E9E5DB; --line: #D8D3C7; --line-2: #C9C2B3;
+    --text: #14171A; --muted: #4A4E52; --faint: #62666A;
+    --accent: #94591A; --ok: #2F7154; --danger: #D8261F;
+    --shot-frame: #E2DDD1; --scrim: rgba(243,240,233,.82);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); font-variant-numeric: tabular-nums; }
+  a { color: inherit; text-decoration: none; }
+  code, .mono { font-family: var(--mono); }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 32px; }
+  header.top { position: sticky; top: 0; z-index: 40; backdrop-filter: blur(14px);
+    background: color-mix(in srgb, var(--bg) 84%, transparent); border-bottom: 1px solid var(--line); }
+  .topbar { display: flex; align-items: center; gap: 22px; height: 60px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; }
+  .brand b { font: 600 15px/1 var(--mono); letter-spacing: .02em; }
+  .brand .ver { font: 10.5px/1 var(--mono); letter-spacing: .12em; color: var(--accent); padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 4px; }
+  nav.main { display: flex; gap: 20px; margin-left: 12px; }
+  nav.main a { font: 12.5px/1 var(--mono); letter-spacing: .06em; color: var(--muted); padding: 6px 0; border-bottom: 1px solid transparent; }
+  nav.main a:hover { color: var(--text); border-bottom-color: var(--accent); }
+  .top-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 32px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 6px;
+    background: var(--surface); color: var(--text); font: 11.5px/1 var(--mono); letter-spacing: .06em; cursor: pointer; }
+  .icon-btn:hover { border-color: var(--accent); }
+  .icon-btn svg { width: 14px; height: 14px; }
+  [data-theme="dark"] .sun { display: none; } [data-theme="dark"] .moon { display: block; }
+  [data-theme="light"] .sun { display: block; } [data-theme="light"] .moon { display: none; }
+  main { display: block; }
+  section { padding: 84px 0; border-bottom: 1px solid var(--line); }
+  section:last-of-type { border-bottom: 0; }
+  .eyebrow { font: 600 10.5px/1 var(--mono); letter-spacing: .24em; color: var(--accent); }
+  h2 { margin-top: 10px; font: 400 34px/1.15 var(--serif); letter-spacing: -.015em; }
+  .lede { margin-top: 14px; max-width: 640px; color: var(--muted); font-size: 15.5px; }
+  .hero { padding: 40px 0 30px; }
+  #gui { padding-top: 36px; }
+  .hero-grid { display: block; }
+  h1 { margin-top: 12px; font: 400 clamp(30px, 3.2vw, 42px)/1.08 var(--serif); letter-spacing: -.02em; }
+  h1 em { font-style: italic; color: var(--accent); }
+  .hero p.sub { margin-top: 14px; max-width: 640px; color: var(--muted); font-size: 16px; }
+  .install { margin-top: 20px; display: flex; align-items: center; gap: 0; max-width: 1100px;
+    border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); overflow: hidden; }
+  .install code { flex: 1; min-width: 0; padding: 13px 14px; font-size: 11.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .install button { flex: none; min-height: 46px; align-self: stretch; padding: 0 16px; border: 0; border-left: 1px solid var(--line); background: var(--slot);
+    color: var(--accent); font: 600 11px/1 var(--mono); letter-spacing: .1em; cursor: pointer; }
+  .install button:hover { color: var(--text); }
+  .install button.copied { color: var(--ok); }
+  .hero-meta { margin-top: 14px; font: 11.5px/1.6 var(--mono); color: var(--muted); letter-spacing: .04em; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 24px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--slot); }
+  .kpi { padding: 13px 20px; }
+  .kpi + .kpi { border-left: 1px solid var(--line); }
+  .kpi b { display: block; font: 600 26px/1 var(--mono); color: var(--text); }
+  .kpi span { display: block; margin-top: 8px; font: 11px/1.4 var(--mono); letter-spacing: .16em; color: var(--muted); }
+</style>
+<style>
+  .gui-grid { display: block; }
+  .compare { position: relative; border: 1px solid var(--line-2); border-radius: 10px; overflow: hidden; background: var(--shot-frame); cursor: ew-resize; user-select: none; }
+  .compare img { display: block; width: 100%; height: auto; pointer-events: none; }
+  .compare .lite { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+  .compare .bar { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--accent); box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 0 18px rgba(0,0,0,.45); }
+  .compare .handle { position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; transform: translate(-50%, -50%);
+    border: 1px solid var(--accent); border-radius: 50%; background: var(--surface); display: flex; align-items: center; justify-content: center; gap: 5px; }
+  .compare .handle i { width: 1px; height: 10px; background: var(--accent); display: block; }
+  .cmp-caps { display: flex; justify-content: space-between; margin-bottom: 8px; font: 600 10px/1 var(--mono); letter-spacing: .18em; color: var(--muted); }
+  .slider-side { margin-top: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; align-items: center; }
+  .side-note { font: 11.5px/1.6 var(--mono); color: var(--muted); }
+  .side-note b { color: var(--text); font-weight: 600; }
+  .range { display: flex; align-items: center; gap: 10px; }
+  input.range[type=range] { flex: 1; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--line-2); outline: none; }
+  input.range[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line-2); }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 26px; }
+  .tabs button { height: 40px; padding: 0 16px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface);
+    color: var(--muted); font: 12px/1 var(--mono); letter-spacing: .04em; cursor: pointer; }
+  .tabs button.on { color: var(--text); border-color: var(--accent); background: var(--slot); }
+  .panels { margin-top: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+  .panel { display: none; padding: 26px 28px; }
+  .panel.on { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 30px; align-items: start; }
+  .panel h3 { font: 400 24px/1.3 var(--serif); }
+  .panel p { margin-top: 10px; color: var(--muted); font-size: 14px; }
+  .panel ul { margin: 12px 0 0 18px; color: var(--muted); font-size: 13.5px; }
+  .panel li { margin: 4px 0; }
+  .codeblock { border: 1px solid var(--line); border-radius: 8px; background: var(--slot); overflow: auto; }
+  .codeblock .cap { padding: 8px 12px; border-bottom: 1px solid var(--line); font: 9.5px/1 var(--mono); letter-spacing: .18em; color: var(--faint); }
+  .codeblock pre { padding: 14px 16px; font: 11.5px/1.7 var(--mono); color: var(--text); white-space: pre; }
+  .panel img.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .gallery { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-top: 26px; }
+  .poster-card { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--slot); cursor: zoom-in; }
+  .poster-card img { display: block; width: 100%; height: auto; }
+  .poster-card span { display: block; padding: 9px 10px; border-top: 1px solid var(--line); font: 10px/1 var(--mono); letter-spacing: .12em; color: var(--muted); }
+  .dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 26px; }
+  .dl-card { display: block; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 22px; }
+  .dl-card:hover { border-color: var(--accent); }
+  .dl-card .k { font: 9.5px/1 var(--mono); letter-spacing: .18em; color: var(--accent); }
+  .dl-card b { display: block; margin-top: 12px; font: 600 16px/1.3 var(--mono); }
+  .dl-card p { margin-top: 8px; color: var(--muted); font-size: 13px; }
+  .dl-card .meta { margin-top: 12px; font: 10.5px/1.6 var(--mono); color: var(--faint); }
+  .docs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+  .docs a { padding: 8px 12px; border: 1px solid var(--line-2); border-radius: 6px; font: 11px/1 var(--mono); color: var(--muted); }
+  .docs a:hover { color: var(--text); border-color: var(--accent); }
+  footer { padding: 40px 0 54px; color: var(--faint); font: 11px/1.7 var(--mono); }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; }
+  dialog#lb { background: var(--surface); border: 1px solid var(--line-2); border-radius: 10px; padding: 12px; max-width: 92vw; max-height: 92vh; }
+  dialog#lb img { display: block; max-width: 86vw; max-height: 78vh; }
+  dialog#lb::backdrop { background: var(--scrim); }
+  dialog#lb form { margin-top: 10px; text-align: right; }
+  dialog#lb button { height: 30px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--slot); color: var(--text); font: 11px/1 var(--mono); cursor: pointer; }
+  @media (max-width: 1080px) {
+    .hero-grid, .gui-grid, .panel.on { grid-template-columns: minmax(0, 1fr); }
+    .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dl { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .slider-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi + .kpi { border-left: 1px solid var(--line); }
+    .kpi:nth-child(n+3) { border-top: 1px solid var(--line); }
+    .kpi:nth-child(2n+1) { border-left: 0; }
+    nav.main { display: none; }
+  }
+  @media (max-width: 560px) {
+    .wrap { padding: 0 20px; }
+    section { padding: 60px 0; }
+    .hero { padding: 64px 0 52px; }
+    .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    h2 { font-size: 30px; }
+    .install code { white-space: normal; overflow-wrap: anywhere; font-size: 10.5px; line-height: 1.6; }
+    .install button { font-size: 10px; padding: 0 12px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap topbar">
+    <a class="brand" href="#top" aria-label="reticle home">
+      <svg width="22" height="22" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="var(--surface)" stroke="var(--line-2)"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="var(--muted)" stroke-width="4.5" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="var(--muted)" stroke-width="2.4" opacity=".55"/><circle cx="48" cy="48" r="3.6" fill="var(--accent)"/></svg>
+      <b>reticle</b><span class="ver">v0.8</span>
+    </a>
+    <nav class="main">
+      <a href="#gui">GUI 3.0</a>
+      <a href="#capabilities">Capabilities</a>
+      <a href="#posters">Posters</a>
+      <a href="#download">Download</a>
+    </nav>
+    <div class="top-actions">
+      <button class="icon-btn" id="theme-btn" aria-label="Toggle theme">
+        <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>
+        <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1z"/></svg>
+        <span id="theme-label">DARK</span>
+      </button>
+      <a class="icon-btn" href="https://github.com/yudian0707-bot/reticle" target="_blank" rel="noreferrer">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.8a10.2 10.2 0 0 0-3.2 19.9c.5.1.7-.2.7-.5v-1.9c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5a3.9 3.9 0 0 1 1-2.7 3.6 3.6 0 0 1 .1-2.7s.8-.3 2.8 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1a3.6 3.6 0 0 1 .1 2.7 3.9 3.9 0 0 1 1 2.7c0 3.9-2.4 4.7-4.6 5 .3.3.6.9.6 1.8v2.7c0 .3.2.6.7.5A10.2 10.2 0 0 0 12 1.8z"/></svg>
+        GitHub
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <div class="eyebrow">RETICLE · v0.8 CRAFT &amp; PRECISION</div>
+        <h1>The browser<br>an agent can <em>aim</em>.</h1>
+        <p class="sub">Real Chrome / Edge over CDP. A compact, stable snapshot with <code>ref</code> targets. Invisible to the page, gated for dangerous clicks, isolated per Space.</p>
+        <div class="install">
+          <code id="install-cmd">powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/install.ps1 | iex"</code>
+          <button id="copy-btn" aria-label="Copy install command">COPY</button>
+        </div>
+        <div class="hero-meta">Windows x64 · Rust 1.80+ · MCP 2026-07-28 · MIT</div>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><b>0.1 ms</b><span>MCP POOL p50</span></div>
+        <div class="kpi"><b>0</b><span>MAIN-WORLD LEAK</span></div>
+        <div class="kpi"><b>58/58</b><span>ANTI-BOT CHECKS</span></div>
+        <div class="kpi"><b>17</b><span>GATE SUITES</span></div>
+      </div>
+    </div>
+  </section>
+  <section id="gui">
+    <div class="wrap">
+      <div class="eyebrow">GUI 3.0 · OPTICAL VIEWFINDER</div>
+      <h2>Two themes. One instrument.</h2>
+      
+      <div class="gui-grid" style="margin-top: 20px;">
+        <div class="cmp-caps"><span>DARK · OPTICAL INK</span><span>LIGHT · STUDIO PAPER</span></div>
+        <div class="compare" id="compare" role="slider" tabindex="0" aria-label="Compare dark and light GUI" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+          <img id="cmp-dark" src="assets/screenshots/gui-dark-1440.png" alt="reticle GUI 3.0 in the Dark · Optical Ink theme">
+          <img class="lite" id="cmp-light" src="assets/screenshots/gui-light-1440.png" alt="reticle GUI 3.0 in the Light · Studio Paper theme">
+          <div class="bar" id="cmp-bar"></div>
+          <div class="handle" id="cmp-handle"><i></i><i></i></div>
+        </div>
+        <div class="slider-side">
+          <input class="range" type="range" id="cmp-range" min="0" max="100" value="50" aria-label="Split position">
+          <p class="side-note"><b>Aim mode.</b> Hover to inspect; click to pin the element card with tag, size and selector.</p>
+          <p class="side-note"><b>Take over.</b> Pause the agent from the top bar; every queued action waits until you hand back.</p>
+          <p class="side-note"><b>Event stream.</b> ERR / NET / CON / ACT filters, per-tab counts, and a live 10-second rate.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="capabilities">
+    <div class="wrap">
+      <div class="eyebrow">CAPABILITIES</div>
+      <h2>Built to be aimed, not guessed.</h2>
+      <p class="lede">Every claim below is backed by a gate suite in the repository — not a marketing number.</p>
+      <div class="tabs" role="tablist" aria-label="Capabilities">
+        <button class="on" data-tab="snap" role="tab" aria-selected="true">Snapshot (−31%)</button>
+        <button data-tab="flow" role="tab" aria-selected="false">Flow 2.0</button>
+        <button data-tab="attach" role="tab" aria-selected="false">Attach &amp; Spaces</button>
+        <button data-tab="mcp" role="tab" aria-selected="false">MCP 24 Tools</button>
+      </div>
+      <div class="panels">
+        <div class="panel on" id="panel-snap" role="tabpanel">
+          <div>
+            <h3>A snapshot an LLM can read.</h3>
+            <p>The page becomes a compact text tree with stable <code>ref</code> targets. Nameless <code>clickable</code> wrappers fold by default, viewport scope trims the rest, and diff mode shows only what changed.</p>
+            <ul>
+              <li><code>--diff</code> · only changed nodes</li>
+              <li><code>--scope viewport</code> · token-tight reads</li>
+              <li><code>--raw-clickable</code> · byte-exact v0.4.0 golden</li>
+            </ul>
+          </div>
+          <div class="codeblock"><div class="cap">SNAPSHOT · −31% TOKENS</div><pre>$ reticle --space work snapshot --scope viewport
+
+# Checkout
+https://shop.example.com/checkout · 5 nodes · refs=3
+heading "Checkout"
+textbox "Email"        [ref=1000]
+checkbox "Save card"   [ref=1001]
+button "Pay now"       [ref=1002]</pre></div>
+        </div>
+        <div class="panel" id="panel-flow" role="tabpanel">
+          <div>
+            <h3>Record once. Take over anytime.</h3>
+            <p>Flow 2.0 records hover, dblclick, upload and tab, asserts text / URL / selectors, resumes from any step, and exports a single-file HTML receipt with inline failure snapshots.</p>
+            <ul>
+              <li><code>assert-text</code> · <code>assert-url</code> · <code>assert-selector</code></li>
+              <li><code>--from-step N</code> · 1-indexed resume</li>
+              <li><code>--report out.html</code> · zero-dependency receipt</li>
+            </ul>
+          </div>
+          <div>
+            <div class="codeblock" style="margin-bottom: 12px;"><div class="cap">FLOW · ASSERT + REPORT</div><pre>$ reticle --space work flow run checkout.json \
+    --from-step 3 --report out.html</pre></div>
+            <img class="shot" src="assets/screenshots/flow-report-1440.png" alt="Flow 2.0 HTML report with PASS and FAIL steps">
+          </div>
+        </div>
+        <div class="panel" id="panel-attach">
+          <div>
+            <h3>Your browser. Your logins.</h3>
+            <p><code>reticle connect</code> attaches to a Chrome you are already signed into — and never kills it. Each Space is its own kernel process, profile and debug port; idle Spaces are reaped automatically.</p>
+            <ul>
+              <li>Named isolated world: <code>Object.keys(window).filter(k =&gt; k.startsWith('__ab'))</code> is <code>[]</code></li>
+              <li><code>profile launch</code> · persistent headful profile</li>
+              <li><code>space list | close | reap</code></li>
+            </ul>
+          </div>
+          <div class="codeblock"><div class="cap">ATTACH · SPACES</div><pre>$ reticle connect 9222
+$ reticle --space work open https://shop.example.com
+$ reticle space list
+
+SPACES · 2
+NAME      MODE    PID    PORT TABS  UPTIME
+work      owned  41234  18101    2    1h02m
+default   cdp        -  9222     1       -</pre></div>
+        </div>
+        <div class="panel" id="panel-mcp">
+          <div>
+            <h3>24 tools by default.</h3>
+            <p>MCP 2026-07-28 over stdio or Streamable HTTP, with MRTR approval for dangerous actions. Tiers keep the surface honest: classic 20, default 24, attach 25.</p>
+            <ul>
+              <li><code>--tools core</code> · classic 20</li>
+              <li><code>--allow-attach</code> · adds <code>connect</code> (25)</li>
+              <li><code>--http --port 8788 --token</code></li>
+            </ul>
+          </div>
+          <div class="codeblock"><div class="cap">MCP · DEFAULT 24</div><pre>open snapshot click type press scroll
+wait_for screenshot evaluate tabs spaces cdp_raw
+hover dblclick drag select upload dialog
+fetch script tab observe_query webmcp highlight</pre></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="posters">
+    <div class="wrap">
+      <div class="eyebrow">POSTERS · 2160×2700</div>
+      <h2>Five plates, one instrument language.</h2>
+      <p class="lede">English-only, three-dimensional, and typeset to the same grid as the console. Click a plate to open it full size.</p>
+      <div class="gallery">
+        <figure class="poster-card" data-full="assets/posters/poster-1-hero.png"><img src="assets/posters/web/poster-1-hero.jpg" alt="Poster 1 — hero"><span>01 · HERO</span></figure>
+        <figure class="poster-card" data-full="assets/posters/poster-2-isolated-world.png"><img src="assets/posters/web/poster-2-isolated-world.jpg" alt="Poster 2 — isolated world"><span>02 · ISOLATED WORLD</span></figure>
+        <figure class="poster-card" data-full="assets/posters/poster-3-attach.png"><img src="assets/posters/web/poster-3-attach.jpg" alt="Poster 3 — attach"><span>03 · ATTACH</span></figure>
+        <figure class="poster-card" data-full="assets/posters/poster-4-mcp.png"><img src="assets/posters/web/poster-4-mcp.jpg" alt="Poster 4 — MCP 24 tools"><span>04 · MCP 24</span></figure>
+        <figure class="poster-card" data-full="assets/posters/poster-5-flow-gui.png"><img src="assets/posters/web/poster-5-flow-gui.jpg" alt="Poster 5 — Flow 2.0 and GUI 3.0"><span>05 · FLOW + GUI</span></figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="download">
+    <div class="wrap">
+      <div class="eyebrow">DOWNLOAD</div>
+      <h2>One binary pair, three packages.</h2>
+      <p class="lede">Every 0.8.0 package ships both <code>reticle.exe</code> and <code>reticle-gui.exe</code>. Use the one-liner, or pick a file.</p>
+      <div class="dl">
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">FULL</div><b>reticle-setup-0.8.0.exe</b><p>Bundled Chromium 162 kernel and both binaries. Per-user install, PATH, clean uninstall.</p><div class="meta">~295 MB · recommended</div></a>
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">LITE</div><b>reticle-setup-0.8.0-lite.exe</b><p>Both binaries, no bundled kernel — drives the Chrome or Edge you already have.</p><div class="meta">~16 MB · uses system browser</div></a>
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">PORTABLE</div><b>reticle-win-x64.zip</b><p>Unzip anywhere and run either binary. Keep <code>kernel-permissions.cmd</code> handy.</p><div class="meta">~400 MB · no install</div></a>
+      </div>
+      <div class="install" style="margin-top: 26px;">
+        <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/install.ps1 | iex"</code>
+        <button class="icon-btn" id="copy-btn-2" style="height:44px;border:0;border-left:1px solid var(--line);border-radius:0;">COPY</button>
+      </div>
+      <div class="docs">
+        <a href="protocol.md">protocol</a>
+        <a href="DESIGN.md">design</a>
+        <a href="ROADMAP.md">roadmap</a>
+        <a href="MAINTENANCE.md">maintenance</a>
+        <a href="https://github.com/yudian0707-bot/reticle/blob/main/CHANGELOG.md">changelog</a>
+        <a href="https://github.com/yudian0707-bot/reticle">github</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>reticle v0.8 · Craft &amp; Precision · MIT</span>
+    <span>Bundled Chromium kernel is BSD-3-Clause (Chromium Authors).</span>
+  </div>
+</footer>
+
+<dialog id="lb"><img id="lb-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="Poster full size"><form method="dialog"><button>CLOSE</button></form></dialog>
+<script>
+(function () {
+  var root = document.documentElement;
+  var btn = document.getElementById('theme-btn');
+  var label = document.getElementById('theme-label');
+  function apply(t) { root.setAttribute('data-theme', t); if (label) label.textContent = t.toUpperCase(); }
+  var saved = null;
+  try { saved = localStorage.getItem('reticle-theme'); } catch (e) {}
+  apply(saved === 'light' ? 'light' : 'dark');
+  if (btn) btn.addEventListener('click', function () {
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    apply(next);
+    try { localStorage.setItem('reticle-theme', next); } catch (e) {}
+  });
+
+  function copyTo(btnEl) {
+    var cmd = document.getElementById('install-cmd');
+    var text = cmd ? (cmd.getAttribute('data-copy') || cmd.textContent) : '';
+    var done = function () {
+      btnEl.textContent = 'COPIED'; btnEl.classList.add('copied');
+      setTimeout(function () { btnEl.textContent = 'COPY'; btnEl.classList.remove('copied'); }, 1600);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, done);
+    } else { done(); }
+  }
+  var b1 = document.getElementById('copy-btn'); if (b1) b1.addEventListener('click', function () { copyTo(b1); });
+  var b2 = document.getElementById('copy-btn-2'); if (b2) b2.addEventListener('click', function () { copyTo(b2); });
+
+  var cmp = document.getElementById('compare');
+  var light = document.getElementById('cmp-light');
+  var bar = document.getElementById('cmp-bar');
+  var handle = document.getElementById('cmp-handle');
+  var range = document.getElementById('cmp-range');
+  if (cmp && light) {
+    var pct = 50;
+    var setPct = function (p) {
+      pct = Math.max(0, Math.min(100, p));
+      light.style.clipPath = 'inset(0 0 0 ' + pct + '%)';
+      if (bar) bar.style.left = pct + '%';
+      if (handle) handle.style.left = pct + '%';
+      if (range) range.value = pct;
+      cmp.setAttribute('aria-valuenow', Math.round(pct));
+    };
+    setPct(50);
+    if (range) range.addEventListener('input', function () { setPct(parseFloat(range.value)); });
+    var dragging = false;
+    var fromEvent = function (e) {
+      var r = cmp.getBoundingClientRect();
+      return ((e.clientX - r.left) / r.width) * 100;
+    };
+    cmp.addEventListener('pointerdown', function (e) {
+      dragging = true;
+      if (cmp.setPointerCapture) cmp.setPointerCapture(e.pointerId);
+      setPct(fromEvent(e));
+    });
+    cmp.addEventListener('pointermove', function (e) { if (dragging) setPct(fromEvent(e)); });
+    cmp.addEventListener('pointerup', function () { dragging = false; });
+    cmp.addEventListener('pointercancel', function () { dragging = false; });
+    cmp.addEventListener('keydown', function (e) {
+      var step = e.shiftKey ? 10 : 2;
+      if (e.key === 'ArrowLeft') { setPct(pct - step); e.preventDefault(); }
+      if (e.key === 'ArrowRight') { setPct(pct + step); e.preventDefault(); }
+    });
+  }
+
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tabs button'));
+  tabs.forEach(function (tb) {
+    tb.addEventListener('click', function () {
+      tabs.forEach(function (x) {
+        x.classList.toggle('on', x === tb);
+        x.setAttribute('aria-selected', x === tb ? 'true' : 'false');
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('.panel'), function (p) {
+        p.classList.toggle('on', p.id === 'panel-' + tb.dataset.tab);
+      });
+    });
+  });
+
+  var lb = document.getElementById('lb');
+  var lbImg = document.getElementById('lb-img');
+  Array.prototype.forEach.call(document.querySelectorAll('.poster-card'), function (card) {
+    card.addEventListener('click', function () {
+      if (!lb || !lbImg) return;
+      lbImg.src = card.getAttribute('data-full');
+      if (lb.showModal) lb.showModal();
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,7 +1,8 @@
 # reticle 维护 / 升级 / 维修计划
 
 > 每天自动巡检一次（Alma cron `reticle 日检`，每天 09:30 Asia/Shanghai，isolated 模式），
-> 结果写 `~/.config/alma/reticle-maint/last-report.md` 并更新 `state.json`。
+> 每月 1 日 10:00 跑 `reticle 月检`（cron `1ace3f8b`），每周日 10:00 跑 `reticle Canary 周检`（cron `bc922a08`）。
+> 结果写 `~/.config/alma/reticle-maint/last-report.md` 与 `reports/canary-history.jsonl`，并更新 `state.json`。
 > 本文件是巡检的「检查项清单」；状态文件在 `~/.config/alma/reticle-maint/state.json`。
 
 ## 1. 三类事项总览
@@ -20,7 +21,7 @@
 1. `git -C D:\本地项目\agent-browser status --short` 有未提交改动 → 记 ⚠️（可能是上次改到一半）。
 2. `git log --oneline -5` + `git tag -l`：最新 commit 是否都有 tag；`Cargo.toml` 的 version 与最新 tag 是否一致（不一致记 ⚠️）。
 3. `gh run list --limit 3`：最新 CI 是否 `success`；失败 → 看 `gh run view <id> --log-failed` 抓首条 error，写进报告并建 issue。
-4. `gh release view vX --json assets`：资产 6 个齐不齐（zip / setup / setup-lite / exe / install.ps1 / SHA256SUMS.txt），
+4. `gh release view vX --json assets`：资产 **7** 个齐不齐（zip / setup / setup-lite / reticle.exe / **reticle-gui.exe** / install.ps1 / SHA256SUMS.txt），
    本地 `dist/` 三个包 `sha256sum` 是否与 `SHA256SUMS.txt` 一致；不一致记 ⚠️。
 5. 跑 `cargo test --workspace`（快，10s）+ `cargo clippy --workspace --all-targets -- -D warnings`：
    有失败 → 记 FAIL；**stress.sh 不每天全跑**（要 Chrome 窗口、70s），改为每月或发版前跑（见 §4）。
@@ -78,13 +79,11 @@
 
 ### 月度（每月 1 号）
 
-1. `cargo update --dry-run` 记录可更新数；`cargo tree -d` 记录重复版本
-   （当前目标：`tokio-tungstenite` 树里只剩一份）。
-2. 依赖升级只做「patch 级 + CI 绿」的；minor 升级单独开分支并跑 `tests/stress.sh`。
-3. 对照 `docs/ROADMAP.md` §5：`rusqlite` 0.31→0.44、`jsonschema` 0.33→0.67 是否该排期。
-4. 宿主 Chrome 目录名 vs 内核版本（`docs/build-chromium.md`）：差 ≥2 个大版本 →
-   写 `state.json.pending_actions`「重编内核」。
-5. 写 `~/.config/alma/reticle-maint/monthly-YYYY-MM.md`：可更新数、重复依赖、Chrome/内核版本、建议动作。
+1. 先按 §9（cron `reticle 月检`）跑现行清单：`cargo audit` / 双二进制与安装器 / 四目录行数 / 文档同步。
+2. `cargo update --dry-run` 记录可更新数；`cargo tree -d` 记录重复版本（跟随 tauri 上游，不强拆）。
+3. 依赖升级只做「patch 级 + CI 绿」；minor 单独开分支并跑 `tests/stress.sh`。
+4. 宿主 Chrome 目录名 vs 内核版本（`docs/build-chromium.md`）：差 ≥2 个大版本 → 写 `state.json.pending_actions`「重编内核」。
+5. 写 `reports/maint/monthly-YYYY-MM.md`：可更新数、重复依赖、Chrome/内核版本、建议动作。
 
 ### 季度
 
@@ -110,6 +109,29 @@
 - `docs/ROADMAP.md` —— 升级路线（0.4.0 / 0.5.0 / 观望项 / 发布门禁）
 - `docs/build-chromium.md` —— 自编内核配方与验收（本文件 §2 B.10 引用）
 - `docs/protocol.md` —— CLI / MCP 契约（改行为必须同步）
+
+## 9. 月度清单（cron `reticle 月检`，每月 1 日 10:00）
+
+1. `cargo audit`（RustSec）复查：记录漏洞数与新 ID；`cargo audit --json` 落 `reports/maint/`。
+2. 双二进制与安装器：`target/release/reticle.exe`、`target/release/reticle-gui.exe` 的版本 / SHA256；
+   `installer/reticle.iss`、`install.ps1`、`dist/install.ps1` 三处是否同步（GUI 资产 + PATH 旧副本处理）。
+3. 四大目录源码行数健康度：`crates/reticle-cli/src/cli`、`crates/reticle-core/src/action`、
+   `crates/reticle-core/src/agent/cmd`、`crates/reticle-cli/src/mcp` 下所有非测试 `.rs` 必须 ≤600 行；列出超限文件。
+4. 文档同步：`docs/MAINTENANCE.md`、`docs/ROADMAP.md`、`skills/reticle/SKILL.md` 与当前版本 / 工作流是否一致，列出过时段落。
+5. 报告写 `reports/maint/YYYY-MM.md`；仅 P0/P1 用 ⚠️ 追加 `state.json.pending_actions`。
+
+## 10. Canary 周检（cron `reticle Canary 周检`，每周日 10:00，isolated / 15m）
+
+```bash
+CANARY_TIMEOUT=20 bash scripts/canary.sh          # 15 个真实站点：open → snapshot → scroll → observe
+PYTHONIOENCODING=utf-8 python scripts/canary-record.py
+```
+
+- 汇总逐行追加到 `reports/canary-history.jsonl`（UTF-8）：`ts` / `version` / `passed` / `total` /
+  `p95_open_ms` / `p95_snapshot_ms` / `failed_sites` / `warnings`。
+- 告警阈值：**≥2 站点失败**，或 `open` / `snapshot` 的 p95 比历史基线均值退化 **>35%**；
+  触发时脚本自动向 `~/.config/alma/reticle-maint/state.json` 的 `pending_actions` 追加带 `⚠️` 的条目。
+- 只读检测 + 记账，不改代码、不发打扰消息。
 
 ## 官方 MCP conformance（0.2.0）复跑
 

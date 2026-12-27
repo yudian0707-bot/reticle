@@ -2,6 +2,47 @@
 
 All notable changes to this project are documented here.
 
+## 0.8.0 — Craft & Precision（进行中）
+
+> 本轮把「对外门面 / 控制台 / 终端 / 录放」统一到同一套精密仪器语言；版本号在终局发版时统一 bump。
+
+### Added — GUI 3.0（光学取景器控制台）
+
+- 控制台重做为精密仪器：发丝括线、双环琥珀准星、停靠式 **Aim** 元素检视卡（tag / 尺寸 / selector）、
+  **Dark · Optical Ink** / **Light · Studio Paper** 双主题、1100 px 紧凑布局、事件流 ERR/NET/CON/ACT 计数胶囊、
+  「人工接管（Pause Agent）→ 交还」；附 `prefers-reduced-motion` 降级。
+- 4 张定版实拍：`assets/screenshots/gui-{dark-1440,light-1440,aim-1440,compact-1100}.png`；双主题展示图 `gui-showcase-1600.png`。
+
+### Added — CLI 精密终端
+
+- 统一风格引擎 `crates/reticle-cli/src/cli/style.rs`：`--json` / 非 TTY / `NO_COLOR` 严格 0 ANSI；
+  TTY（或 `RETICLE_FORCE_COLOR=1`）启用琥珀 `#D7A052` / 翡翠 `#3E8E6A` / 朱砂 `#C8543F` / 柔灰语义色，
+  CJK 宽度对齐、等宽表格与发丝线。
+- 精雕 `doctor` / `space list` / `tabs` / `network` / `flow run|inspect` 的人类可读输出（`--json` schema 不变）。
+- `doctor` 内核版本未知时显示 `内核 chrome`，不再出现 `vunknown`。
+
+### Added — Flow 2.0
+
+- 录制扩展：`hover` / `dblclick` / `upload` / `tab`。
+- 断言 op：`assert-text`（contains/exact/negate）、`assert-url`（子串/正则/negate）、`assert-selector`（exists/visible/count/negate）。
+- `flow inspect`（步数 / `${var}` 变量 / 每步 op 与目标）、`flow run --from-step N`（1-indexed）、
+  `flow run --report out.html`（零依赖单文件回执：KPI、步骤表、失败步内嵌截图、`--observe` 摘要）。
+- UTF-8 免疫：全局 `--target-file <path>` 与 `@file` 值参数（去 BOM、去末尾单换行；`@@` 输入字面 `@`）。
+
+### Changed — 工程结构
+
+- 四大巨石拆分（全部非测试文件 ≤600 行，最大 539）：
+  `cli/mod.rs` 2084 → 113；`action/mod.rs` 1998 → 149；`agent/cmd/mod.rs` 1539 → 172；`mcp/mod.rs` 1474 → 151。
+- CDP Overlay 统一品牌琥珀（`highlight_point` / `highlight_selector` / `highlight`，`showInfo:true`）。
+
+### Added — 门面与运维
+
+- `docs/index.html` 零依赖静态展示站（双主题、GUI 对比滑块、能力切换、海报灯箱、下载矩阵）；
+  海报 #4 更新 「Twenty-four tools. 0.1 ms pool.」、新增 #5 「Record once. Take over anytime.」。
+- `install.ps1` 同时安装 `reticle.exe` + `reticle-gui.exe`；PATH 上落后副本未锁自动同步、被锁按 PID 报告并给一键替换命令。
+- 新增 `reticle Canary 周检`（`0 10 * * 0`，isolated，15m）+ `scripts/canary-record.py`；
+  `reports/canary-history.jsonl` 记录 p95 并做 >35% 退化告警；月检 cron 增加 `cargo audit` / 双二进制 / 四目录行数检查。
+
 ## 0.7.0 — 2026-12-26
 
 > 合并发布 **v0.5.1（止血）+ v0.6.0（体验跃升）+ v0.7.0（轻录放 · 工程拆解 · 质量与 Canary）**。

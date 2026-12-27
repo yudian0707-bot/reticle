@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; overflow: hidden; background: #000; }
+  .poster {
+    position: relative; width: 1080px; height: 1350px; overflow: hidden; background: #000;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 58px 76px 56px;
+    color: #F4F1EA; font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  }
+  .bg { position: absolute; inset: 0; background: url("bg/bg-flow.png") 50% 42% / 112% auto no-repeat; }
+  .scrim-top { position: absolute; left: 0; right: 0; top: 0; height: 470px;
+    background: linear-gradient(180deg, rgba(0,0,0,.96) 0%, rgba(0,0,0,.82) 55%, rgba(0,0,0,0) 100%); }
+  .scrim-bot { position: absolute; left: 0; right: 0; bottom: 0; height: 470px;
+    background: linear-gradient(0deg, rgba(0,0,0,.97) 0%, rgba(0,0,0,.84) 55%, rgba(0,0,0,0) 100%); }
+  .mid { position: relative; z-index: 2; margin-top: 26px;
+    font: 600 12px/1 Consolas, "Courier New", monospace; letter-spacing: .36em; color: #8B96A3; }
+  .dim { position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(42% 30% at 50% 48%, rgba(0,0,0,.30), rgba(0,0,0,0) 72%); }
+  .grain { position: absolute; inset: 0; pointer-events: none; opacity: .5; mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.10 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+  .head { position: relative; z-index: 2; }
+  .meta { display: flex; justify-content: space-between; align-items: baseline; }
+  .meta .l { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .42em; color: #E0A94E; }
+  .meta .r { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .14em; color: #A9B4C0; }
+  .top { position: relative; z-index: 2; }
+  h2 { margin-top: 22px; font-family: Georgia, "Times New Roman", serif; font-weight: 400;
+    font-size: 82px; line-height: 1.05; letter-spacing: -0.025em; color: #F6F2E9;
+    text-shadow: 0 2px 30px rgba(0,0,0,.85); }
+  h2 em { font-style: italic; color: #E0A94E; }
+  .bot { position: relative; z-index: 2; }
+  .feat { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid rgba(255,255,255,.22); }
+  .fcell { padding: 14px 18px 12px 0; border-bottom: 1px solid rgba(255,255,255,.10); }
+  .fcell .n { font-family: Consolas, "Courier New", monospace; font-size: 12px; color: #C99752; letter-spacing: .18em; }
+  .fcell .t { margin-top: 6px; font-family: Consolas, "Courier New", monospace; font-size: 26px; color: #F1EEE6; letter-spacing: .02em; }
+  .fcell .s { margin-top: 7px; font-family: Consolas, "Courier New", monospace; font-size: 15px; color: #B6C2CE; line-height: 1.5; }
+  .cmd { margin-top: 18px; font-family: Consolas, "Courier New", monospace; font-size: 21px; color: #C9D2DC; white-space: nowrap; }
+  .cmd .p { color: #E0A94E; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <div class="bg"></div>
+  <div class="scrim-top"></div>
+  <div class="scrim-bot"></div>
+  <div class="dim"></div>
+  <div class="grain"></div>
+  <div class="head">
+    <div class="meta">
+      <span class="l">FLOW 2.0 · GUI 3.0</span>
+      <span class="r">RETICLE</span>
+    </div>
+    <div class="top">
+      <h2>Record once.<br><em>Take over anytime.</em></h2>
+      <div class="mid">HOVER · DBLCLICK · UPLOAD · TAB · ASSERT · RESUME · REPORT</div>
+    </div>
+  </div>
+
+  <div class="bot">
+    <div class="feat">
+      <div class="fcell"><div class="n">01 · RECORD</div><div class="t">hover · tab</div><div class="s">hover, dblclick,<br>upload, tab · --record</div></div>
+      <div class="fcell"><div class="n">02 · ASSERT</div><div class="t">assert-*</div><div class="s">text · url · selector<br>negate · count · visible</div></div>
+      <div class="fcell"><div class="n">03 · RESUME</div><div class="t">--from-step N</div><div class="s">1-indexed resume<br>skip the first N-1 steps</div></div>
+      <div class="fcell"><div class="n">04 · TAKE OVER</div><div class="t">reticle gui</div><div class="s">pause the agent<br>hand back anytime</div></div>
+    </div>
+    <div class="cmd"><span class="p">$</span> reticle flow run checkout.json --report out.html</div>
+  </div>
+</div>
+</body>
+</html>

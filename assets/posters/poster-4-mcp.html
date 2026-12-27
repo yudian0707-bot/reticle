@@ -11,13 +11,13 @@
     padding: 58px 76px 56px;
     color: #F4F1EA; font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   }
-  .bg { position: absolute; inset: 0; background: url("bg/bg-nodes.png") 50% 38% / cover no-repeat; }
+  .bg { position: absolute; inset: 0; background: url("bg/bg-pool.png") 50% 57% / cover no-repeat; }
   .scrim-top { position: absolute; left: 0; right: 0; top: 0; height: 470px;
     background: linear-gradient(180deg, rgba(0,0,0,.96) 0%, rgba(0,0,0,.82) 55%, rgba(0,0,0,0) 100%); }
-  .scrim-bot { position: absolute; left: 0; right: 0; bottom: 0; height: 430px;
-    background: linear-gradient(0deg, rgba(0,0,0,.97) 0%, rgba(0,0,0,.8) 45%, rgba(0,0,0,0) 100%); }
+  .scrim-bot { position: absolute; left: 0; right: 0; bottom: 0; height: 520px;
+    background: linear-gradient(0deg, rgba(0,0,0,.97) 0%, rgba(0,0,0,.86) 55%, rgba(0,0,0,0) 100%); }
   .dim { position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(42% 30% at 50% 52%, rgba(0,0,0,.42), rgba(0,0,0,0) 72%); }
+    background: radial-gradient(42% 30% at 50% 50%, rgba(0,0,0,.34), rgba(0,0,0,0) 72%); }
   .grain { position: absolute; inset: 0; pointer-events: none; opacity: .5; mix-blend-mode: soft-light;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.10 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
 
@@ -25,22 +25,22 @@
   .meta { display: flex; justify-content: space-between; align-items: baseline; }
   .meta .l { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .42em; color: #E0A94E; }
   .meta .r { font-family: Consolas, "Courier New", monospace; font-size: 16px; letter-spacing: .14em; color: #A9B4C0; }
-
   .top { position: relative; z-index: 2; }
-  h2 {
-    margin-top: 22px; font-family: Georgia, "Times New Roman", serif; font-weight: 400;
+  h2 { margin-top: 22px; font-family: Georgia, "Times New Roman", serif; font-weight: 400;
     font-size: 82px; line-height: 1.05; letter-spacing: -0.025em; color: #F6F2E9;
-    text-shadow: 0 2px 30px rgba(0,0,0,.85);
-  }
+    text-shadow: 0 2px 30px rgba(0,0,0,.85); }
   h2 em { font-style: italic; color: #E0A94E; }
-
   .bot { position: relative; z-index: 2; }
-  .grid { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid rgba(255,255,255,.22); }
-  .cell { display: flex; align-items: baseline; gap: 8px; padding: 9px 0 10px;
-    border-bottom: 1px solid rgba(255,255,255,.10); }
-  .cell .n { font-family: Consolas, "Courier New", monospace; font-size: 12px; color: #B98B45; }
-  .cell .t { font-family: Consolas, "Courier New", monospace; font-size: 21px; color: #E6EAEF; letter-spacing: -.01em; }
-  .cmd { margin-top: 18px; font-family: Consolas, "Courier New", monospace; font-size: 22px; color: #C9D2DC; white-space: nowrap; }
+  .tiers { display: flex; justify-content: space-between; align-items: baseline;
+    font-family: Consolas, "Courier New", monospace; font-size: 15px; letter-spacing: .14em;
+    color: #9FB0C2; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,.22); }
+  .tiers b { color: #E0A94E; font-weight: 400; }
+  .grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .cell { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 10px 0 10px;
+    border-bottom: 1px solid rgba(255,255,255,.16); }
+  .cell .n { font-family: Consolas, "Courier New", monospace; font-size: 12px; color: #D9A85A; }
+  .cell .t { font-family: Consolas, "Courier New", monospace; font-size: 17.5px; color: #F0F3F6; letter-spacing: -.01em; }
+  .cmd { margin-top: 16px; font-family: Consolas, "Courier New", monospace; font-size: 21px; color: #C9D2DC; white-space: nowrap; }
   .cmd .p { color: #E0A94E; }
 </style>
 </head>
@@ -51,18 +51,21 @@
   <div class="scrim-bot"></div>
   <div class="dim"></div>
   <div class="grain"></div>
-
   <div class="head">
     <div class="meta">
       <span class="l">MCP · 2026-07-28</span>
       <span class="r">RETICLE</span>
     </div>
     <div class="top">
-      <h2>Twenty tools.<br><em>One browser.</em></h2>
+      <h2>Twenty-four tools.<br><em>0.1 ms pool.</em></h2>
     </div>
   </div>
 
   <div class="bot">
+    <div class="tiers">
+      <span><b>DEFAULT 24</b> · CORE 20 · +CONNECT 25</span>
+      <span>MRTR APPROVAL · SIGNED STATE</span>
+    </div>
     <div class="grid">
       <div class="cell"><span class="n">01</span><span class="t">open</span></div>
       <div class="cell"><span class="n">02</span><span class="t">snapshot</span></div>
@@ -84,8 +87,12 @@
       <div class="cell"><span class="n">18</span><span class="t">dialog</span></div>
       <div class="cell"><span class="n">19</span><span class="t">fetch</span></div>
       <div class="cell"><span class="n">20</span><span class="t">script</span></div>
+      <div class="cell"><span class="n">21</span><span class="t">tab</span></div>
+      <div class="cell"><span class="n">22</span><span class="t">observe_query</span></div>
+      <div class="cell"><span class="n">23</span><span class="t">webmcp</span></div>
+      <div class="cell"><span class="n">24</span><span class="t">highlight</span></div>
     </div>
-    <div class="cmd"><span class="p">$</span> claude mcp add reticle -- reticle mcp --space work</div>
+    <div class="cmd"><span class="p">$</span> reticle mcp --space work</div>
   </div>
 </div>
 </body>

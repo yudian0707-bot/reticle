@@ -2,6 +2,10 @@
   <img src="assets/banner.svg" alt="reticle — the browser an agent can aim" width="100%">
 </div>
 
+<div align="center">
+  <img src="assets/screenshots/gui-showcase-1600.png" alt="reticle GUI 3.0 — Dark · Optical Ink / Light · Studio Paper" width="100%">
+</div>
+
 <p align="center">
   <a href="https://github.com/yudian0707-bot/reticle/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yudian0707-bot/reticle/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/yudian0707-bot/reticle/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/yudian0707-bot/reticle?color=D7A052&label=release"></a>
@@ -26,7 +30,7 @@
 - **A snapshot an LLM can read.** The page becomes a compact text tree with stable `ref` targets — diff-able with `--diff`, scoped to the viewport when tokens are tight.
 - **Invisible to the page.** The snapshot engine and action probes live in a named isolated world: `Object.keys(window).filter(k => k.startsWith('__ab'))` is `[]`. Page scripts can neither see nor poison them.
 - **Your browser, your logins.** `reticle connect 9222` attaches to a browser you are already signed into — and never kills it.
-- **Built for agents.** MCP `2026-07-28` over stdio or Streamable HTTP, 20 annotated tools, MRTR approval for dangerous actions, allowlist and approval gates, plus an agent skill.
+- **Built for agents.** MCP `2026-07-28` over stdio or Streamable HTTP, 24 annotated tools by default, MRTR approval for dangerous actions, allowlist and approval gates, plus an agent skill.
 - **Many Spaces, one machine.** Each Space is its own kernel process, profile and debug port. Idle Spaces are reaped automatically.
 
 ## A session
@@ -64,9 +68,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | File | What it is |
 |------|------------|
-| `reticle-setup-0.7.0.exe` | **Full installer** (~283 MB) — bundles the Chromium 162 kernel; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
-| `reticle-setup-0.7.0-lite.exe` | **Lite installer** (~5.6 MB) — `reticle.exe` only; uses the system Chrome / Edge |
-| `reticle-win-x64.zip` | **Portable zip** (~400 MB) — unzip and run `reticle.exe` |
+| `reticle-setup-0.8.0.exe` | **Full installer** (~295 MB) — bundles the Chromium 162 kernel **and `reticle-gui.exe`**; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
+| `reticle-setup-0.8.0-lite.exe` | **Lite installer** (~16 MB) — `reticle.exe` + `reticle-gui.exe`; uses the system Chrome / Edge |
+| `reticle-win-x64.zip` | **Portable zip** (~400 MB) — unzip and run either binary; **both include the GUI** |
+
+Volumes are estimates for the 0.8.0 build and are re-measured at release.
 
 <details>
 <summary>Sandbox permissions · code signing · building from source</summary>
@@ -90,7 +96,7 @@ codex mcp add  reticle -- reticle mcp --space work
 {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}
 ```
 
-- **20 tools** — `open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script` — each with `annotations` and `outputSchema`.
+- **24 tools by default** — `open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script` plus `tab observe_query webmcp highlight` — each with `annotations` and `outputSchema`. `--tools core` restores the classic 20; `--allow-attach` adds `connect` (25).
 - **MRTR approval** — a dangerous `click` / `dblclick` returns `resultType:"input_required"` with a signed `requestState` when the client declares `elicitation`; approved retries execute, tampered state is rejected (`-32602`), clients without the capability get the classic blocked result (exit code 5).
 - **Streamable HTTP** — `reticle mcp --http --port 8788 --token <t>` serves a single `POST /mcp`.
 - **Skills over MCP (SEP-2640)** — `skill://reticle/SKILL.md` via `skills/list` and `skills/get`.
@@ -103,29 +109,30 @@ Full contract: [`docs/protocol.md`](docs/protocol.md).
 |---|---|
 | Navigate & read | `open` `title` `url` `snapshot [--diff] [--scope viewport]` `screenshot` `evaluate` |
 | Act | `click` `hover` `dblclick` `type` `press` `scroll` `drag` `select` `upload` `dialog` `fetch` `wait-for` |
-| Batch & observe | `script` · `flow validate\|run` · `--record` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
-| Spaces & browser | `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `tab list\|new\|switch\|close` · `profile launch` · `cookies` `doctor` `serve` `mcp` |
+| Batch & observe | `script` · `flow validate\|inspect\|run` (`--from-step`, `--report`, `assert-text/url/selector`) · `--record` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
+| Spaces & browser | `gui` · `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `tab list\|new\|switch\|close` · `profile launch` · `cookies` `doctor` `serve` `mcp` |
 
 - Locators: `ref` (`1000` / `@1000` / `ref=1000`), CSS, `role=`, `href=`, `text=`, `xpath=`.
+- UTF-8 safe on MSYS / PowerShell: `--target-file sel.txt` (or `@sel.txt`) reads a locator or value from a file, BOM-stripped and one trailing newline trimmed.
 - Exit codes: `0` ok · `1` error · `2` bad arguments · `3` kernel unavailable · `4` element not found · `5` safety gate.
 - Kernels run headless by default; pass `--headful` for a visible window.
 
-## What's new in 0.7.0
+## What's new in 0.8.0 — Craft & Precision
 
-- **Connection pool + concurrent MCP** — one CDP connection per Space, shared by `serve`, `mcp` (stdio) and `mcp --http`; requests run concurrently and `notifications/cancelled` aborts in-flight work. `title` / `evaluate` p50 ≈ **0.1–1 ms**, `dialog accept` ≈ **20 ms**.
-- **Snapshot noise control** — nameless `clickable` wrappers folded by default (`--raw-clickable` restores the byte-exact v0.4.0 golden), `snapshot --root <ref|selector>` for subtrees, `[modal active]` annotation with budget priority, and a closed-shadow light gate.
-- **Tabs** — `tab list|new|switch|close`; `open` / `click` report `new_tabs` when a popup opens.
-- **MCP tool tiers** — 24 tools by default (`tab`, `observe_query`, `webmcp`, `highlight`), `--tools core` keeps the classic 20, `--allow-attach` adds `connect` (25). Every tool accepts `observe: true`.
-- **`profile launch`** — persistent headful profile at `<RETICLE_HOME>/user-profiles/<name>` with a fixed debugging port and automatic attach (no Chrome 144+ consent prompt).
-- **GUI 2.0** — latest-frame `watch` channel, Space switching, wheel / right-click / shortcuts, Light·Dark themes, live event stream, crosshair ripple, and **human takeover (Pause Agent)** that parks agent actions until you hand back.
-- **`reticle flow`** — record a run with `--record`, replay it with `flow run` (stable `targets` fallback chain, `${var}` templates, `--strict-observe`).
+- **GUI 3.0 — optical viewfinder.** The console is rebuilt as a precision instrument: hairline brackets, a dual-ring reticle, a docked **Aim** inspector that lifts the exact element the agent is touching, **Dark · Optical Ink** / **Light · Studio Paper** themes, and a compact 1100 px layout. Human takeover still parks agent actions until you hand back.
+- **CLI — precision terminal.** One style engine with a strict zero-ANSI guarantee (`--json`, pipes, `NO_COLOR`); amber / jade / vermilion semantics across `doctor`, `space list`, `tabs`, `network` and `flow`; the CDP overlay now uses the same optical amber `#D7A052`.
+- **Flow 2.0.** Record `hover` / `dblclick` / `upload` / `tab`, assert with `assert-text` / `assert-url` / `assert-selector`, inspect with `flow inspect`, resume with `--from-step N`, and export a self-contained `--report out.html` with inline failure screenshots and an `--observe` summary.
+- **UTF-8 immune.** `--target-file <path>` and `@file` values (BOM-stripped, one trailing newline trimmed) keep Chinese locators and text stable on MSYS and PowerShell.
+- **Installers ship the GUI.** Full, lite and portable builds all include `reticle-gui.exe`; `install.ps1` upgrades both binaries and detects a stale, locked `reticle.exe` earlier on PATH by PID instead of silently keeping it.
+- **Showcase site.** A zero-dependency [`docs/index.html`](docs/index.html) with dark / light themes, a real GUI comparison slider, capability tabs and the poster gallery.
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 0.5.1 → 0.7.0 changelog and [`docs/ROADMAP.md`](docs/ROADMAP.md) for what's next.
+0.7.0 (connection pool, snapshot noise control, tabs, MCP tiers, `profile launch`) now lives in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Documentation
 
 | | |
 |---|---|
+| [`docs/index.html`](docs/index.html) | Showcase site: themes, GUI slider, capabilities, posters |
 | [`docs/protocol.md`](docs/protocol.md) | Tool contract: CLI, MCP, exit codes, approval semantics, attach |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Design notes |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Update / upgrade plan and release gate |

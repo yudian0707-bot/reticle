@@ -98,6 +98,14 @@
 | 发版 | 合并 `v0.5.1 + v0.6.0 + v0.7.0` 为 **`v0.7.0`** 正式 Release（不补发过渡版；`v0.5.0` tag/资产不动） | ✅ 2026-12-26 |
 | 3.3 测试 / CI / Canary | remote/pool/api/mcp-validate 单测；全部 `tests/*.sh` 带 trap；`scripts/conformance.sh`；CI 加 validate + 四套无头烟雾；`scripts/canary.sh` + 首份基线 `reports/canary-latest.md` | ✅ |
 
+## 2.9 0.8.0 —— Craft & Precision（✅ 代码 / 门面 / 运维收口，盲审 8.6 签收；tag 与 Release 待终局）
+
+| 波次 | 内容 | 状态 |
+|---|---|---|
+| Wave 1 GUI 3.0 | 光学取景器控制台：发丝括线 / 双环准星 / Aim 检视卡 / 双主题 / 事件流 / 人工接管；4 图定版（盲审 8.6，视觉终评 Dark 9.2 / Light 9.4 / Aim 9.1 / Compact 9.2） | ✅ `7ab4ecd`，`tests/gui.sh` 55 项 |
+| Wave 2 终端 + Flow 2.0 | `cli/style.rs` 零 ANSI 风格引擎；`doctor/space/tabs/network/flow` 排版；Flow 2.0（录制扩展 / 三种断言 / inspect / from-step / HTML 回执 / UTF-8 `--target-file`·`@file`）；CDP Overlay 统一琥珀；四大巨石拆分（≤600 行，最大 539） | ✅ `268e58f`+`2a33f2c`，盲审 8.6→8.8，gate 17/17 |
+| Wave 3 门面 + 运维 | README 中英校准 + GUI 双主题展示图；海报 #4 翻新 / #5 新增；`docs/index.html` 展示站（双主题 / 对比滑块 / 能力切换 / 海报灯箱）；Canary 周检 + `canary-history.jsonl`；月检补 `cargo audit` / 双二进制 / 四目录行数；`install.ps1` 双二进制与 PATH 旧副本 PID 检测 | ✅ 三视口截图 + gate 17/17；盲审 8.4→8.6 签收（0 P0/P1） |
+
 ## 3. 观望清单（含重新评估的触发条件）
 
 | 项 | 为什么观望 | 什么时候回来看 |
@@ -117,8 +125,8 @@
 - [ ] 本版本每项能力的验收判据逐条跑过（§1.2 / §2 对应节），数字记进 `reports/`
 - [ ] 版本号 bump（Cargo.toml / tauri.conf.json / installer.iss / README 安装包名）+ CHANGELOG 定稿
 - [ ] `installer/build.ps1 -All` 出 full + lite；`installer/sign.ps1` 签名
-- [ ] `.22` 上重打 zip（带内核）+ 拉回；`sha256sum` 生成 `dist/SHA256SUMS.txt`
-- [ ] `gh release create vX` 上传 6 个资产；`gh release view` 核对齐全
+- [ ] `.22` 上重打 zip（带内核）+ 拉回；`dist/reticle-gui.exe` 一并入包；`sha256sum` 生成 `dist/SHA256SUMS.txt`
+- [ ] `gh release create vX` 上传 **7 个资产**（zip / setup / setup-lite / reticle.exe / **reticle-gui.exe** / install.ps1 / SHA256SUMS.txt）；`gh release view` 核对齐全
 - [ ] 本机装新 exe（`~/bin/reticle.exe` + `Programs\reticle`），`reticle --version` 对
 - [ ] 次日日检确认 `state.json.last_tag` 已更新
 
@@ -126,7 +134,7 @@
 
 **依赖（月度）**
 - `cargo update --dry-run` 看可更新数；`cargo tree -d` 看重复版本。
-- 去重目标：`tokio-tungstenite` 0.24 → 0.29/0.30（树里现在两份）；`rusqlite` 0.31 → 0.44、`jsonschema` 0.33 → 0.67 单独排期（API 多次重构）。
+- 去重策略：仅跟随 tauri 上游升级；2026-12-27 复查后无待办的大版本跨越（历史上的 tokio-tungstenite / rusqlite / jsonschema 条目已结清）。
 - 2026-12-26 盘点：`cargo update` 已升全部 patch/minor（tokio 1.55 / thiserror 2.0.24 / uuid 1.30 / web-sys 0.3.108 …）；
   `cargo tree -d` 剩余重复均来自 tauri 生态传递依赖（`base64` 0.22 vs 0.23、`hashbrown`、`getrandom`、`digest` 等），
   强行对齐会把 tauri 依赖树掀翻，收益低 —— **保持现状，跟随 tauri 上游升级即可**。

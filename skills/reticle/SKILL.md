@@ -8,7 +8,7 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
 一个「给 agent 用的浏览器外壳」：浏览器跑在远端/本机的独立 Space 里，CLI 与 MCP
 共用同一套底座；每个 Space 有自己的 profile、端口、进程。
 
-## 0.6 / 0.7 新能力速查
+## 0.6–0.8 新能力速查
 
 - **MCP 工具分档**：默认 24 工具（`tab` / `observe_query` / `webmcp` / `highlight`）；`--tools core` = 经典 20；
   `--allow-attach` 额外注册 `connect`（接管已在跑的浏览器）。所有工具支持 `observe: true`（动作后附网络/console/页面异常计数）。
@@ -17,11 +17,18 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
   可见 `aria-modal` / `<dialog open>` 会标 `[modal active]`；大页面无自定义元素时自动跳过 closed-shadow 整树扫描（`--no-closed-shadow` 强制跳过）。
 - **持久化真浏览器**：`reticle profile launch <name> [--port 9222] [--url ...]` —— 独立 profile + 固定调试端口 + 自动 attach，
   登录一次后续复用，不再弹 Chrome 授权框。
-- **轻录放**：`reticle --record flow.json open …` / `click …` 录步骤（ref 会翻译成 `targets` 稳定降级链 + `${var}`）；
-  `reticle flow validate <file>` 校验；`reticle flow run <file> [--var k=v] [--approve] [--strict-observe]` 回放
-  （缺变量 2 / 全不命中 4 / 危险动作 5 / `--strict-observe` 遇 5xx·console 错误即停）。
-- **GUI 2.0**：`reticle-gui` 顶栏「接管中（Pause Agent）」会在 `spaces/<space>.paused` 落标记，agent 的页面动作挂起等待交还；
-  支持切 Space、滚轮/右键/快捷键、明暗主题、事件流与准星涟漪。`--no-window` 供脚本验收。
+- **Flow 2.0**：`reticle --record flow.json open …` / `click …` 录步骤（ref 翻译成 `targets` 降级链 + `${var}`；
+  录制支持 `hover` / `dblclick` / `upload` / `tab`）。`flow validate` 校验；`flow inspect` 看步数与变量；
+  `flow run <file> [--var k=v] [--from-step N] [--report out.html] [--strict-observe]` 回放
+  （缺变量 2 / 全不命中 4 / 危险动作 5）。断言 op：`assert-text`（contains/exact/negate）、
+  `assert-url`（contains/regex/negate）、`assert-selector`（exists/visible/count/negate）；
+  `--report` 生成零依赖单文件 HTML 回执（KPI + 步骤表 + 失败步 base64 截图 + observe 摘要）。
+- **中文 UTF-8 免疫**：`--target-file sel.txt` 从 UTF-8 文件读定位符，值参数支持 `@body.txt`
+  （去 BOM、去末尾单换行；`@@text` 表示字面量 `@text`）。
+- **CLI 精密终端**：`--json` / 非 TTY / `NO_COLOR` 严格 0 ANSI；TTY（或 `RETICLE_FORCE_COLOR=1`）下
+  `doctor` / `space list` / `tabs` / `network` / `flow` 使用琥珀/翡翠/朱砂语义色与对齐表格。
+- **GUI 3.0**：`reticle-gui` / `reticle gui` 顶栏「接管中（Pause Agent）」会在 `spaces/<space>.paused` 落标记，agent 的页面动作挂起等待交还；
+  支持切 Space、滚轮/右键/快捷键、双主题（Dark · Optical Ink / Light · Studio Paper）、事件流、Aim 元素检视卡与双环准星。
 
 ## 接管用户已经在运行的浏览器（attach）
 
@@ -54,7 +61,7 @@ reticle mcp --chrome "<msedge.exe>" --space work \
   --allow-domain example.com --allow-domain 127.0.0.1
 ```
 
-stdio JSON-RPC。工具（20 个）：
+stdio JSON-RPC。工具（24 个，`--tools core` 回到经典 20）：
 
 | 工具 | 参数 | 说明 |
 |------|------|------|
@@ -78,6 +85,10 @@ stdio JSON-RPC。工具（20 个）：
 | `spaces` | – | 全机 Space 列表（pid/端口/标签数/存活） |
 | `cdp_raw` | `method`, `params?`, `session?=page\|browser`, `space?` | 原始 CDP |
 | `script` | `ops[]`, `space?` | 批量执行 op 数组：一次调用跑多步（省往返） |
+| `tab` | `action`(list/new/switch/close), `target?`, `url?`, `space?` | 多标签页操作 |
+| `observe_query` | `kind`(network/console/errors), `limit?`, `space?` | 读观测缓冲 |
+| `webmcp` | `action`(list/invoke), `tool?`, `args?`, `space?` | WebMCP 工具列表/调用 |
+| `highlight` | `target`, `duration_ms?`, `space?` | 琥珀高亮目标元素 |
 
 工具结果是一段 JSON 文本；失败时 `isError=true`，文本里有 `error/kind/exit_code`
 （`5` = 安全闸门拒绝，`4` = 元素未找到，`3` = 内核不可用）。

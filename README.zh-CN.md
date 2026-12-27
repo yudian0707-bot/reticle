@@ -2,6 +2,10 @@
   <img src="assets/banner.svg" alt="reticle — 给 agent 用的浏览器外壳" width="100%">
 </div>
 
+<div align="center">
+  <img src="assets/screenshots/gui-showcase-1600.png" alt="reticle GUI 3.0 — Dark · Optical Ink / Light · Studio Paper" width="100%">
+</div>
+
 <p align="center">
   <a href="https://github.com/yudian0707-bot/reticle/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yudian0707-bot/reticle/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/yudian0707-bot/reticle/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/yudian0707-bot/reticle?color=D7A052&label=release"></a>
@@ -26,7 +30,7 @@
 - **给 LLM 读的快照。** 一份紧凑的文本树 + 稳定的 `ref` 目标，可 `--diff`，token 紧时 `--scope viewport` 只看视口。
 - **页面看不见。** 快照引擎与动作探针都跑在命名 isolated world 里：`Object.keys(window).filter(k => k.startsWith('__ab'))` 是 `[]`。页面脚本既看不到也污染不了。
 - **用你的浏览器、你的登录态。** `reticle connect 9222` 接管你已经登录的浏览器——而且永不杀它。
-- **为 agent 而生。** MCP `2026-07-28`（stdio / Streamable HTTP）、20 个带注解的工具、危险动作的 MRTR 审批、allowlist 与审批闸门、一份 agent skill。
+- **为 agent 而生。** MCP `2026-07-28`（stdio / Streamable HTTP）、默认 24 个带注解的工具、危险动作的 MRTR 审批、allowlist 与审批闸门、一份 agent skill。
 - **一台机器，多个 Space。** 每个 Space 独立内核进程、独立 profile、独立调试端口；空闲的自动回收。
 
 ## 一次会话
@@ -64,9 +68,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | 文件 | 说明 |
 |------|------|
-| `reticle-setup-0.7.0.exe` | **完整安装包**（~283 MB）—— 自带 Chromium 162 内核；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
-| `reticle-setup-0.7.0-lite.exe` | **精简安装包**（~5.6 MB）—— 只有 `reticle.exe`，用系统的 Chrome / Edge |
-| `reticle-win-x64.zip` | **免安装便携包**（~400 MB）—— 解压即用 |
+| `reticle-setup-0.8.0.exe` | **完整安装包**（~295 MB）—— 自带 Chromium 162 内核**与 `reticle-gui.exe`**；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
+| `reticle-setup-0.8.0-lite.exe` | **精简安装包**（~16 MB）—— `reticle.exe` + `reticle-gui.exe`，用系统的 Chrome / Edge |
+| `reticle-win-x64.zip` | **免安装便携包**（~400 MB）—— 解压即用；**三种包都内置 GUI** |
+
+上表为 0.8.0 构建的估算体积，发版时以实测字节为准。
 
 <details>
 <summary>沙箱权限 · 代码签名 · 从源码构建</summary>
@@ -90,7 +96,7 @@ codex mcp add  reticle -- reticle mcp --space work
 {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}
 ```
 
-- **20 个工具** —— `open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script` —— 每个都带 `annotations` 与 `outputSchema`。
+- **默认 24 个工具** —— 经典 20 个（`open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script`）之上追加 `tab observe_query webmcp highlight` —— 每个都带 `annotations` 与 `outputSchema`。`--tools core` 回到经典 20；`--allow-attach` 额外注册 `connect`（25）。
 - **MRTR 审批** —— 危险 `click` / `dblclick` 在客户端声明 `elicitation` 时返回 `resultType:"input_required"` + 带签名的 `requestState`；批准后重试才执行，篡改 state 回 `-32602`，未声明能力的客户端仍走 blocked（退出码 5）。
 - **Streamable HTTP** —— `reticle mcp --http --port 8788 --token <t>`，单端点 `POST /mcp`。
 - **Skills over MCP（SEP-2640）** —— `skill://reticle/SKILL.md`，`skills/list` 与 `skills/get`。
@@ -103,29 +109,30 @@ codex mcp add  reticle -- reticle mcp --space work
 |---|---|
 | 导航与读取 | `open` `title` `url` `snapshot [--diff] [--scope viewport]` `screenshot` `evaluate` |
 | 动作 | `click` `hover` `dblclick` `type` `press` `scroll` `drag` `select` `upload` `dialog` `fetch` `wait-for` |
-| 批量与观测 | `script` · `flow validate\|run` · `--record` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
-| Space 与浏览器 | `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `tab list\|new\|switch\|close` · `profile launch` · `cookies` `doctor` `serve` `mcp` |
+| 批量与观测 | `script` · `flow validate\|inspect\|run`（`--from-step`、`--report`、`assert-text/url/selector`） · `--record` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
+| Space 与浏览器 | `gui` · `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `tab list\|new\|switch\|close` · `profile launch` · `cookies` `doctor` `serve` `mcp` |
 
 - 定位符：`ref`（`1000` / `@1000` / `ref=1000`）、CSS、`role=`、`href=`、`text=`、`xpath=`。
+- MSYS / PowerShell 中文稳定：`--target-file sel.txt`（或 `@sel.txt`）从 UTF-8 文件读定位符或值，自动去 BOM、去末尾单换行。
 - 退出码：`0` 成功 · `1` 通用错误 · `2` 参数错误 · `3` 内核不可用 · `4` 元素未找到 · `5` 安全闸门。
 - 内核默认无头（headless）；要看得见的窗口加 `--headful`。
 
-## 0.7.0 新增
+## 0.8.0 新增 —— Craft & Precision
 
-- **连接池 + MCP 并发** —— 每个 Space 一条 CDP 连接，`serve` / `mcp`（stdio）/ `mcp --http` 共用；请求并发执行，`notifications/cancelled` 能真正中止。`title` / `evaluate` p50 ≈ **0.1–1 ms**，`dialog accept` ≈ **20 ms**。
-- **Snapshot 降噪** —— 无名 `clickable` 壳子默认折叠（`--raw-clickable` 还原 v0.4.0 逐字节金标）；`snapshot --root <ref|selector>` 局部快照；`[modal active]` 标注 + 预算优先；closed-shadow 轻门。
-- **多标签页** —— `tab list|new|switch|close`；`open` / `click` 弹新标签页时返回 `new_tabs`。
-- **MCP 工具分档** —— 默认 24 工具（`tab`、`observe_query`、`webmcp`、`highlight`）；`--tools core` 回到经典 20；`--allow-attach` 额外注册 `connect`（25）。所有工具支持 `observe: true`。
-- **`profile launch`** —— 在 `<RETICLE_HOME>/user-profiles/<name>` 起持久化真浏览器，固定调试端口并自动 attach（Chrome 144+ 不再弹授权框）。
-- **GUI 2.0** —— 最新帧 `watch`、切 Space、滚轮 / 右键 / 快捷键、明暗主题、实时事件流、准星涟漪，以及**人工接管（Pause Agent）**：暂停期间 agent 的页面动作会挂起等你交还。
-- **`reticle flow`** —— `--record` 录制、`flow run` 回放（`targets` 稳定降级链、`${var}` 模板、`--strict-observe`）。
+- **GUI 3.0 光学取景器控制台** —— 以精密仪器重做：发丝级括线、双环准星、停靠在侧的 **Aim** 检视卡（精确抬起 agent 正在触碰的元素）、**Dark · Optical Ink** / **Light · Studio Paper** 双主题、1100 px 紧凑布局；人工接管仍会挂起 agent 动作。
+- **CLI 精密终端** —— 统一风格引擎，严格零 ANSI（`--json`、管道、`NO_COLOR`）；`doctor` / `space list` / `tabs` / `network` / `flow` 全部琥珀·翡翠·朱砂语义；CDP Overlay 同步光学琥珀 `#D7A052`。
+- **Flow 2.0** —— 录制 `hover` / `dblclick` / `upload` / `tab`；`assert-text` / `assert-url` / `assert-selector` 断言；`flow inspect`；`--from-step N` 断点续跑；`--report out.html` 单文件回执（失败步内嵌截图 + `--observe` 摘要）。
+- **中文 UTF-8 免疫** —— `--target-file <path>` 与 `@file` 值参数（去 BOM、去末尾单换行），MSYS / PowerShell 下中文定位符与文本稳定。
+- **安装包内置 GUI** —— full / lite / portable 三种包都带 `reticle-gui.exe`；`install.ps1` 同时升级两个二进制，并按 PID 检查 PATH 上被占用的旧 `reticle.exe`。
+- **静态展示站** —— 零依赖 [`docs/index.html`](docs/index.html)：明暗主题、真实 GUI 对比滑块、能力切换与海报画廊。
 
-完整 0.5.1 → 0.7.0 变更见 [`CHANGELOG.md`](CHANGELOG.md)，下一步见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+0.7.0 的要点（连接池、Snapshot 降噪、多标签页、MCP 分档、`profile launch`）已收进 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 文档
 
 | | |
 |---|---|
+| [`docs/index.html`](docs/index.html) | 静态展示站：双主题、GUI 对比滑块、能力、海报 |
 | [`docs/protocol.md`](docs/protocol.md) | 工具契约：CLI、MCP、退出码、审批语义、attach |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 设计规范 |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | 升级计划与发布门禁 |

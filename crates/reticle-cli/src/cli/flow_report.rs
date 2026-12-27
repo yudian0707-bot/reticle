@@ -13,14 +13,14 @@ fn esc(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Unix 毫秒 → `YYYY-MM-DD HH:MM:SS(UTC+8)`（不引 chrono）。
+/// Unix 毫秒 → `YYYY-MM-DD HH:MM:SS (UTC+8)`（不引 chrono）。
 pub(crate) fn stamp(ms: u64) -> String {
     let secs = ms / 1000 + 8 * 3600;
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     let (y, mo, d) = civil_from_days(days);
-    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}(UTC+8)")
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02} (UTC+8)")
 }
 
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
@@ -187,7 +187,7 @@ pub(crate) fn render(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>reticle flow report · {name}</title>
 <style>
-:root{{--bg:#0C0E10;--surface:#111418;--slot:#171B21;--line:#22272E;--text:#ECEAE4;--muted:#9AA1A8;--faint:#7C838A;--accent:#D7A052;--ok:#3E8E6A;--danger:#E0694F;--mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace}}
+:root{{--bg:#0C0E10;--surface:#111418;--slot:#171B21;--line:#22272E;--text:#ECEAE4;--muted:#9AA1A8;--faint:#7C838A;--accent:#D7A052;--ok:#3E8E6A;--danger:#E0694F;--line-2:#2E353E;--mono:ui-monospace,"Cascadia Mono","JetBrains Mono",Consolas,monospace}}
 *{{box-sizing:border-box}}
 body{{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}}
 .bar{{display:flex;align-items:center;gap:12px;height:44px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--surface)}}
@@ -249,7 +249,7 @@ footer{{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);font:1
 <div><b>{from_step}</b><span>起始步</span></div>
 <div><b>v{version}</b><span>reticle</span></div>
 </section>
-<table><thead><tr><th>#</th><th>OP</th><th>TARGET</th><th class=\"num\">耗时</th><th class=\"num\">状态</th></tr></thead>
+<table><thead><tr><th>#</th><th>OP</th><th>TARGET</th><th class="num">耗时</th><th class="num">状态</th></tr></thead>
 <tbody>{rows}</tbody></table>
 {obs}
 <footer>reticle v{version} · flow report · 本文件零外部依赖，可直接归档 / 发给同事复核。</footer>
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn stamp_is_stable() {
-        assert_eq!(stamp(0), "1970-01-01 08:00:00(UTC+8)");
+        assert_eq!(stamp(0), "1970-01-01 08:00:00 (UTC+8)");
     }
 
     #[test]
