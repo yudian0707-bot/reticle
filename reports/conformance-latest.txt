@@ -153,3 +153,4 @@ Running client scenario 'input-required-result-validate-input' against server: h
 ✓ input-required-result-validate-input: 3 passed, 0 failed
 
 Total: 98 passed, 15 failed
+RC=1

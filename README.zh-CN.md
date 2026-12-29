@@ -68,11 +68,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | 文件 | 说明 |
 |------|------|
-| `reticle-setup-0.8.0.exe` | **完整安装包**（~327 MB）—— 自带 Chromium 162 内核**与 `reticle-gui.exe`**；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
-| `reticle-setup-0.8.0-lite.exe` | **精简安装包**（~9.5 MB）—— `reticle.exe` + `reticle-gui.exe`，用系统的 Chrome / Edge |
+| `reticle-setup-0.9.0.exe` | **完整安装包**（~328 MB）—— 自带 Chromium 162 内核**与 `reticle-gui.exe`**；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
+| `reticle-setup-0.9.0-lite.exe` | **精简安装包**（~9.9 MB）—— `reticle.exe` + `reticle-gui.exe`，用系统的 Chrome / Edge |
 | `reticle-win-x64.zip` | **免安装便携包**（~443 MB）—— 解压即用；**三种包都内置 GUI** |
 
-上表为 0.8.0 实测发布字节（`327,100,688` / `9,507,192` / `442,824,730`）。
+上表为 0.9.0 实测发布字节（`328,440,120` / `9,905,312` / `444,453,766`）。
 
 <details>
 <summary>沙箱权限 · 代码签名 · 从源码构建</summary>
@@ -116,6 +116,16 @@ codex mcp add  reticle -- reticle mcp --space work
 - MSYS / PowerShell 中文稳定：`--target-file sel.txt`（或 `@sel.txt`）从 UTF-8 文件读定位符或值，自动去 BOM、去末尾单换行。
 - 退出码：`0` 成功 · `1` 通用错误 · `2` 参数错误 · `3` 内核不可用 · `4` 元素未找到 · `5` 安全闸门。
 - 内核默认无头（headless）；要看得见的窗口加 `--headful`。
+
+## 0.9.0 新增 —— Rock-Solid & Token-Sharp
+
+- **Wave A 铁壁排雷**：逐行审计 + 2026 同类标杆对标，8 P0 + 23 P1 清零（`@ref` 解析、SessionPool 中毒、MCP HTTP Origin、allowlist fetch 重定向、注入脚本、Flow 2.0 断言、attach 回收）。
+- **极致省 token**：`snapshot -i / --interactive` 只留可交互节点 + 标题（**2773 → 210 字符，−92.4%**）；`--depth N` 按真实 DOM 深度剪枝。
+- **`reticle read`**（MCP `read`，只读）：isolated world 干净 Markdown（`# 标题` + `> URL`、列表、表格、链接、代码块、`truncated`/`total_chars`）；默认 MCP 档 **25 工具**（core 20 / attach 26）。
+- **光学 `screenshot --annotate`**：Rust 像素级画琥珀框 + 黑曜外描边 + 细笔画 `@N` 胶囊，**零 DOM 注入**；`--target` 按文档坐标裁元素。
+- **`--delta`**（click/dblclick/type/press/select 有界增删行）、`back`/`forward`/`reload`、`pdf`、交互式 `assert-text/assert-url/assert-selector`、`@file` 扩面。
+- **GUI 3.0 加固**：每会话 token（无 token 401、跨站/错 Host 403）、watch 代际推流防饥饿、`viewport` 元数据、画布焦点隔离、末标签保护、`server.rs` 拆六模块全 ≤600 行。
+- **安装与运维**：`kernel-permissions.cmd`、双二进制 PE `VS_VERSION_INFO`、SHA-256 校验的 `install.ps1`、exact-segment PATH 的 `reticle.iss`、带重试的 `publish-remotes.ps1`、修复的 Canary 解析与滚动中位数基线。
 
 ## 0.8.0 新增 —— Craft & Precision
 

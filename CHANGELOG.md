@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## 0.9.0 — 待发（Wave A + B + C 已合入 main，未 bump/tag）
+## 0.9.0 — 2026-12-30
 
 > **Rock-Solid & Token-Sharp**：三段逐行审计 + 2026 同类标杆对标后的「铁壁排雷 → 新能力 → 加固收口」。
 

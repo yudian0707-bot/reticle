@@ -8,7 +8,7 @@
 ; Or simply: powershell -File installer\build.ps1 [-Lite]
 
 #define AppName "reticle"
-#define AppVersion "0.8.0"
+#define AppVersion "0.9.0"
 #define AppPublisher "reticle"
 #define AppURL "https://github.com/yudian0707-bot/reticle"
 #define AppExeName "reticle.exe"
@@ -33,8 +33,6 @@ OutputBaseFilename=reticle-setup-{#AppVersion}
 #endif
 SetupIconFile=..\crates\reticle-gui\icon.ico
 UninstallDisplayIcon={app}\reticle-gui.exe
-eticle-gui.exe
-eticle-gui.exe
 UninstallDisplayName={#AppName} {#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes

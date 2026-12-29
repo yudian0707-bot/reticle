@@ -68,11 +68,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | File | What it is |
 |------|------------|
-| `reticle-setup-0.8.0.exe` | **Full installer** (~327 MB) — bundles the Chromium 162 kernel **and `reticle-gui.exe`**; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
-| `reticle-setup-0.8.0-lite.exe` | **Lite installer** (~9.5 MB) — `reticle.exe` + `reticle-gui.exe`; uses the system Chrome / Edge |
+| `reticle-setup-0.9.0.exe` | **Full installer** (~328 MB) — bundles the Chromium 162 kernel **and `reticle-gui.exe`**; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
+| `reticle-setup-0.9.0-lite.exe` | **Lite installer** (~9.9 MB) — `reticle.exe` + `reticle-gui.exe`; uses the system Chrome / Edge |
 | `reticle-win-x64.zip` | **Portable zip** (~443 MB) — unzip and run either binary; **both include the GUI** |
 
-Volumes are the measured 0.8.0 release bytes (`327,100,688` / `9,507,192` / `442,824,730`).
+Volumes are the measured 0.9.0 release bytes (`328,440,120` / `9,905,312` / `444,453,766`).
 
 <details>
 <summary>Sandbox permissions · code signing · building from source</summary>
@@ -116,6 +116,16 @@ Full contract: [`docs/protocol.md`](docs/protocol.md).
 - UTF-8 safe on MSYS / PowerShell: `--target-file sel.txt` (or `@sel.txt`) reads a locator or value from a file, BOM-stripped and one trailing newline trimmed.
 - Exit codes: `0` ok · `1` error · `2` bad arguments · `3` kernel unavailable · `4` element not found · `5` safety gate.
 - Kernels run headless by default; pass `--headful` for a visible window.
+
+## What's new in 0.9.0 — Rock-Solid & Token-Sharp
+
+- **Wave A — bulletproof core.** 8 P0 + 23 P1 from a line-by-line audit and the 2026 benchmark scan: `@ref` parsing, SessionPool poisoning, strict MCP HTTP Origin, allowlist-safe fetch redirects, injected-script fixes, Flow 2.0 asserts, attach reclamation.
+- **Token-sharp snapshot.** `snapshot -i / --interactive` keeps only interactive nodes + headings (**2773 → 210 chars, −92.4%**); `--depth N` prunes by real DOM depth.
+- **`reticle read`** (MCP `read`, read-only): isolated-world clean Markdown with `# title` + `> url`, tables, lists, links, code fences, `truncated` / `total_chars`; default MCP tier is now **25 tools** (core 20, attach 26).
+- **Optical `screenshot --annotate`** — amber keyline + ink outer stroke + fine-stroke `@N` pills drawn in Rust pixels, **zero DOM injection**; `--target` clips an element in document coordinates.
+- **`--delta`** on click / dblclick / type / press / select (bounded added/removed lines), `back` / `forward` / `reload`, `pdf`, interactive `assert-text` / `assert-url` / `assert-selector`, wider `@file` coverage.
+- **Hardened GUI 3.0.** Per-session token (401 without, 403 cross-origin / wrong Host), watch-channel screencast generation (no starvation), `viewport` metadata, canvas focus isolation, last-tab guard, `server.rs` split into six modules ≤600 lines.
+- **Installer & ops.** `kernel-permissions.cmd`, PE `VS_VERSION_INFO` on both binaries, SHA-256-verified `install.ps1`, exact-segment PATH in `reticle.iss`, retrying `publish-remotes.ps1`, fixed Canary parser with rolling-median baseline.
 
 ## What's new in 0.8.0 — Craft & Precision
 

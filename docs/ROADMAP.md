@@ -153,7 +153,7 @@
 - `docs/MAINTENANCE.md` = 维护与维修（每天/每月/每季度查什么、坏了怎么修）。
 - 日检只读：发现需要升级/维修的，写进 `state.json.pending_actions`，按本文件排期；不在巡检里改代码。
 
-## 7. 0.9.0 —— Rock-Solid & Token-Sharp（三段合入 main，待终局发版）
+## 7. 0.9.0 —— Rock-Solid & Token-Sharp（✅ 2026-12-30 发布，tag `v0.9.0`）
 
 - **Wave A（已合入 `d49b100`）**：Core/CLI/MCP/Flow 2.0 全量 P0×5 + P1×6 排雷与回归；盲审 8.7/10（0 P0/P1）。
 - **Wave B（已合入 `0bcdbb5`）**：`snapshot -i/--depth`（−92.4% chars）、`reticle read` + MCP `read`（25 工具）、`screenshot --annotate/--target`、`--delta`、`back/forward/reload/pdf`、CLI `assert-*`、`@file` 扩面；盲审 8.6/10（0 P0 / 1 P1 已修）；gate 18/18。
