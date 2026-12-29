@@ -24,6 +24,11 @@ pub(crate) async fn snapshot_tool(
         raw_clickable: arg_bool(args, "raw_clickable"),
         root: arg_str(args, "root").map(str::to_string),
         no_closed_shadow: arg_bool(args, "no_closed_shadow"),
+        interactive: arg_bool(args, "interactive"),
+        depth: args
+            .get("depth")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok()),
     };
     let reply = st.pool.exec(space, policy, approval, op).await?;
     if format.eq_ignore_ascii_case("json") {
@@ -42,6 +47,8 @@ pub(crate) async fn snapshot_tool(
 pub(crate) async fn screenshot_tool(st: &McpState, space: &str, args: &Value) -> Result<Value> {
     let op = CmdOp::Screenshot {
         out: arg_str(args, "out").map(str::to_string),
+        annotate: arg_bool(args, "annotate"),
+        target: arg_str(args, "target").map(str::to_string),
     };
     let reply = st.pool.exec(space, &st.policy, Approval::Deny, op).await?;
     let path = reply

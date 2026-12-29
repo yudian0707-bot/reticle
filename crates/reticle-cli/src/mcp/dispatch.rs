@@ -106,7 +106,7 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
 
 /// 档位闸门：`--tools core` 时拒绝 full 档才有的 4 个工具；未 `--allow-attach` 时拒绝 `connect`。
 fn tool_tier_allows(st: &McpState, name: &str) -> bool {
-    const FULL_ONLY: [&str; 4] = ["tab", "observe_query", "webmcp", "highlight"];
+    const FULL_ONLY: [&str; 5] = ["tab", "observe_query", "webmcp", "highlight", "read"];
     if FULL_ONLY.contains(&name) && st.opts.tools == ToolsTier::Core {
         return false;
     }

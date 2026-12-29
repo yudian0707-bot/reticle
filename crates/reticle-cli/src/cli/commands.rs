@@ -38,6 +38,8 @@ pub(crate) async fn snapshot_cmd(
     raw_clickable: bool,
     root: Option<String>,
     no_closed_shadow: bool,
+    interactive: bool,
+    depth: Option<u32>,
 ) -> Result<u8> {
     run_op(
         ctx,
@@ -48,40 +50,51 @@ pub(crate) async fn snapshot_cmd(
             raw_clickable,
             root: root.clone(),
             no_closed_shadow,
+            interactive,
+            depth,
         },
     )
     .await
 }
 
-pub(crate) async fn click(ctx: &Ctx, raw_target: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn click(ctx: &Ctx, raw_target: &str, diff: bool, delta: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Click {
             target: raw_target.to_string(),
             diff,
+            delta,
         },
     )
     .await
 }
 
-pub(crate) async fn type_cmd(ctx: &Ctx, raw_target: &str, text: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn type_cmd(
+    ctx: &Ctx,
+    raw_target: &str,
+    text: &str,
+    diff: bool,
+    delta: bool,
+) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Type {
             target: raw_target.to_string(),
             text: text.to_string(),
             diff,
+            delta,
         },
     )
     .await
 }
 
-pub(crate) async fn press(ctx: &Ctx, key: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn press(ctx: &Ctx, key: &str, diff: bool, delta: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Press {
             key: key.to_string(),
             diff,
+            delta,
         },
     )
     .await
@@ -98,11 +111,18 @@ pub(crate) async fn scroll(ctx: &Ctx, direction: &str, diff: bool) -> Result<u8>
     .await
 }
 
-pub(crate) async fn screenshot(ctx: &Ctx, out: Option<&Path>) -> Result<u8> {
+pub(crate) async fn screenshot(
+    ctx: &Ctx,
+    out: Option<&Path>,
+    annotate: bool,
+    target: Option<String>,
+) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Screenshot {
             out: out.map(|p| p.display().to_string()),
+            annotate,
+            target,
         },
     )
     .await
@@ -192,4 +212,124 @@ pub(crate) async fn tabs_cmd(ctx: &Ctx) -> Result<u8> {
         );
     }
     Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// Wave B（0.9.0）：导航 / PDF / read / 交互式 assert-*
+// ---------------------------------------------------------------------------
+
+pub(crate) async fn back(ctx: &Ctx) -> Result<u8> {
+    run_op(ctx, agent::cmd::Op::Back).await
+}
+
+pub(crate) async fn forward(ctx: &Ctx) -> Result<u8> {
+    run_op(ctx, agent::cmd::Op::Forward).await
+}
+
+pub(crate) async fn reload(ctx: &Ctx) -> Result<u8> {
+    run_op(ctx, agent::cmd::Op::Reload).await
+}
+
+pub(crate) async fn pdf_cmd(
+    ctx: &Ctx,
+    out: &Path,
+    landscape: bool,
+    no_background: bool,
+    scale: Option<f64>,
+) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Pdf {
+            out: out.display().to_string(),
+            landscape,
+            no_background,
+            scale,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn read_cmd(
+    ctx: &Ctx,
+    root: Option<String>,
+    max_chars: Option<u32>,
+) -> Result<u8> {
+    run_op(ctx, agent::cmd::Op::Read { root, max_chars }).await
+}
+
+/// 把 CLI 模式串解析成 Op 的 AssertMode（非法值直接参数错）。
+fn parse_assert_mode(mode: &str) -> Result<agent::cmd::AssertMode> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "contains" => Ok(agent::cmd::AssertMode::Contains),
+        "exact" => Ok(agent::cmd::AssertMode::Exact),
+        other => Err(reticle_core::error::AbError::BadArg(format!(
+            "--mode 只支持 contains|exact，收到: {other}"
+        ))),
+    }
+}
+
+pub(crate) async fn assert_text_cmd(
+    ctx: &Ctx,
+    target: Option<String>,
+    text: String,
+    mode: &str,
+    negate: bool,
+) -> Result<u8> {
+    let mode = parse_assert_mode(mode)?;
+    run_op(
+        ctx,
+        agent::cmd::Op::AssertText {
+            target,
+            text,
+            mode,
+            negate,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn assert_url_cmd(
+    ctx: &Ctx,
+    contains: Option<String>,
+    regex: Option<String>,
+    negate: bool,
+) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::AssertUrl {
+            contains,
+            regex,
+            negate,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn assert_selector_cmd(
+    ctx: &Ctx,
+    target: String,
+    state: &str,
+    count: Option<u64>,
+    negate: bool,
+) -> Result<u8> {
+    let state = match state.trim().to_ascii_lowercase().as_str() {
+        "exists" => agent::cmd::SelectorState::Exists,
+        "visible" => agent::cmd::SelectorState::Visible,
+        "count" => agent::cmd::SelectorState::Count,
+        other => {
+            return Err(reticle_core::error::AbError::BadArg(format!(
+                "--state 只支持 exists|visible|count，收到: {other}"
+            )))
+        }
+    };
+    run_op(
+        ctx,
+        agent::cmd::Op::AssertSelector {
+            target,
+            state,
+            count,
+            negate,
+        },
+    )
+    .await
 }

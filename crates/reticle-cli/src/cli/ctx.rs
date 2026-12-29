@@ -104,6 +104,21 @@ pub fn run_reap(cli: Cli) -> Result<u8> {
     }
 }
 
+impl Ctx {
+    /// 目标参数：优先位置参数；缺省时回落到全局 `--target-file`（type/select/upload 可省 target）。
+    pub(crate) fn target_or_file(&self, pos: Option<&str>) -> Result<String> {
+        match pos {
+            Some(raw) if !raw.is_empty() => self.target_arg(raw),
+            _ => match &self.target_file {
+                Some(path) => Self::read_utf8_arg(path),
+                None => Err(AbError::BadArg(
+                    "缺少 <TARGET>：请提供位置参数，或用 --target-file（目标不能为空）".to_string(),
+                )),
+            },
+        }
+    }
+}
+
 /// `@21` / `@1000`：`@` 后全是 ASCII 数字的 ref 写法（`@file` 读取必须让路）。
 pub(crate) fn is_ref_arg(raw: &str) -> bool {
     match raw.strip_prefix('@') {

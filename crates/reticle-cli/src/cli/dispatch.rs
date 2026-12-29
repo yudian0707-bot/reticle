@@ -116,33 +116,66 @@ pub async fn run(cli: Cli) -> Result<u8> {
             raw_clickable,
             root,
             no_closed_shadow,
+            interactive,
+            depth,
         } => {
+            let root = match root {
+                Some(r) => Some(ctx.read_arg(&r)?),
+                None => None,
+            };
             snapshot_cmd(
                 &ctx,
                 &format,
                 &scope,
                 diff,
                 raw_clickable,
-                root.clone(),
+                root,
                 no_closed_shadow,
+                interactive,
+                depth,
             )
             .await
         }
-        Command::Click { target, diff } => {
-            click(
+        Command::Click {
+            target,
+            diff,
+            delta,
+        } => click(&ctx, &ctx.target_or_file(target.as_deref())?, diff, delta).await,
+        Command::Type {
+            target,
+            text,
+            diff,
+            delta,
+        } => {
+            let (t, raw_text) = match (target, text) {
+                (Some(t), Some(x)) => (Some(t), x),
+                (Some(x), None) if ctx.target_file.is_some() => (None, x),
+                _ => {
+                    return Err(reticle_core::error::AbError::BadArg(
+                        "type 需要 <target> <text>（或 --target-file + <text>）".to_string(),
+                    ))
+                }
+            };
+            type_cmd(
                 &ctx,
-                &ctx.target_arg(target.as_deref().unwrap_or(""))?,
+                &ctx.target_or_file(t.as_deref())?,
+                &ctx.read_arg(&raw_text)?,
                 diff,
+                delta,
             )
             .await
         }
-        Command::Type { target, text, diff } => {
-            type_cmd(&ctx, &ctx.target_arg(&target)?, &ctx.read_arg(&text)?, diff).await
-        }
-        Command::Press { key, diff } => press(&ctx, &key, diff).await,
+        Command::Press { key, diff, delta } => press(&ctx, &key, diff, delta).await,
         Command::Scroll { direction, diff } => scroll(&ctx, &direction, diff).await,
-        Command::Screenshot { out } => screenshot(&ctx, out.as_deref()).await,
-        Command::Evaluate { expression } => evaluate(&ctx, &expression).await,
+        Command::Screenshot {
+            out,
+            annotate,
+            target,
+        } => screenshot(&ctx, out.as_deref(), annotate, target).await,
+        Command::Evaluate { expression } => {
+            let expression = ctx.read_arg(&expression)?;
+            evaluate(&ctx, &expression).await
+        }
         Command::Space { action } => space_cmd(&ctx, action).await,
         Command::Spaces => space_list(&ctx).await,
         Command::Network {
@@ -178,7 +211,12 @@ pub async fn run(cli: Cli) -> Result<u8> {
             fn_expr,
             url,
             timeout_ms,
-        } => wait_for_cmd(&ctx, selector, text, fn_expr, url, timeout_ms).await,
+        } => {
+            let selector = selector.map(|v| ctx.read_arg(&v)).transpose()?;
+            let text = text.map(|v| ctx.read_arg(&v)).transpose()?;
+            let fn_expr = fn_expr.map(|v| ctx.read_arg(&v)).transpose()?;
+            wait_for_cmd(&ctx, selector, text, fn_expr, url, timeout_ms).await
+        }
         Command::Tabs => tabs_cmd(&ctx).await,
         Command::Tab {
             action,
@@ -219,14 +257,11 @@ pub async fn run(cli: Cli) -> Result<u8> {
             )
             .await
         }
-        Command::Dblclick { target, diff } => {
-            dblclick_cmd(
-                &ctx,
-                &ctx.target_arg(target.as_deref().unwrap_or(""))?,
-                diff,
-            )
-            .await
-        }
+        Command::Dblclick {
+            target,
+            diff,
+            delta,
+        } => dblclick_cmd(&ctx, &ctx.target_or_file(target.as_deref())?, diff, delta).await,
         Command::Drag { from, to, diff } => {
             drag_cmd(&ctx, &ctx.target_arg(&from)?, &ctx.read_arg(&to)?, diff).await
         }
@@ -234,19 +269,88 @@ pub async fn run(cli: Cli) -> Result<u8> {
             target,
             value,
             diff,
-        } => select_cmd(&ctx, &ctx.target_arg(&target)?, &value, diff).await,
+            delta,
+        } => {
+            let (t, raw_value) = match (target, value) {
+                (Some(t), Some(v)) => (Some(t), v),
+                (Some(v), None) if ctx.target_file.is_some() => (None, v),
+                _ => {
+                    return Err(reticle_core::error::AbError::BadArg(
+                        "select 需要 <target> <value>（或 --target-file + <value>）".to_string(),
+                    ))
+                }
+            };
+            let value = ctx.read_arg(&raw_value)?;
+            select_cmd(
+                &ctx,
+                &ctx.target_or_file(t.as_deref())?,
+                &value,
+                diff,
+                delta,
+            )
+            .await
+        }
         Command::Upload {
             target,
             files,
             diff,
-        } => upload_cmd(&ctx, &ctx.target_arg(&target)?, &files, diff).await,
+        } => {
+            let (mut t, mut files) = (target, files);
+            if files.is_empty() && ctx.target_file.is_some() {
+                if let Some(first) = t.take() {
+                    files = vec![first];
+                }
+            }
+            if files.is_empty() {
+                return Err(reticle_core::error::AbError::BadArg(
+                    "upload 至少需要一个文件".to_string(),
+                ));
+            }
+            upload_cmd(&ctx, &ctx.target_or_file(t.as_deref())?, &files, diff).await
+        }
         Command::Dialog { action } => dialog_cmd(&ctx, &action).await,
         Command::Fetch {
             url,
             method,
             body,
             headers,
-        } => fetch_cmd(&ctx, &url, &method, body.as_deref(), &headers).await,
+        } => {
+            let body = match body {
+                Some(b) => Some(ctx.read_arg(&b)?),
+                None => None,
+            };
+            fetch_cmd(&ctx, &url, &method, body.as_deref(), &headers).await
+        }
+        Command::Back => back(&ctx).await,
+        Command::Forward => forward(&ctx).await,
+        Command::Reload => reload(&ctx).await,
+        Command::Pdf {
+            out,
+            landscape,
+            no_background,
+            scale,
+        } => pdf_cmd(&ctx, &out, landscape, no_background, scale).await,
+        Command::Read { root, max_chars } => read_cmd(&ctx, root, max_chars).await,
+        Command::AssertText {
+            target,
+            text,
+            mode,
+            negate,
+        } => {
+            let text = ctx.read_arg(&text)?;
+            assert_text_cmd(&ctx, target, text, &mode, negate).await
+        }
+        Command::AssertUrl {
+            contains,
+            regex,
+            negate,
+        } => assert_url_cmd(&ctx, contains, regex, negate).await,
+        Command::AssertSelector {
+            target,
+            state,
+            count,
+            negate,
+        } => assert_selector_cmd(&ctx, target, &state, count, negate).await,
         Command::Script { file } => script_cmd(&ctx, file.as_deref()).await,
         Command::Bench {
             iterations,

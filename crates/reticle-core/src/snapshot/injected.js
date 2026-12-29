@@ -599,6 +599,7 @@
 
     const budgetOver = () => nodes.length >= CFG.maxNodes || Date.now() - t0 > CFG.walkBudgetMs;
 
+    const maxDepth = Math.max(0, Math.floor(Number(o && o.maxDepth) || 0));
     // 「祖先 1–2 层内已经有可交互 ref」——无名 clickable 折叠加据。
     const INTERACTIVE_ROLES = { button: 1, link: 1, menuitem: 1, tab: 1 };
     function hasInteractiveAncestor(depth) {
@@ -665,7 +666,15 @@
       return r.bottom > 0 && r.top < viewportH && r.right > 0 && r.left < viewportW;
     }
 
+    function relDepth(el) {
+      let d = 0;
+      let p = el;
+      while (p && p !== root && d < 64) { p = p.parentElement; d += 1; }
+      return d;
+    }
+
     function walk(el, depth) {
+      if (maxDepth > 0 && relDepth(el) > maxDepth) return;
       if (!el || el.nodeType !== 1) return;
       if (SKIP_TAGS[el.tagName]) return;
       // aria-hidden 子树整棵不产出（要求 2）
@@ -1019,10 +1028,21 @@
     const removed = prune();
     const collected = collect(scope, {
       rawClickable: !!o.rawClickable,
-      root: o.root == null ? '' : String(o.root)
+      root: o.root == null ? '' : String(o.root),
+      maxDepth: o.depth == null ? 0 : Number(o.depth) || 0
     });
     if (collected.rootMissing) {
       return { error: 'root 不存在（ref 已失效或选择器没匹配到）: ' + String(o.root) };
+    }
+    // `-i / --interactive`：只留可交互节点（ref>0）与标题（最小结构上下文），
+    // ref 号在 collect 里已经分配好，后续动作照常用。
+    let interactiveDropped = 0;
+    if (o.interactive) {
+      const before = collected.nodes.length;
+      collected.nodes = collected.nodes.filter(
+        (n) => n.ref > 0 || /^heading/.test(String(n.role || ''))
+      );
+      interactiveDropped = before - collected.nodes.length;
     }
     const snap = {
       v: V,
@@ -1061,11 +1081,47 @@
       modal: !!collected.modal,
       modalAppended: !!collected.modalAppended,
       hasCustomElements: document.getElementsByTagName('*').length <= 8000 ? hasCustomElements() : false,
-      noClosedShadow: !!o.noClosedShadow
+      noClosedShadow: !!o.noClosedShadow,
+      interactive: !!o.interactive,
+      interactiveDropped: interactiveDropped,
+      depth: o.depth == null ? null : Number(o.depth) || 0
     };
     snap.text = render(snap);
     if (diff) snap.diffText = renderDiff(diff);
     return snap;
+  }
+
+  // `screenshot --annotate` 用（0.9.0）：当前视口里可见交互元素的 ref + 视口坐标。
+  // ref 与既有 snapshot refs 同源（window.__abRefs）；还没有 refs 就先建一次（scope=viewport）。
+  function annotateTargets() {
+    if (!state.refs || state.refs.size === 0) {
+      try { snapshot({ scope: 'viewport' }); } catch (e) {}
+    }
+    // clientWidth/Height 不含滚动条，和截图 PNG 的实际像素对齐（有滚动条时 innerWidth 偏大）。
+    const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+    const vh = document.documentElement.clientHeight || window.innerHeight || 0;
+    const out = [];
+    for (const [ref, el] of state.refs) {
+      if (!el || !el.isConnected) continue;
+      let r;
+      try { r = el.getBoundingClientRect(); } catch (e) { continue; }
+      if (r.width < 2 || r.height < 2) continue;
+      if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
+      let cs = null;
+      try { cs = getComputedStyle(el); } catch (e) { cs = null; }
+      if (cs && (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0)) continue;
+      const k = cs ? classify(el, cs) : null;
+      const role = (k && k.role) || String(el.getAttribute('role') || '').toLowerCase() || String(el.tagName || '').toLowerCase();
+      const name = String(accessibleName(el) || '').slice(0, 60);
+      const x = Math.max(0, r.left);
+      const y = Math.max(0, r.top);
+      const w = Math.min(vw, r.right) - x;
+      const h = Math.min(vh, r.bottom) - y;
+      if (w < 2 || h < 2) continue;
+      out.push({ ref, role, name, x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
+    }
+    out.sort((a, b) => (a.y - b.y) || (a.x - b.x) || (a.ref - b.ref));
+    return { ok: true, dpr: window.devicePixelRatio || 1, vw: vw, vh: vh, items: out.slice(0, 140) };
   }
 
   // 把任意元素解析成 ref（closed shadow root 的宿主用：Rust 侧先把 backendNodeId
@@ -1464,6 +1520,7 @@
       return state.refs.size;
     },
     snapshot,
+    annotateTargets,
     // 动作层用来把 ref 解析成元素；失败时给出明确原因（绝不猜替身）。
     //
     // `expect` = `{ docId }`：CLI 把「最近一次快照所属文档」传进来。ref 号在

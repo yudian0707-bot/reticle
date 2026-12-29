@@ -28,23 +28,36 @@ pub enum Op {
         /// 跳过 closed shadow root 的整树 DOM.getDocument
         #[serde(default)]
         no_closed_shadow: bool,
+        /// `-i / --interactive`：只保留可交互节点与标题上下文（极致 token 压缩）
+        #[serde(default)]
+        interactive: bool,
+        /// `--depth N`：限制遍历深度（N ≥ 1，缺省不限）
+        #[serde(default)]
+        depth: Option<u32>,
     },
     Click {
         target: String,
         /// 缺省 false：手写 `{"op":"click","target":"1000"}` 时不用非写 diff 不可
         #[serde(default)]
         diff: bool,
+        /// 动作后返回增量快照 delta（url/added/removed，有界）
+        #[serde(default)]
+        delta: bool,
     },
     Type {
         target: String,
         text: String,
         #[serde(default)]
         diff: bool,
+        #[serde(default)]
+        delta: bool,
     },
     Press {
         key: String,
         #[serde(default)]
         diff: bool,
+        #[serde(default)]
+        delta: bool,
     },
     Scroll {
         direction: String,
@@ -53,6 +66,33 @@ pub enum Op {
     },
     Screenshot {
         out: Option<String>,
+        /// `--annotate`：Rust 端在 PNG 上画光学编号标注（零 DOM 注入）
+        #[serde(default)]
+        annotate: bool,
+        /// `--target`：只截某个元素（ref / CSS / text= / role= / xpath=）
+        #[serde(default)]
+        target: Option<String>,
+    },
+    /// 后退 / 前进 / 刷新
+    Back,
+    Forward,
+    Reload,
+    /// 导出 PDF（CDP Page.printToPDF）
+    Pdf {
+        out: String,
+        #[serde(default)]
+        landscape: bool,
+        #[serde(default)]
+        no_background: bool,
+        #[serde(default)]
+        scale: Option<f64>,
+    },
+    /// 干净 Markdown 正文抽取（isolated world）
+    Read {
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        max_chars: Option<u32>,
     },
     Evaluate {
         expression: String,
@@ -108,6 +148,8 @@ pub enum Op {
         target: String,
         #[serde(default)]
         diff: bool,
+        #[serde(default)]
+        delta: bool,
     },
     /// 从 `from` 元素拖到 `to` 元素
     Drag {
@@ -122,6 +164,8 @@ pub enum Op {
         value: String,
         #[serde(default)]
         diff: bool,
+        #[serde(default)]
+        delta: bool,
     },
     /// 给 `<input type=file>` 设文件
     Upload {
@@ -227,6 +271,11 @@ impl Op {
             Op::Press { .. } => "press",
             Op::Scroll { .. } => "scroll",
             Op::Screenshot { .. } => "screenshot",
+            Op::Back => "back",
+            Op::Forward => "forward",
+            Op::Reload => "reload",
+            Op::Pdf { .. } => "pdf",
+            Op::Read { .. } => "read",
             Op::Evaluate { .. } => "evaluate",
             Op::Tabs => "tabs",
             Op::Tab { .. } => "tab",
@@ -253,6 +302,7 @@ impl Op {
     /// `fetch` 更不用说（POST 重放就是重复下单）。宁可少重放一次，也别干两遍。
     pub fn has_side_effect(&self) -> bool {
         match self {
+            Op::Back | Op::Forward | Op::Reload => true,
             Op::Open { .. }
             | Op::Click { .. }
             | Op::Type { .. }
@@ -279,6 +329,8 @@ impl Op {
             | Op::AssertText { .. }
             | Op::AssertUrl { .. }
             | Op::AssertSelector { .. }
+            | Op::Pdf { .. }
+            | Op::Read { .. }
             | Op::CdpRaw { .. } => false,
         }
     }
@@ -295,6 +347,7 @@ impl Op {
                 | Op::Drag { .. }
                 | Op::Select { .. }
                 | Op::Upload { .. }
+                | Op::Read { .. }
         )
     }
 }

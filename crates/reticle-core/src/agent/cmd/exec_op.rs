@@ -41,17 +41,24 @@ pub(crate) async fn exec_op(
             raw_clickable,
             root,
             no_closed_shadow,
+            interactive,
+            depth,
         } => {
+            if depth == Some(0) {
+                return Err(AbError::BadArg("snapshot --depth 至少为 1".to_string()));
+            }
             let opts = snapshot::Options {
                 scope: Scope::parse(&scope)?,
                 diff,
                 raw_clickable,
                 root,
                 no_closed_shadow,
+                interactive,
+                depth,
             };
             exec_snapshot(session, space, &format, opts).await
         }
-        Op::Click { target, diff } => {
+        Op::Click { target, diff, .. } => {
             let raw_target = target.clone();
             let target = Target::parse(&target)?;
             let before = page_ids(&session.client).await;
@@ -98,7 +105,9 @@ pub(crate) async fn exec_op(
                 raw: None,
             })
         }
-        Op::Type { target, text, diff } => {
+        Op::Type {
+            target, text, diff, ..
+        } => {
             let raw_target = target.clone();
             let target = Target::parse(&target)?;
             let frame = frame_of(session, &target);
@@ -124,7 +133,7 @@ pub(crate) async fn exec_op(
                 raw: None,
             })
         }
-        Op::Press { key, diff } => {
+        Op::Press { key, diff, .. } => {
             action::press(&session.client, &key).await?;
             session.touch()?;
             if diff {
@@ -166,17 +175,11 @@ pub(crate) async fn exec_op(
                 raw: None,
             })
         }
-        Op::Screenshot { out } => {
-            let out: Option<PathBuf> = out.map(PathBuf::from);
-            let path = action::screenshot(&session.client, out.as_deref(), space).await?;
-            session.touch()?;
-            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            Ok(Reply {
-                json: json!({"ok": true, "space": space, "path": path.display().to_string(), "bytes": size}),
-                human: format!("截图: {}（{size} 字节）", path.display()),
-                raw: None,
-            })
-        }
+        Op::Screenshot {
+            out,
+            annotate,
+            target,
+        } => exec_shot(session, space, out, annotate, target).await,
         Op::Evaluate { expression } => {
             let value = session.client.evaluate(&expression).await?;
             session.touch()?;
@@ -221,6 +224,16 @@ pub(crate) async fn exec_op(
             )?;
             exec_wait_for(session, space, target, timeout_ms).await
         }
+        Op::Back => exec_history(session, space, false).await,
+        Op::Forward => exec_history(session, space, true).await,
+        Op::Reload => exec_reload(session, space).await,
+        Op::Pdf {
+            out,
+            landscape,
+            no_background,
+            scale,
+        } => exec_pdf(session, space, &out, landscape, no_background, scale).await,
+        Op::Read { root, max_chars } => exec_read(session, space, root, max_chars).await,
         Op::AssertText { .. } | Op::AssertUrl { .. } | Op::AssertSelector { .. } => {
             exec_assert(session, space, op).await
         }
@@ -293,7 +306,7 @@ pub(crate) async fn exec_op(
                 raw: None,
             })
         }
-        Op::DblClick { target, diff } => {
+        Op::DblClick { target, diff, .. } => {
             let raw_target = target.clone();
             let target = Target::parse(&target)?;
             let outcome = action::dblclick(
@@ -370,6 +383,7 @@ pub(crate) async fn exec_op(
             target,
             value,
             diff,
+            delta: _,
         } => {
             let raw_target = target.clone();
             let target = Target::parse(&target)?;

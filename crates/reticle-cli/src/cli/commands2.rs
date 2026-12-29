@@ -49,12 +49,13 @@ pub(crate) async fn highlight_cmd(ctx: &Ctx, target: &str, duration_ms: u64) -> 
     .await
 }
 
-pub(crate) async fn dblclick_cmd(ctx: &Ctx, target: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn dblclick_cmd(ctx: &Ctx, target: &str, diff: bool, delta: bool) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::DblClick {
             target: target.to_string(),
             diff,
+            delta,
         },
     )
     .await
@@ -72,13 +73,20 @@ pub(crate) async fn drag_cmd(ctx: &Ctx, from: &str, to: &str, diff: bool) -> Res
     .await
 }
 
-pub(crate) async fn select_cmd(ctx: &Ctx, target: &str, value: &str, diff: bool) -> Result<u8> {
+pub(crate) async fn select_cmd(
+    ctx: &Ctx,
+    target: &str,
+    value: &str,
+    diff: bool,
+    delta: bool,
+) -> Result<u8> {
     run_op(
         ctx,
         agent::cmd::Op::Select {
             target: target.to_string(),
             value: value.to_string(),
             diff,
+            delta,
         },
     )
     .await

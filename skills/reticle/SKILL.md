@@ -61,13 +61,13 @@ reticle mcp --chrome "<msedge.exe>" --space work \
   --allow-domain example.com --allow-domain 127.0.0.1
 ```
 
-stdio JSON-RPC。工具（24 个，`--tools core` 回到经典 20）：
+stdio JSON-RPC。工具（25 个，`--tools core` 回到经典 20）：
 
 | 工具 | 参数 | 说明 |
 |------|------|------|
 | `open` | `url`, `space?` | 打开 URL（裸域名会补 https） |
-| `snapshot` | `format?=text\|json`, `scope?=page\|viewport`, `diff?`, `space?` | 结构化快照；元素带 `ref` |
-| `click` | `target`, `diff?`, `approve?`, `space?` | 点 ref / CSS / `role=` / `href=` / `text=` / `xpath=` |
+| `snapshot` | `format?=text\|json`, `scope?=page\|viewport`, `diff?`, `interactive?`, `depth?`, `space?` | 结构化快照；元素带 `ref`；`interactive` 只留可交互+标题 |
+| `click` | `target`, `diff?`, `delta?`, `approve?`, `space?` | 点 ref / CSS / `role=` / `href=` / `text=` / `xpath=`；`delta` 回增量快照 |
 | `hover` | `target`, `diff?`, `space?` | 鼠标移到元素中心（不点击） |
 | `dblclick` | `target`, `diff?`, `space?` | 双击元素 |
 | `drag` | `from`, `to`, `diff?`, `space?` | 从 from 元素拖到 to 元素 |
@@ -79,7 +79,8 @@ stdio JSON-RPC。工具（24 个，`--tools core` 回到经典 20）：
 | `dialog` | `action: accept\|dismiss`, `space?` | 处理 JS 对话框（alert/confirm/prompt） |
 | `fetch` | `url`, `method?`, `body?`, `headers?[]`, `space?` | 页面上下文 `fetch()`（带 cookie） |
 | `wait_for` | `selector?` / `text?` / `fn?` / `url?` 四选一, `timeout_ms?`, `space?` | 等选择器 / 文本 / JS 表达式 / URL 包含 |
-| `screenshot` | `out?`, `space?` | PNG（文本含 path/bytes，另带 image 内容） |
+| `screenshot` | `out?`, `annotate?`, `target?`, `space?` | PNG（`annotate` 画光学编号标注并回 `annotations`；`target` 元素裁剪） |
+| `read` | `root?`, `max_chars?`, `space?` | 抽页面正文为干净 Markdown（isolated world，只读） |
 | `evaluate` | `expression`, `space?` | 页面里执行 JS |
 | `tabs` | `space?` | 标签页列表 |
 | `spaces` | – | 全机 Space 列表（pid/端口/标签数/存活） |

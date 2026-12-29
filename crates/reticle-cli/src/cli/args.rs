@@ -167,6 +167,12 @@ pub enum Command {
         /// 只回传相对上一次快照的变化（无变化输出 unchanged）
         #[arg(long)]
         diff: bool,
+        /// 只保留可交互节点与标题上下文（-i，极致 token 压缩）
+        #[arg(short = 'i', long)]
+        interactive: bool,
+        /// 限制遍历深度（>=1）
+        #[arg(long)]
+        depth: Option<u32>,
     },
     /// 点击元素
     Click {
@@ -176,17 +182,24 @@ pub enum Command {
         /// 动作后输出差分（无变化输出 unchanged）
         #[arg(long)]
         diff: bool,
+        /// 动作后返回增量快照 delta
+        #[arg(long)]
+        delta: bool,
     },
     /// 往元素里输入文本
     Type {
-        /// ref（21 / @21 / ref=21）或 CSS / role= / href= 定位符
-        target: String,
-        /// 要输入的文本
+        /// ref（21 / @21 / ref=21）或 CSS / role= / href= 定位符（配 --target-file 时可省略）
+        #[arg(value_name = "TARGET")]
+        target: Option<String>,
+        /// 要输入的文本（配 --target-file 时位置参数只给文本即可）
         #[arg(allow_hyphen_values = true)]
-        text: String,
+        text: Option<String>,
         /// 动作后输出差分（无变化输出 unchanged）
         #[arg(long)]
         diff: bool,
+        /// 动作后返回增量快照 delta
+        #[arg(long)]
+        delta: bool,
     },
     /// 发送按键（Enter/Tab/Escape/Arrow*/F1-F12/单字符）
     Press {
@@ -195,6 +208,9 @@ pub enum Command {
         /// 动作后输出差分（无变化输出 unchanged）
         #[arg(long)]
         diff: bool,
+        /// 动作后返回增量快照 delta
+        #[arg(long)]
+        delta: bool,
     },
     /// 滚动页面
     Scroll {
@@ -210,6 +226,12 @@ pub enum Command {
         /// 输出路径（默认 %LOCALAPPDATA%\reticle\screenshots\）
         #[arg(short = 'o', long, value_name = "PATH")]
         out: Option<PathBuf>,
+        /// 在 PNG 上画光学编号标注（Rust 端绘制，零 DOM 注入）
+        #[arg(long)]
+        annotate: bool,
+        /// 只截某个元素（ref / CSS / text= / role= / xpath=）
+        #[arg(long)]
+        target: Option<String>,
     },
     /// 在页面里执行 JS 表达式（S1 附加，供验收断言）
     Evaluate {
@@ -370,6 +392,9 @@ pub enum Command {
         /// 动作后输出差分（无变化输出 unchanged）
         #[arg(long)]
         diff: bool,
+        /// 动作后返回增量快照 delta
+        #[arg(long)]
+        delta: bool,
     },
     /// 拖拽：从 from 元素拖到 to 元素
     Drag {
@@ -383,21 +408,26 @@ pub enum Command {
     },
     /// 对 <select> 选中一个 option（按 value 或可见文本）
     Select {
-        /// <select> 元素（ref 或定位符）
-        target: String,
-        /// option 的 value 或可见文本
+        /// <select> 元素（ref 或定位符；配 --target-file 时可省略）
+        #[arg(value_name = "TARGET")]
+        target: Option<String>,
+        /// option 的 value 或可见文本（配 --target-file 时可省略）
         #[arg(allow_hyphen_values = true)]
-        value: String,
+        value: Option<String>,
         /// 动作后输出差分（无变化输出 unchanged）
         #[arg(long)]
         diff: bool,
+        /// 动作后返回增量快照 delta
+        #[arg(long)]
+        delta: bool,
     },
     /// 给 <input type=file> 设文件（setInputFiles）
     Upload {
-        /// <input type=file> 元素（ref 或定位符）
-        target: String,
+        /// <input type=file> 元素（ref 或定位符；配 --target-file 时可省略）
+        #[arg(value_name = "TARGET")]
+        target: Option<String>,
         /// 文件路径（可多个；目标没 multiple 时只能传一个）
-        #[arg(required = true, value_name = "FILE")]
+        #[arg(value_name = "FILE")]
         files: Vec<String>,
         /// 动作后输出差分（无变化输出 unchanged）
         #[arg(long)]
@@ -421,6 +451,76 @@ pub enum Command {
         /// 请求头，形如 "Content-Type: application/json"（可重复）
         #[arg(long = "header", value_name = "Key: Value")]
         headers: Vec<String>,
+    },
+    /// 后退（浏览器历史）
+    Back,
+    /// 前进（浏览器历史）
+    Forward,
+    /// 刷新页面
+    Reload,
+    /// 导出 PDF（CDP Page.printToPDF）
+    Pdf {
+        /// 输出 PDF 路径
+        out: PathBuf,
+        /// 横向
+        #[arg(long)]
+        landscape: bool,
+        /// 不打印背景
+        #[arg(long)]
+        no_background: bool,
+        /// 缩放（0.1..2.0）
+        #[arg(long)]
+        scale: Option<f64>,
+    },
+    /// 抽取干净 Markdown 正文（isolated world）
+    Read {
+        /// 局部抽取：ref 或 CSS 选择器
+        #[arg(long)]
+        root: Option<String>,
+        /// 最多字符数（默认 12000）
+        #[arg(long)]
+        max_chars: Option<u32>,
+    },
+    /// 断言：文本包含/等于
+    AssertText {
+        /// 目标元素（ref 或定位符；省略=整页 body 文本）
+        #[arg(long)]
+        target: Option<String>,
+        /// 期望文本（支持 @file）
+        #[arg(long)]
+        text: String,
+        /// 匹配方式：contains（默认）或 exact
+        #[arg(long, default_value = "contains")]
+        mode: String,
+        /// 取反
+        #[arg(long)]
+        negate: bool,
+    },
+    /// 断言：当前 URL 包含子串或匹配正则
+    AssertUrl {
+        /// 期望包含的子串
+        #[arg(long)]
+        contains: Option<String>,
+        /// 期望匹配的正则
+        #[arg(long)]
+        regex: Option<String>,
+        /// 取反
+        #[arg(long)]
+        negate: bool,
+    },
+    /// 断言：选择器 exists / visible / count
+    AssertSelector {
+        /// 目标（ref 或定位符）
+        target: String,
+        /// exists（默认） / visible / count
+        #[arg(long, default_value = "exists")]
+        state: String,
+        /// count 时的期望数量
+        #[arg(long)]
+        count: Option<u64>,
+        /// 取反
+        #[arg(long)]
+        negate: bool,
     },
     /// 多步批量执行：读 JSON 数组里的多条 op，按顺序在同一个 Space 上跑
     Script {

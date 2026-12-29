@@ -24,28 +24,28 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "snapshot",
             "description": "采集页面结构快照（紧凑文本或带 ref 的 JSON）",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"format": {{"type": "string", "enum": ["text", "json"], "default": "text"}}, "scope": {{"type": "string", "enum": ["page", "viewport"], "default": "page"}}, "diff": {{"type": "boolean", "default": false}}, "raw_clickable": {{"type": "boolean", "default": false, "description": "不折叠无名的 clickable 包装层（回到 0.4.0 字节金标）"}}, "root": {{"type": "string", "description": "只快照某个子树（ref 或 CSS 选择器）"}}, "no_closed_shadow": {{"type": "boolean", "default": false, "description": "跳过 closed shadow root 的整树扫描"}}, {SPACE_PROP}}}, "additionalProperties": false"#
+                r#""type": "object", "properties": {{"format": {{"type": "string", "enum": ["text", "json"], "default": "text"}}, "scope": {{"type": "string", "enum": ["page", "viewport"], "default": "page"}}, "diff": {{"type": "boolean", "default": false}}, "raw_clickable": {{"type": "boolean", "default": false, "description": "不折叠无名的 clickable 包装层（回到 0.4.0 字节金标）"}}, "root": {{"type": "string", "description": "只快照某个子树（ref 或 CSS 选择器）"}}, "no_closed_shadow": {{"type": "boolean", "default": false, "description": "跳过 closed shadow root 的整树扫描"}}, "interactive": {{"type": "boolean", "default": false, "description": "只保留可交互节点与标题上下文（极致 token 压缩）"}}, "depth": {{"type": "integer", "minimum": 1, "description": "限制遍历深度"}}, {SPACE_PROP}}}, "additionalProperties": false"#
             )),
         }),
         json!({
             "name": "click",
             "description": "点击元素（ref / CSS / role= / href= / text= / xpath=）。付款、删除、会提交表单的动作需要 approve=true",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "approve": {{"type": ["boolean", "string"], "enum": [true, false, "gui"], "description": "确认执行危险动作（true 或 \"gui\"）", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, "approve": {{"type": ["boolean", "string"], "enum": [true, false, "gui"], "description": "确认执行危险动作（true 或 \"gui\"）", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
             )),
         }),
         json!({
             "name": "type",
             "description": "往输入框输入文本",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "text": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["target", "text"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "text": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, {SPACE_PROP}}}, "required": ["target", "text"], "additionalProperties": false"#
             )),
         }),
         json!({
             "name": "press",
             "description": "发送按键（Enter/Tab/Escape/Arrow*/F1-F12/单字符）",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"key": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["key"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"key": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, {SPACE_PROP}}}, "required": ["key"], "additionalProperties": false"#
             )),
         }),
         json!({
@@ -66,7 +66,7 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "screenshot",
             "description": "截图并返回 PNG（路径 + 图片内容）",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"out": {{"type": "string", "description": "输出路径；省略则落到数据目录"}}, {SPACE_PROP}}}, "additionalProperties": false"#
+                r#""type": "object", "properties": {{"out": {{"type": "string", "description": "输出路径；省略则落到数据目录"}}, "annotate": {{"type": "boolean", "default": false, "description": "在 PNG 上画光学编号标注（Rust 端绘制）"}}, "target": {{"type": "string", "description": "只截某个元素（ref / CSS / text= / role= / xpath=）"}}, {SPACE_PROP}}}, "additionalProperties": false"#
             )),
         }),
         json!({
@@ -106,7 +106,7 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "dblclick",
             "description": "双击元素；危险动作需要 approve=true",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "approve": {{"type": ["boolean", "string"], "enum": [true, false, "gui"], "description": "确认执行危险动作（true 或 \"gui\"）", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, "approve": {{"type": ["boolean", "string"], "enum": [true, false, "gui"], "description": "确认执行危险动作（true 或 \"gui\"）", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
             )),
         }),
         json!({
@@ -120,7 +120,7 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "select",
             "description": "对 <select> 选中一个 option（按 value 或可见文本匹配，触发 input/change）",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "value": {{"type": ["string", "number"], "description": "option 的 value 或可见文本"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["target", "value"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "value": {{"type": ["string", "number"], "description": "option 的 value 或可见文本"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, {SPACE_PROP}}}, "required": ["target", "value"], "additionalProperties": false"#
             )),
         }),
         json!({
@@ -208,7 +208,7 @@ pub(crate) fn annotate(mut tool: Value) -> Value {
         .to_string();
     let read_only = matches!(
         name.as_str(),
-        "snapshot" | "title" | "url" | "tabs" | "spaces" | "wait_for" | "screenshot"
+        "snapshot" | "title" | "url" | "tabs" | "spaces" | "wait_for" | "screenshot" | "read"
     );
     let open_world = matches!(
         name.as_str(),
@@ -224,18 +224,20 @@ pub(crate) fn annotate(mut tool: Value) -> Value {
                 "openWorldHint": open_world,
             }),
         );
-        obj.insert(
-            "outputSchema".to_string(),
-            json!({"type": "object", "additionalProperties": true}),
-        );
+        if !obj.contains_key("outputSchema") {
+            obj.insert(
+                "outputSchema".to_string(),
+                json!({"type": "object", "additionalProperties": true}),
+            );
+        }
     }
     tool
 }
 
 /// 全部工具定义（带 2026-07-28 注解）。
 ///
-/// 档位：`core` = 经典 20；`full`（默认）= 24（+ tab/observe_query/webmcp/highlight）；
-/// `--allow-attach` 再加 `connect`（25）。夹具开关再追加 conformance 工具。
+/// 档位：`core` = 经典 20；`full`（默认）= 25（+ tab/observe_query/webmcp/highlight/read）；
+/// `--allow-attach` 再加 `connect`（26）。夹具开关再追加 conformance 工具。
 pub fn tools(opts: &McpOptions) -> Vec<Value> {
     let mut raw = raw_tools();
     if opts.tools == ToolsTier::Full {

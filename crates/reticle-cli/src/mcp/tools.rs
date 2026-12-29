@@ -26,13 +26,13 @@ pub const TOOL_NAMES: [&str; 20] = [
     "script",
 ];
 
-/// `full` 档在 20 工具之外追加的 4 个（0.6.0）。
-pub const FULL_TOOL_NAMES: [&str; 4] = ["tab", "observe_query", "webmcp", "highlight"];
+/// `full` 档在 20 工具之外追加的 5 个（0.6.0 四个 + 0.9.0 的 read）。
+pub const FULL_TOOL_NAMES: [&str; 5] = ["tab", "observe_query", "webmcp", "highlight", "read"];
 
 /// 只有 `--allow-attach` 才注册（会接管用户已在运行的浏览器，安全边界必须显式打开）。
 pub const ATTACH_TOOL_NAME: &str = "connect";
 
-/// 工具档位：`core` = 0.5 的 20 个；`full` = 24 个（默认）。
+/// 工具档位：`core` = 0.5 的 20 个；`full` = 25 个（默认）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolsTier {
     Core,
@@ -106,6 +106,28 @@ pub(crate) fn extra_tools() -> Vec<Value> {
             "inputSchema": schema(&format!(
                 r#""type": "object", "properties": {{"action": {{"type": "string", "enum": ["list", "invoke"], "default": "list"}}, "name": {{"type": "string"}}, "args": {{"type": "object", "default": {{}}}}, "allow_cross_origin": {{"type": "boolean", "default": false}}, "approve": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "additionalProperties": false"#
             )),
+        }),
+        json!({
+            "name": "read",
+            "description": "抽取页面正文为干净 Markdown（isolated world；自动挑 <article>/<main> 或最密文本容器，过滤导航/脚本/隐藏元素）",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"root": {{"type": "string", "description": "可选：只抽这个 ref / CSS 选择器子树"}}, "max_chars": {{"type": "integer", "minimum": 200, "default": 12000, "description": "最多返回字符数"}}, {SPACE_PROP}}}, "additionalProperties": false"#
+            )),
+            "outputSchema": json!({
+                "type": "object",
+                "properties": {
+                    "ok": {"type": "boolean"},
+                    "space": {"type": "string"},
+                    "title": {"type": "string"},
+                    "url": {"type": "string"},
+                    "markdown": {"type": "string"},
+                    "content": {"type": "string"},
+                    "truncated": {"type": "boolean"},
+                    "total_chars": {"type": "integer"},
+                    "container": {"type": "string"}
+                },
+                "required": ["ok", "markdown"]
+            }),
         }),
         json!({
             "name": "highlight",

@@ -416,10 +416,13 @@ mod tests {
                 raw_clickable: false,
                 root: None,
                 no_closed_shadow: false,
+                interactive: false,
+                depth: None,
             },
             Op::Click {
                 target: "1000".into(),
                 diff: false,
+                delta: false,
             },
             Op::Dialog {
                 action: "accept".into(),

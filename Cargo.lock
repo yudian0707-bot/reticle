@@ -2996,6 +2996,7 @@ dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "futures-util",
+ "png",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",

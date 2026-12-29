@@ -34,6 +34,67 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
                 ));
             }
             Scope::parse(scope)?;
+            if matches!(op, Op::Snapshot { depth: Some(0), .. }) {
+                return Err(AbError::BadArg("snapshot --depth 至少为 1".to_string()));
+            }
+        }
+        Op::AssertText { target, text, .. } => {
+            if text.trim().is_empty() {
+                return Err(AbError::BadArg("assert-text 需要非空 text".to_string()));
+            }
+            if let Some(t) = target {
+                Target::parse(t)?;
+            }
+        }
+        Op::AssertUrl {
+            contains, regex, ..
+        } => {
+            let has = |o: &Option<String>| o.as_deref().is_some_and(|v| !v.is_empty());
+            if !has(contains) && !has(regex) {
+                return Err(AbError::BadArg(
+                    "assert-url 需要非空的 contains 或 regex".to_string(),
+                ));
+            }
+        }
+        Op::AssertSelector { target, .. } => {
+            Target::parse(target)?;
+        }
+        Op::Tab { action, .. } => match action.trim().to_ascii_lowercase().as_str() {
+            "list" | "new" | "switch" | "close" => {}
+            other => {
+                return Err(AbError::BadArg(format!(
+                    "tab action 只支持 list|new|switch|close，收到: {other}"
+                )))
+            }
+        },
+        Op::Pdf { out, scale, .. } => {
+            if out.trim().is_empty() {
+                return Err(AbError::BadArg("pdf 需要输出路径".to_string()));
+            }
+            if let Some(s) = scale {
+                if !(0.1..=2.0).contains(s) {
+                    return Err(AbError::BadArg(format!(
+                        "pdf --scale 必须在 0.1..2.0，收到 {s}"
+                    )));
+                }
+            }
+        }
+        Op::Read { max_chars, .. } => {
+            if matches!(max_chars, Some(m) if *m < 200) {
+                return Err(AbError::BadArg("read --max-chars 至少 200".to_string()));
+            }
+        }
+        Op::Screenshot {
+            target, annotate, ..
+        } => {
+            if *annotate && target.is_some() {
+                return Err(AbError::BadArg(
+                    "--annotate 与 --target 不能同时使用".to_string(),
+                ));
+            }
+            if let Some(t) = target {
+                Target::parse(t)?;
+            }
         }
         Op::Click { target, .. } | Op::Type { target, .. } => {
             Target::parse(target)?;

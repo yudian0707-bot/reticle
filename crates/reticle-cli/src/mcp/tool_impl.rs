@@ -179,6 +179,7 @@ pub(crate) fn req_str(args: &Value, key: &str, tool: &str) -> Result<String> {
 /// 工具名 → `cmd::Op`。`None` = 不是 op 型工具（spaces / screenshot 单独处理）。
 pub(crate) fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
     let diff = arg_bool(args, "diff");
+    let delta = arg_bool(args, "delta");
     let op = match name {
         "open" => CmdOp::Open {
             url: req_str(args, "url", "open")?,
@@ -186,15 +187,18 @@ pub(crate) fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
         "click" => CmdOp::Click {
             target: req_str(args, "target", "click")?,
             diff,
+            delta,
         },
         "type" => CmdOp::Type {
             target: req_str(args, "target", "type")?,
             text: req_str(args, "text", "type")?,
             diff,
+            delta,
         },
         "press" => CmdOp::Press {
             key: req_str(args, "key", "press")?,
             diff,
+            delta,
         },
         "scroll" => CmdOp::Scroll {
             direction: arg_str(args, "direction").unwrap_or("down").to_string(),
@@ -235,6 +239,7 @@ pub(crate) fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
         "dblclick" => CmdOp::DblClick {
             target: req_str(args, "target", "dblclick")?,
             diff,
+            delta,
         },
         "drag" => CmdOp::Drag {
             from: req_str(args, "from", "drag")?,
@@ -246,6 +251,14 @@ pub(crate) fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
             value: arg_str_loose(args, "value")
                 .ok_or_else(|| AbError::BadArg("select 缺少 value".to_string()))?,
             diff,
+            delta,
+        },
+        "read" => CmdOp::Read {
+            root: arg_str(args, "root").map(str::to_string),
+            max_chars: args
+                .get("max_chars")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok()),
         },
         "upload" => {
             let mut files = arg_str_list(args, "files");

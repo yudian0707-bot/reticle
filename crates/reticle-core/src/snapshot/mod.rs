@@ -69,6 +69,10 @@ pub struct Options {
     pub root: Option<String>,
     /// 跳过 closed shadow root 的整树 `DOM.getDocument`（纯标准 HTML 页省一次大往返）
     pub no_closed_shadow: bool,
+    /// `-i / --interactive`：只保留可交互节点 + 标题上下文（极致 token 压缩）
+    pub interactive: bool,
+    /// `--depth N`：限制遍历深度（N ≥ 1）
+    pub depth: Option<u32>,
 }
 
 /// 单个元素引用。
@@ -271,12 +275,14 @@ pub async fn ensure(
 /// 每一条变化，或者就是 `unchanged`。
 pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
     let js = format!(
-        "window.__ab.snapshot({{ scope: {}, diff: {}, rawClickable: {}, root: {}, noClosedShadow: {} }})",
+        "window.__ab.snapshot({{ scope: {}, diff: {}, rawClickable: {}, root: {}, noClosedShadow: {}, interactive: {}, depth: {} }})",
         serde_json::to_string(opts.scope.as_str())?,
         opts.diff,
         opts.raw_clickable,
         serde_json::to_string(&opts.root)?,
-        opts.no_closed_shadow
+        opts.no_closed_shadow,
+        opts.interactive,
+        opts.depth.map_or_else(|| "null".to_string(), |d| d.to_string())
     );
     let value = client.evaluate_isolated(&js).await?;
     if value.is_null() {

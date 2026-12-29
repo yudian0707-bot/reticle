@@ -46,7 +46,24 @@ pub async fn exec(
     } else {
         None
     };
+    // `--delta`：动作前先抓一份紧凑文本基线，动作后算有界增量差异。
+    let delta_base = if super::delta::wants_delta(&op) {
+        Some(
+            super::delta::capture(&session.client)
+                .await
+                .unwrap_or_default(),
+        )
+    } else {
+        None
+    };
     let mut reply = exec_op(session, space, policy, approve, op.clone()).await?;
+    if let Some((prev_url, prev_lines)) = &delta_base {
+        if let Ok(d) = super::delta::finish(&session.client, prev_url, prev_lines).await {
+            if let Some(obj) = reply.json.as_object_mut() {
+                obj.insert("delta".to_string(), d);
+            }
+        }
+    }
     if let Some(path) = &record_path {
         if let Some(mut step) = step_from_op(&op, record_targets) {
             if let Some(obj) = step.as_object_mut() {

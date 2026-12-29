@@ -218,13 +218,41 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
                 .ok_or_else(|| AbError::BadArg("步骤 `open` 缺少 url".to_string()))?
                 .to_string(),
         },
+        "back" => Op::Back,
+        "forward" => Op::Forward,
+        "reload" => Op::Reload,
+        "pdf" => Op::Pdf {
+            out: step
+                .get("out")
+                .and_then(Value::as_str)
+                .ok_or_else(|| AbError::BadArg("步骤 `pdf` 缺少 out".to_string()))?
+                .to_string(),
+            landscape: step
+                .get("landscape")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            no_background: step
+                .get("no_background")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            scale: step.get("scale").and_then(Value::as_f64),
+        },
+        "read" => Op::Read {
+            root: step.get("root").and_then(Value::as_str).map(str::to_string),
+            max_chars: step
+                .get("max_chars")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32),
+        },
         "click" => Op::Click {
             target: need_target(target)?,
             diff,
+            delta: false,
         },
         "dblclick" => Op::DblClick {
             target: need_target(target)?,
             diff,
+            delta: false,
         },
         "hover" => Op::Hover {
             target: need_target(target)?,
@@ -238,6 +266,7 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
                 .unwrap_or("")
                 .to_string(),
             diff,
+            delta: false,
         },
         "press" => Op::Press {
             key: step
@@ -246,6 +275,7 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
                 .ok_or_else(|| AbError::BadArg("步骤 `press` 缺少 key".to_string()))?
                 .to_string(),
             diff,
+            delta: false,
         },
         "scroll" => Op::Scroll {
             direction: step
@@ -263,6 +293,7 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
                 .ok_or_else(|| AbError::BadArg("步骤 `select` 缺少 value".to_string()))?
                 .to_string(),
             diff,
+            delta: false,
         },
         "wait_for" => Op::WaitFor {
             selector: step
@@ -300,6 +331,14 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
         },
         "screenshot" => Op::Screenshot {
             out: step.get("out").and_then(Value::as_str).map(str::to_string),
+            annotate: step
+                .get("annotate")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            target: step
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         },
         "tab" => Op::Tab {
             action: step

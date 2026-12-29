@@ -52,22 +52,28 @@ pub(crate) fn record_target_of(op: &Op, session: &Session) -> Option<(String, Op
 pub(crate) fn step_from_op(op: &Op, targets: Vec<String>) -> Option<Value> {
     let step = match op {
         Op::Open { url } => json!({"op": "open", "url": url}),
-        Op::Click { target, diff } => {
+        Op::Back => json!({"op": "back"}),
+        Op::Forward => json!({"op": "forward"}),
+        Op::Reload => json!({"op": "reload"}),
+        Op::Click { target, diff, .. } => {
             json!({"op": "click", "target": target, "targets": targets, "diff": diff})
         }
-        Op::DblClick { target, diff } => {
+        Op::DblClick { target, diff, .. } => {
             json!({"op": "dblclick", "target": target, "targets": targets, "diff": diff})
         }
         Op::Hover { target, diff } => {
             json!({"op": "hover", "target": target, "targets": targets, "diff": diff})
         }
-        Op::Type { target, text, diff } => {
+        Op::Type {
+            target, text, diff, ..
+        } => {
             json!({"op": "type", "target": target, "targets": targets, "text": text, "diff": diff})
         }
         Op::Select {
             target,
             value,
             diff,
+            ..
         } => {
             json!({"op": "select", "target": target, "targets": targets, "value": value, "diff": diff})
         }
@@ -85,7 +91,7 @@ pub(crate) fn step_from_op(op: &Op, targets: Vec<String>) -> Option<Value> {
         } => {
             json!({"op": "tab", "action": action, "target": target, "url": url})
         }
-        Op::Press { key, diff } => json!({"op": "press", "key": key, "diff": diff}),
+        Op::Press { key, diff, .. } => json!({"op": "press", "key": key, "diff": diff}),
         Op::Scroll { direction, diff } => {
             json!({"op": "scroll", "direction": direction, "diff": diff})
         }
@@ -102,6 +108,40 @@ pub(crate) fn step_from_op(op: &Op, targets: Vec<String>) -> Option<Value> {
             "fn": fn_expr,
             "url": url,
             "timeout_ms": timeout_ms,
+        }),
+        Op::Pdf {
+            out,
+            landscape,
+            no_background,
+            scale,
+        } => json!({
+            "op": "pdf", "out": out, "landscape": landscape, "no_background": no_background, "scale": scale
+        }),
+        Op::Read { root, max_chars } => json!({
+            "op": "read", "root": root, "max_chars": max_chars
+        }),
+        Op::AssertText {
+            target,
+            text,
+            mode,
+            negate,
+        } => json!({
+            "op": "assert-text", "target": target, "text": text, "mode": mode, "negate": negate
+        }),
+        Op::AssertUrl {
+            contains,
+            regex,
+            negate,
+        } => json!({
+            "op": "assert-url", "contains": contains, "regex": regex, "negate": negate
+        }),
+        Op::AssertSelector {
+            target,
+            state,
+            count,
+            negate,
+        } => json!({
+            "op": "assert-selector", "target": target, "state": state, "count": count, "negate": negate
         }),
         _ => return None,
     };
