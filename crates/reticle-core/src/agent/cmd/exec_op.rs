@@ -462,8 +462,24 @@ pub(crate) async fn exec_op(
                     "fetch: {method} 请求不能带 body（浏览器会拒绝）"
                 )));
             }
-            let outcome =
-                action::fetch(&session.client, &url, &method, body.as_deref(), &headers).await?;
+            // allowlist 对 fetch 同样生效：相对 URL 先用当前页地址解析，再做域名校验。
+            let resolved = if policy.is_enabled() {
+                let base = session.client.current_url().await.unwrap_or_default();
+                crate::url::resolve(&base, &url).unwrap_or_else(|| url.clone())
+            } else {
+                url.clone()
+            };
+            policy.check_url(&resolved)?;
+            let outcome = action::fetch(
+                &session.client,
+                &resolved,
+                &method,
+                body.as_deref(),
+                &headers,
+                policy.is_enabled(),
+            )
+            .await?;
+            policy.check_url(&outcome.url)?;
             session.touch()?;
             let human = format!(
                 "fetch {method} {url} → {}（{}）{}，正文 {} 字符{}",

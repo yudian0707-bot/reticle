@@ -425,6 +425,9 @@ pub(crate) const FETCH_JS: &str = r#"(async () => {
   try { res = await fetch(/*URL*/, /*INIT*/); } catch (e) {
     return { ok: false, reason: 'fetch-failed', hint: String((e && e.message) || e) };
   }
+  if (res.type === 'opaqueredirect') {
+    return { ok: false, reason: 'redirect-blocked', hint: 'allowlist 开启时不自动跟随重定向（防越权重定向）；需要跟随时先 --allow-domain 目标域' };
+  }
   let text = '';
   try { text = await res.text(); } catch (e) { text = ''; }
   let parsed = null;

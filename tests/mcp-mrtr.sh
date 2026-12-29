@@ -191,10 +191,24 @@ curl -s -X POST "$URL" -H "Authorization: Bearer $TOKEN" -H "MCP-Protocol-Versio
   -d @"$WORK/req.json" > "$WORK/resp.json"
 check "tampered state -> -32602" "$(jq_get "$WORK/resp.json" error.code)" "-32602"
 
-# 拒绝（decline）→ blocked，不执行
+# 单次 requestState 重放（上面 approve 已消费过）→ -32602，不执行
 RPC_ID=$((RPC_ID+1))
 cat > "$WORK/req.json" <<EOF
-{"jsonrpc":"2.0","id":$RPC_ID,"method":"tools/call","params":{"name":"click","arguments":{"target":"$PAY_REF"},"inputResponses":{"approval":{"action":"decline"}},"requestState":"$STATE",$META_ELICIT}}
+{"jsonrpc":"2.0","id":$RPC_ID,"method":"tools/call","params":{"name":"click","arguments":{"target":"$PAY_REF"},"inputResponses":{"approval":{"action":"accept","content":{"approve":true}}},"requestState":"$STATE",$META_ELICIT}}
+EOF
+rpc tools/call click "$WORK/req.json" >/dev/null
+check "replayed requestState -> -32602" "$(jq_get "$WORK/resp.json" error.code)" "-32602"
+
+# 拒绝（decline）→ blocked，不执行（jti 单次使用：这里重新取一份新的 requestState）
+RPC_ID=$((RPC_ID+1))
+cat > "$WORK/req.json" <<EOF
+{"jsonrpc":"2.0","id":$RPC_ID,"method":"tools/call","params":{"name":"click","arguments":{"target":"$PAY_REF"},$META_ELICIT}}
+EOF
+rpc tools/call click "$WORK/req.json" >/dev/null
+STATE2="$(jq_get "$WORK/resp.json" result.requestState)"
+RPC_ID=$((RPC_ID+1))
+cat > "$WORK/req.json" <<EOF
+{"jsonrpc":"2.0","id":$RPC_ID,"method":"tools/call","params":{"name":"click","arguments":{"target":"$PAY_REF"},"inputResponses":{"approval":{"action":"decline"}},"requestState":"$STATE2",$META_ELICIT}}
 EOF
 rpc tools/call click "$WORK/req.json" >/dev/null
 check "declined click isError" "$(jq_get "$WORK/resp.json" result.isError)" "True"

@@ -199,6 +199,7 @@ pub enum Command {
     /// 滚动页面
     Scroll {
         /// up / down / top / bottom / 像素数
+        #[arg(allow_hyphen_values = true)]
         direction: String,
         /// 动作后输出差分（无变化输出 unchanged）
         #[arg(long)]
@@ -213,6 +214,7 @@ pub enum Command {
     /// 在页面里执行 JS 表达式（S1 附加，供验收断言）
     Evaluate {
         /// JS 表达式
+        #[arg(allow_hyphen_values = true)]
         expression: String,
     },
     /// 接管已在运行的浏览器（Chrome/Edge）：connect <port|url|ws> 或 connect --auto-connect
@@ -441,7 +443,7 @@ pub enum Command {
     },
     /// MCP server（stdio JSON-RPC，S4）
     Mcp {
-        /// 只列出全部 20 个工具定义
+        /// 只列出工具定义（默认 24 个；--tools core 时 20 个）
         #[arg(long)]
         list: bool,
         /// 用 jsonschema 校验全部工具 schema

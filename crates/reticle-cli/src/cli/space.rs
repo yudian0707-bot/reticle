@@ -92,7 +92,8 @@ pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
         };
         let tabs = if alive && !state.ws_url.is_empty() {
             let probe = async {
-                let client = CdpClient::connect(&state.ws_url).await.ok()?;
+                let client =
+                    reticle_core::attach::probe_client(&state, Duration::from_secs(3)).await?;
                 client.page_count().await.ok()
             };
             tokio::time::timeout(Duration::from_secs(5), probe)
@@ -141,7 +142,7 @@ pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
     println!(
         "{} {} {} {} {} {}  {}",
         st.muted(&st.pad("NAME", 16)),
-        st.muted(&st.pad("MODE", 7)),
+        st.muted(&st.pad("MODE", 8)),
         st.muted(&st.pad_left("PID", 7)),
         st.muted(&st.pad_left("PORT", 6)),
         st.muted(&st.pad_left("TABS", 4)),
@@ -173,7 +174,7 @@ pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
         println!(
             "{} {} {} {} {} {}  {}",
             name,
-            st.pad(row["mode"].as_str().unwrap_or("?"), 7),
+            st.pad(row["mode"].as_str().unwrap_or("?"), 8),
             st.pad_left(&row["pid"].as_u64().unwrap_or(0).to_string(), 7),
             st.pad_left(&row["port"].as_u64().unwrap_or(0).to_string(), 6),
             st.pad_left(&tabs, 4),
@@ -195,14 +196,17 @@ pub(crate) fn space_reap(once: bool, json: bool) -> Result<u8> {
         return Ok(0);
     }
     let started = std::time::Instant::now();
-    println!(
-        "reticle space reap · TTL={}s · 扫描间隔={}s · 数据目录 {}",
-        ttl.as_secs(),
-        reticle_core::reaper::SCAN_INTERVAL.as_secs(),
-        paths::root_dir().display()
-    );
+    if !json {
+        println!(
+            "reticle space reap · TTL={}s · 扫描间隔={}s · 数据目录 {}",
+            ttl.as_secs(),
+            reticle_core::reaper::SCAN_INTERVAL.as_secs(),
+            paths::root_dir().display()
+        );
+    }
     reticle_core::reaper::run_forever(ttl, |outcomes| {
-        print_reap_outcomes(outcomes, true, json);
+        // 常驻模式只展开真的处理掉的项（skip_* 是正常无操作，不刷屏也不污染 JSONL）
+        print_reap_outcomes(outcomes, false, json);
     })?;
     tracing::debug!(elapsed = ?started.elapsed(), "reaper 退出");
     Ok(0)
@@ -251,7 +255,7 @@ pub(crate) fn print_reap_outcomes(
     }
 }
 
-pub(crate) async fn space_close(name: &str, purge: bool) -> Result<u8> {
+pub(crate) async fn space_close(name: &str, purge: bool, json: bool) -> Result<u8> {
     // 先让常驻 serve 放掉这条 CDP 长连接（尽力而为；serve 不在也无所谓）。
     crate::remote::space_close(name).await;
     if paths::sanitize(name) != name {
@@ -269,14 +273,24 @@ pub(crate) async fn space_close(name: &str, purge: bool) -> Result<u8> {
             let state_path = SpaceState::path_for(name);
             let removed = std::fs::remove_file(&state_path).is_ok();
             reticle_core::attach::release_tab_locks(name);
-            println!(
-                "Space `{name}` 已断开接管（attached；浏览器保持运行{}）",
-                if removed {
-                    ""
-                } else {
-                    "；状态文件已不在"
-                }
-            );
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "ok": true, "space": name, "mode": "attached",
+                        "detached": true, "browser_killed": false, "state_removed": removed
+                    })
+                );
+            } else {
+                println!(
+                    "Space `{name}` 已断开接管（attached；浏览器保持运行{}）",
+                    if removed {
+                        ""
+                    } else {
+                        "；状态文件已不在"
+                    }
+                );
+            }
             return Ok(0);
         }
     }
@@ -344,13 +358,30 @@ pub(crate) async fn space_close(name: &str, purge: bool) -> Result<u8> {
             " · profile 保留"
         }
     );
-    println!(
-        "{}",
-        if alive_after {
-            format!("{human}\n⚠️ pid {pid} 仍未退出")
-        } else {
-            human
-        }
-    );
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "ok": !alive_after,
+                "space": name,
+                "mode": "owned",
+                "pid": pid,
+                "graceful": graceful,
+                "killed": killed,
+                "alive_after": alive_after,
+                "purged": purged,
+                "state_removed": state_removed
+            })
+        );
+    } else {
+        println!(
+            "{}",
+            if alive_after {
+                format!("{human}\n⚠️ pid {pid} 仍未退出")
+            } else {
+                human
+            }
+        );
+    }
     Ok(if alive_after { 1 } else { 0 })
 }

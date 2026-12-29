@@ -87,6 +87,11 @@ pub struct CdpClient {
 }
 
 impl CdpClient {
+    /// 底层 CDP transport 是否已关闭（会话池据此直接淘汰死连接）。
+    pub fn transport_closed(&self) -> bool {
+        self.transport.is_closed()
+    }
+
     /// 连接 browser 级 WebSocket。此时还没有 page session。
     pub async fn connect(ws_url: &str) -> Result<Self> {
         let transport = CdpTransport::connect(ws_url).await?;
@@ -235,6 +240,8 @@ impl CdpClient {
 
         self.target_id = target_id.to_string();
         self.session_id = session_id;
+        // 换 target / 换 tab 后旧的 isolated world contextId 一定失效，先清掉。
+        self.drop_isolated_context();
 
         // spec 第 5 步：Page.enable / Runtime.enable / DOM.enable 并发（0.6.0）。
         // 三个 enable 互不依赖，串行 await 白白多两个往返（直连 open 实测 −30~60ms）。

@@ -52,12 +52,14 @@ pub async fn fetch(
     method: &str,
     body: Option<&str>,
     headers: &[String],
+    manual_redirect: bool,
 ) -> Result<FetchOutcome> {
     let pairs = parse_headers(headers)?;
     let mut init = json!({
         "method": method.trim().to_ascii_uppercase(),
         "credentials": "include",
-        "redirect": "follow",
+        // allowlist 开启时用 manual：越权重定向在被发出前就拦住（不自动跟随）。
+        "redirect": if manual_redirect { "manual" } else { "follow" },
     });
     if !pairs.is_empty() {
         let mut map = serde_json::Map::new();

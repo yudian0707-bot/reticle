@@ -19,7 +19,8 @@ fn main() -> ExitCode {
     // 常驻服务 / 显式要求才写文件日志；短命令只打控制台（0.6.0）。
     let resident = matches!(
         parsed.cmd,
-        cli::Command::Serve { .. }
+        cli::Command::Gui { .. }
+            | cli::Command::Serve { .. }
             | cli::Command::TestServer { .. }
             | cli::Command::Mcp { .. }
             | cli::Command::Space {
@@ -39,7 +40,8 @@ fn main() -> ExitCode {
     // 保证「再糟也会结束并说清卡在哪一步」，而不是像之前那样 40 秒没输出然后挂死。
     let is_serve = matches!(
         parsed.cmd,
-        cli::Command::Serve { .. }
+        cli::Command::Gui { .. }
+            | cli::Command::Serve { .. }
             | cli::Command::TestServer { .. }
             | cli::Command::Mcp { .. }
             | cli::Command::Space {
@@ -135,13 +137,22 @@ fn main() -> ExitCode {
 /// （0.8.0 新增了 `reticle gui`）。这里把「`--approve` 紧跟 `gui`」改写成等号形式
 /// `--approve=gui`，老写法继续可用，其余参数原样不动。
 fn normalize_argv() -> Vec<std::ffi::OsString> {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    normalize_args(std::env::args_os().collect())
+}
+
+fn normalize_args(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     let mut out = Vec::with_capacity(args.len());
+    let mut after_ddash = false;
     let mut i = 0;
     while i < args.len() {
-        if args[i].as_os_str() == "--approve"
+        let text = args[i].to_string_lossy();
+        if text == "--" {
+            after_ddash = true;
+        }
+        if !after_ddash
+            && text.eq_ignore_ascii_case("--approve")
             && i + 1 < args.len()
-            && args[i + 1].as_os_str() == "gui"
+            && args[i + 1].to_string_lossy().eq_ignore_ascii_case("gui")
         {
             out.push(std::ffi::OsString::from("--approve=gui"));
             i += 2;
@@ -172,4 +183,38 @@ fn watchdog_limit(parsed: &cli::Cli) -> Duration {
     let budget_ms = env_secs.saturating_mul(1000).max(cmd_ms);
     let floor = Duration::from_secs(reticle_core::watchdog::DEFAULT_LIMIT_SECS);
     (Duration::from_millis(budget_ms) + Duration::from_secs(15)).max(floor)
+}
+
+#[cfg(test)]
+mod argv_tests {
+    use super::normalize_args;
+    use std::ffi::OsString;
+
+    fn run(items: &[&str]) -> Vec<String> {
+        let input: Vec<OsString> = items.iter().copied().map(OsString::from).collect();
+        normalize_args(input)
+            .into_iter()
+            .map(|s| s.to_string_lossy().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn approve_gui_rewritten_case_insensitive() {
+        assert_eq!(
+            run(&["reticle", "--approve", "GUI", "click", "21"]),
+            vec!["reticle", "--approve=gui", "click", "21"]
+        );
+        assert_eq!(
+            run(&["reticle", "--APPROVE", "gui", "click", "21"]),
+            vec!["reticle", "--approve=gui", "click", "21"]
+        );
+    }
+
+    #[test]
+    fn stops_after_double_dash() {
+        assert_eq!(
+            run(&["reticle", "--", "--approve", "gui"]),
+            vec!["reticle", "--", "--approve", "gui"]
+        );
+    }
 }

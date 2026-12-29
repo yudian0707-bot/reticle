@@ -95,6 +95,10 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
             if url.trim().is_empty() {
                 return Err(AbError::BadArg("fetch 需要 url".to_string()));
             }
+            // 绝对 URL 在这里就拦（相对 URL 等拿到页面地址后在 exec_op 里解析并校验）。
+            if crate::url::is_absolute(url) {
+                policy.check_url(url)?;
+            }
             check_fetch_method(method)?;
             if body.is_some()
                 && matches!(method.trim().to_ascii_uppercase().as_str(), "GET" | "HEAD")

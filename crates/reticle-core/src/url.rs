@@ -39,6 +39,22 @@ pub fn normalise(raw: &str) -> String {
     format!("https://{trimmed}")
 }
 
+/// 是否已是带协议的绝对 URL（`https:` / `file:` / `about:` / `javascript:` …）。
+pub fn is_absolute(raw: &str) -> bool {
+    url::Url::parse(raw.trim()).is_ok()
+}
+
+/// 把相对 URL 按当前页地址解析成绝对 URL（绝对 URL 原样返回）。
+/// 解析不了（空串、缺 base）返回 `None`，由调用方决定报错还是原样使用。
+pub fn resolve(base: &str, raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if let Ok(u) = url::Url::parse(raw) {
+        return Some(u.to_string());
+    }
+    let base = url::Url::parse(base.trim()).ok()?;
+    base.join(raw).ok().map(|u| u.to_string())
+}
+
 /// 最小百分号编码：只放行 URL 结构里安全且我们需要的字符，其余按 UTF-8 字节编码。
 fn percent_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -74,5 +90,35 @@ mod tests {
         let encoded = percent_encode("file:///D:/本地/tests/form.html");
         assert!(encoded.starts_with("file:///D:/%E6%9C%AC"));
         assert!(encoded.ends_with("form.html"));
+    }
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_relative_urls_against_base() {
+        assert_eq!(
+            resolve("https://a.com/dir/page", "/api").as_deref(),
+            Some("https://a.com/api")
+        );
+        assert_eq!(
+            resolve("https://a.com/dir/page", "../b").as_deref(),
+            Some("https://a.com/b")
+        );
+        assert_eq!(
+            resolve("https://a.com/dir/page", "https://x.com/q").as_deref(),
+            Some("https://x.com/q")
+        );
+        assert!(resolve("about:blank", "/api").is_none());
+    }
+
+    #[test]
+    fn absolute_detection() {
+        assert!(is_absolute("https://a.com"));
+        assert!(is_absolute("javascript:alert(1)"));
+        assert!(!is_absolute("/api"));
+        assert!(!is_absolute("api/x"));
     }
 }

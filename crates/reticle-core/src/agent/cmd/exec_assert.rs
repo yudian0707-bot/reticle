@@ -15,8 +15,22 @@ pub(crate) async fn exec_assert(session: &mut Session, space: &str, op: Op) -> R
             mode,
             negate,
         } => {
+            if text.trim().is_empty() {
+                return Err(AbError::BadArg("assert-text 需要非空 text".to_string()));
+            }
             let parsed = target.as_ref().map(|raw| Target::parse(raw)).transpose()?;
-            let hay = action::text_of(&session.client, parsed.as_ref()).await?;
+            let frame = parsed.as_ref().and_then(|t| super::frame_of(session, t));
+            let hay = match (frame.as_deref(), parsed.as_ref()) {
+                (Some(fid), Some(t)) => action::text_of_in_frame(&session.client, fid, t).await?,
+                _ => {
+                    action::text_of(
+                        &session.client,
+                        parsed.as_ref(),
+                        session.state.snapshot_doc_id.as_deref(),
+                    )
+                    .await?
+                }
+            };
             let matched = match mode {
                 AssertMode::Exact => hay.trim() == text.trim(),
                 AssertMode::Contains => hay.contains(text.as_str()),
@@ -49,6 +63,13 @@ pub(crate) async fn exec_assert(session: &mut Session, space: &str, op: Op) -> R
             regex,
             negate,
         } => {
+            let has_contains = contains.as_deref().is_some_and(|v| !v.is_empty());
+            let has_regex = regex.as_deref().is_some_and(|v| !v.is_empty());
+            if !has_contains && !has_regex {
+                return Err(AbError::BadArg(
+                    "assert-url 需要非空的 contains 或 regex".to_string(),
+                ));
+            }
             let url = action::current_url(&session.client).await?;
             let matched = if let Some(pattern) = regex.as_deref() {
                 action::url_regex_matches(&session.client, pattern).await?
@@ -90,8 +111,29 @@ pub(crate) async fn exec_assert(session: &mut Session, space: &str, op: Op) -> R
                 SelectorState::Visible => "visible",
                 SelectorState::Count => "count",
             };
-            let (ok, detail) =
-                action::selector_state(&session.client, &parsed, state_name, count).await?;
+            let frame = super::frame_of(session, &parsed);
+            let (ok, detail) = match frame.as_deref() {
+                Some(fid) => {
+                    action::selector_state_in_frame(
+                        &session.client,
+                        fid,
+                        &parsed,
+                        state_name,
+                        count,
+                    )
+                    .await?
+                }
+                None => {
+                    action::selector_state(
+                        &session.client,
+                        &parsed,
+                        state_name,
+                        count,
+                        session.state.snapshot_doc_id.as_deref(),
+                    )
+                    .await?
+                }
+            };
             let pass = ok != negate;
             if !pass {
                 return Err(AbError::Other(format!(

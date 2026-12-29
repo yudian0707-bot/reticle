@@ -139,7 +139,8 @@ fn host_of(url: &str) -> Option<String> {
     if scheme != "http" && scheme != "https" && scheme != "ws" && scheme != "wss" {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // 反斜杠在 WHATWG URL 里等价于 `/`：`https://evil.com\@allowed.com` 的真实主机是 evil.com。
+    let authority = rest.split(['/', '?', '#', '\u{5c}']).next().unwrap_or("");
     // 去掉 userinfo
     let authority = authority
         .rsplit_once('@')
@@ -203,5 +204,22 @@ mod tests {
         assert_eq!(host_of("http://[::1]:8899/").as_deref(), Some("::1"));
         let p = Policy::new(["127.0.0.1"]);
         assert!(p.check_url("http://127.0.0.1:8899/set").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod backslash_tests {
+    use super::*;
+
+    #[test]
+    fn backslash_authority_uses_the_real_host() {
+        let p = Policy::new(["allowed.com"]);
+        assert!(p.check_url("https://allowed.com/x").is_ok());
+        assert!(p.check_url(r"https://evil.com\@allowed.com/x").is_err());
+        assert!(p.check_url(r"https://allowed.com\@evil.com/x").is_ok());
+        assert_eq!(
+            host_of(r"https://evil.com\@allowed.com/x").as_deref(),
+            Some("evil.com")
+        );
     }
 }

@@ -126,10 +126,31 @@ impl SpaceState {
     pub fn save(&self) -> Result<()> {
         paths::ensure_dir(&paths::spaces_dir())?;
         let path = Self::path_for(&self.name);
-        let tmp = path.with_extension("json.tmp");
+        // 唯一临时文件名：并发 save 不能共用 `*.json.tmp`（会互相覆盖或 rename 失败）。
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_extension(format!(
+            "json.{}.{}.{}.tmp",
+            std::process::id(),
+            crate::paths::now_ms(),
+            seq
+        ));
         let text = serde_json::to_string_pretty(self)?;
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &path)?;
+        if let Err(e) = std::fs::write(&tmp, text) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        if let Err(e) = std::fs::rename(&tmp, &path) {
+            // Windows 上目标被别的句柄短暂占用时重试一次；仍失败就清掉临时文件。
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            match std::fs::rename(&tmp, &path) {
+                Ok(()) => {}
+                Err(_) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e.into());
+                }
+            }
+        }
         tracing::debug!(path = %path.display(), "Space 状态已落盘");
         Ok(())
     }
@@ -362,7 +383,17 @@ impl Session {
         // 两道锁都改成异步获取，并和 open 本体共用同一个 OPEN_TIMEOUT 预算：
         // 同步锁（std::thread::sleep）堵 tokio worker，最坏 20s（Space 锁）+ 20s
         // （内核拉起锁）叠在超时之外，实测能把一次 open 拖到 40s。
-        match tokio::time::timeout(OPEN_TIMEOUT, async {
+        // attached Space 可能在等 Chrome 144+ 的「允许远程调试」确认框（CONSENT_TIMEOUT）：
+        // 外层预算必须比它长，AbError::Consent 才可能到调用方手里。
+        let attached = SpaceState::load(name)
+            .map(|s| s.is_attached())
+            .unwrap_or(false);
+        let budget = if attached {
+            crate::attach::CONSENT_TIMEOUT + Duration::from_secs(5)
+        } else {
+            OPEN_TIMEOUT
+        };
+        match tokio::time::timeout(budget, async {
             crate::watchdog::stage("等待 Space 锁");
             let _lock = SpaceLock::acquire_async(name).await?;
 
@@ -382,7 +413,7 @@ impl Session {
             Ok(result) => result,
             Err(_) => Err(AbError::kernel(format!(
                 "打开 Space `{name}` 超时（{}s 内未完成，卡在阶段「{}」）",
-                OPEN_TIMEOUT.as_secs(),
+                budget.as_secs(),
                 crate::watchdog::current_stage()
             ))),
         }
@@ -443,13 +474,31 @@ impl Session {
             kernel_kind: kernel.kind.as_str().to_string(),
             kernel_version: kernel.version.clone(),
             user_data_dir: user_data_dir.display().to_string(),
-            snapshot_script_id: previous.as_ref().and_then(|s| s.snapshot_script_id.clone()),
-            next_ref_seed: previous.as_ref().and_then(|s| s.next_ref_seed),
-            snapshot_doc_id: previous.as_ref().and_then(|s| s.snapshot_doc_id.clone()),
-            frame_refs: previous
-                .as_ref()
-                .map(|s| s.frame_refs.clone())
-                .unwrap_or_default(),
+            // 只有复用同一个内核时旧的 ref 编号/docId/frame 映射才还成立；
+            // 内核重启（!kernel.reused）时全部作废，不能继承。
+            snapshot_script_id: if kernel.reused {
+                previous.as_ref().and_then(|s| s.snapshot_script_id.clone())
+            } else {
+                None
+            },
+            next_ref_seed: if kernel.reused {
+                previous.as_ref().and_then(|s| s.next_ref_seed)
+            } else {
+                None
+            },
+            snapshot_doc_id: if kernel.reused {
+                previous.as_ref().and_then(|s| s.snapshot_doc_id.clone())
+            } else {
+                None
+            },
+            frame_refs: if kernel.reused {
+                previous
+                    .as_ref()
+                    .map(|s| s.frame_refs.clone())
+                    .unwrap_or_default()
+            } else {
+                BTreeMap::new()
+            },
             created_at_ms: previous.map(|s| s.created_at_ms).unwrap_or(now),
             last_used_at_ms: now,
             mode: SpaceState::MODE_OWNED.to_string(),
@@ -670,7 +719,8 @@ pub async fn spaces_overview() -> serde_json::Value {
         };
         let tabs = if alive && !state.ws_url.is_empty() {
             let probe = async {
-                let client = crate::cdp::CdpClient::connect(&state.ws_url).await.ok()?;
+                let client =
+                    crate::attach::probe_client(&state, std::time::Duration::from_secs(3)).await?;
                 client.page_count().await.ok()
             };
             tokio::time::timeout(std::time::Duration::from_secs(5), probe)

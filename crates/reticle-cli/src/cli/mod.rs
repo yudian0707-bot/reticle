@@ -29,7 +29,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use reticle_core::agent::{self};
-use reticle_core::cdp::CdpClient;
 use reticle_core::error::{AbError, Result};
 use reticle_core::kernel::detect;
 use reticle_core::paths;

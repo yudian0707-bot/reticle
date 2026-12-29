@@ -72,10 +72,14 @@ impl Ctx {
         }
     }
 
-    /// 定位符参数：全局 `--target-file` 优先，其次支持 `@<file>`。
+    /// 定位符参数：全局 `--target-file` 优先，其次 `@<ref>`（纯 ASCII 数字 = ref 透传，
+    /// 不作 `@file` 读取），其余 `@<file>` 读 UTF-8 文件。
     pub(crate) fn target_arg(&self, raw: &str) -> Result<String> {
         if let Some(path) = &self.target_file {
             return Self::read_utf8_arg(path);
+        }
+        if is_ref_arg(raw) {
+            return Ok(raw.to_string());
         }
         self.read_arg(raw)
     }
@@ -97,5 +101,31 @@ pub fn run_reap(cli: Cli) -> Result<u8> {
             action: SpaceAction::Reap { once },
         } => space_reap(once, cli.json),
         _ => unreachable!("main.rs 只把 space reap 路由到这里"),
+    }
+}
+
+/// `@21` / `@1000`：`@` 后全是 ASCII 数字的 ref 写法（`@file` 读取必须让路）。
+pub(crate) fn is_ref_arg(raw: &str) -> bool {
+    match raw.strip_prefix('@') {
+        Some(rest) => !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()),
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod ref_arg_tests {
+    use super::is_ref_arg;
+
+    #[test]
+    fn ref_args_pass_through() {
+        assert!(is_ref_arg("@21"));
+        assert!(is_ref_arg("@1000"));
+        // `@@21` 是转义后的字面量文本，不走 ref 通道
+        assert!(!is_ref_arg("@@21"));
+        assert!(!is_ref_arg("@"));
+        assert!(!is_ref_arg("@notes.txt"));
+        assert!(!is_ref_arg("@21a"));
+        assert!(!is_ref_arg("21"));
+        assert!(!is_ref_arg(""));
     }
 }

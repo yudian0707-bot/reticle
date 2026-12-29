@@ -83,5 +83,16 @@ has "README 有排查速查表" "$(cat "$ROOT/README.md")" "Troubleshooting quic
 has "README.zh-CN 有排查速查表" "$(cat "$ROOT/README.zh-CN.md")" "常见排查速查表"
 
 echo
+
+# Wave A：负数参数（allow_hyphen_values）与 space close --json
+"$BIN" --space cli1 --headless open about:blank >/dev/null 2>&1
+"$BIN" --space cli1 --json scroll -300 >/dev/null 2>&1; RC=$?
+eq "scroll -300 接受负号像素 rc" "$RC" "0"
+EV="$("$BIN" --space cli1 --json evaluate "-1 + 2" 2>/dev/null)"
+has "evaluate -1+2 接受前导负号" "$EV" '"value":1'
+CJ="$("$BIN" --json space close cli1 2>&1)"; RC=$?
+has "space close --json 输出结构化 JSON" "$CJ" '"ok":true'
+has "space close --json 含 space 字段" "$CJ" '"space":"cli1"'
+
 echo "cli: $pass passed, $fail failed"
 [ "$fail" = 0 ]

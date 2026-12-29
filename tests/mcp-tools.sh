@@ -124,11 +124,32 @@ try:
     m.n = 10
     m.send({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
     lst = m.wait(10)
-    names = [t["name"] for t in lst["result"]["tools"]]
+    tools_list = lst["result"]["tools"]
+    names = [t["name"] for t in tools_list]
     if len(names) == 24 and "tab" in names and "observe_query" in names and "webmcp" in names and "highlight" in names:
         ok("stdio tools/list = 24（含 tab/observe_query/webmcp/highlight）", str(len(names)))
     else:
         bad("stdio tools/list 24", f"len={len(names)}")
+    byname = {t["name"]: t for t in tools_list}
+    if byname["webmcp"]["annotations"]["readOnlyHint"] is False and byname["observe_query"]["annotations"]["readOnlyHint"] is False:
+        ok("webmcp/observe_query readOnlyHint=false")
+    else:
+        bad("webmcp/observe_query readOnlyHint", str(byname["webmcp"]["annotations"]))
+    sp = byname["snapshot"]["inputSchema"]["properties"]
+    if all(k in sp for k in ("raw_clickable", "root", "no_closed_shadow")):
+        ok("snapshot schema 含 raw_clickable/root/no_closed_shadow")
+    else:
+        bad("snapshot schema 字段缺失", str(sorted(sp)))
+    mx = byname["highlight"]["inputSchema"]["properties"]["duration_ms"].get("maximum")
+    if mx == 10000:
+        ok("highlight duration_ms maximum=10000")
+    else:
+        bad("highlight maximum", str(mx))
+    ap = json.dumps(byname["click"]["inputSchema"]["properties"]["approve"])
+    if '"gui"' in ap and "boolean" in ap:
+        ok("approve schema 兼容 boolean 与 gui")
+    else:
+        bad("approve schema", ap)
 
     m.call("open", {"url": URL}, 120)
     r = m.call("tab", {"action": "list"})
@@ -194,6 +215,12 @@ try:
         ok("core 档 tools/list = 20（无 tab）", str(len(names)))
     else:
         bad("core 档 20", f"len={len(names)}")
+    for tname in ("tab", "highlight", "observe_query", "webmcp"):
+        r = core.call(tname, {})
+        if r.get("result", {}).get("isError") or r.get("error"):
+            ok(f"core 档拒绝调用 {tname}（ToolsTier 闸门）")
+        else:
+            bad(f"core 档应拒绝 {tname}", json.dumps(r, ensure_ascii=False)[:160])
 finally:
     core.close()
 

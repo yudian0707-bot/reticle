@@ -47,11 +47,29 @@ pub fn ttl_from_env() -> Duration {
 pub struct CachedSession {
     pub sess: Arc<tokio::sync::Mutex<Session>>,
     /// 与 `sess` 里的 client 共享同一条 transport；dialog 快通道用它。
-    pub client: CdpClient,
+    /// 放 Mutex 里以便每次 exec 后把 sess 里最新的 session_id（tab 切换）同步过来。
+    client: Arc<std::sync::Mutex<CdpClient>>,
     last_used_ms: Arc<AtomicU64>,
 }
 
 impl CachedSession {
+    /// 取最新一份 client（tab 切换后的 session_id 已同步）。
+    pub fn client(&self) -> CdpClient {
+        self.client
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// 把 `sess` 里最新的 client（可能切过 tab）同步回缓存。
+    fn sync_client(&self, fresh: &CdpClient) {
+        *self.client.lock().unwrap_or_else(|e| e.into_inner()) = fresh.clone();
+    }
+
+    fn transport_closed(&self) -> bool {
+        self.client().transport_closed()
+    }
+
     fn touch(&self) {
         self.last_used_ms.store(paths::now_ms(), Ordering::Relaxed);
     }
@@ -117,15 +135,23 @@ impl SessionPool {
 
     /// 取（必要时新建）缓存会话；并发首开只会留一条连接。
     pub async fn get(&self, space: &str) -> Result<CachedSession> {
-        if let Ok(map) = self.lock() {
+        {
+            let mut map = match self.entries.lock() {
+                Ok(m) => m,
+                Err(e) => e.into_inner(),
+            };
             if let Some(entry) = map.get(space) {
-                entry.touch();
-                return Ok(entry.clone());
+                if entry.transport_closed() {
+                    map.remove(space);
+                } else {
+                    entry.touch();
+                    return Ok(entry.clone());
+                }
             }
         }
         let session = Session::open(space, &self.launch).await?;
         let fresh = CachedSession {
-            client: session.client.clone(),
+            client: Arc::new(std::sync::Mutex::new(session.client.clone())),
             sess: Arc::new(tokio::sync::Mutex::new(session)),
             last_used_ms: Arc::new(AtomicU64::new(paths::now_ms())),
         };
@@ -187,7 +213,7 @@ impl SessionPool {
         if let Op::Dialog { action } = &op {
             if self.has(space) {
                 let entry = self.get(space).await?;
-                return cmd::dialog_with_client(&entry.client, space, action).await;
+                return cmd::dialog_with_client(&entry.client(), space, action).await;
             }
             return cmd::exec_dialog_light(space, &op).await;
         }
@@ -195,16 +221,33 @@ impl SessionPool {
         let sideless = !op.has_side_effect();
         let name = op.name();
         let entry = self.get(space).await?;
+        let closed_before = entry.transport_closed();
         let mut guard = entry.sess.lock().await;
         match cmd::exec(&mut guard, space, policy, approval, op.clone()).await {
-            Ok(reply) => Ok(reply),
-            Err(e) if sideless && is_stale(&e) => {
-                tracing::warn!(space = %space, cmd = %name, error = %e, "缓存连接失效，重开一次");
+            Ok(reply) => {
+                // tab 切换会改 `guard.client.session_id`：同步回缓存，dialog 快通道
+                // 才能发往当前活动 tab。
+                entry.sync_client(&guard.client);
+                Ok(reply)
+            }
+            Err(e) if is_stale(&e) => {
+                // 任何 stale 错误都无条件淘汰这条连接：否则崩溃的 Chrome 会让
+                // 这个 Space 永久卡在死连接上（写操作没有 sideless 重试兜底）。
+                let closed_now = entry.transport_closed();
                 drop(guard);
                 self.invalidate(space);
-                let entry = self.get(space).await?;
-                let mut guard = entry.sess.lock().await;
-                cmd::exec(&mut guard, space, policy, approval, op).await
+                if sideless || closed_before || closed_now {
+                    tracing::warn!(space = %space, cmd = %name, error = %e, "缓存连接失效，重开一次");
+                    let entry = self.get(space).await?;
+                    let mut guard = entry.sess.lock().await;
+                    let out = cmd::exec(&mut guard, space, policy, approval, op).await;
+                    if out.is_ok() {
+                        entry.sync_client(&guard.client);
+                    }
+                    out
+                } else {
+                    Err(e)
+                }
             }
             Err(e) => Err(e),
         }

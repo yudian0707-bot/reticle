@@ -234,4 +234,106 @@ printf '#中文' > "$WORK/sel2.txt"
 "$BIN" --space fl --target-file "$(cygpath -m "$WORK/sel2.txt")" click ignored >/dev/null 2>&1; RC=$?
 eq "中文定位符点击 rc" "$RC" "0"
 
+
+# ---- Wave A 回归：@ref 定位 / tab new 带 URL / 断言解析与容错 / from-step 变量与报告 ----
+
+# 1) click @<ref>：纯数字 @ 参数当 ref，不当文件读
+"$BIN" --space fl open "$URL2" >/dev/null 2>&1
+"$BIN" --space fl --json snapshot > "$WORK/snap.json" 2>/dev/null
+REFQ="$(PYTHONIOENCODING=utf-8 python -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print([n['ref'] for n in d['nodes'] if n.get('name')=='Save' and n.get('ref')][0])" "$WORK/snap.json")"
+"$BIN" --space fl click "@$REFQ" >/dev/null 2>&1; RC=$?
+eq "click @ref 透传不读文件 rc" "$RC" "0"
+
+# 2) tab new <url>：URL 不能丢（以前变成 about:blank）
+"$BIN" --space fl tab new "$URL2" >/dev/null 2>&1
+TABURL="$("$BIN" --space fl --json evaluate "location.href" 2>/dev/null)"
+has "tab new 打开指定 URL" "$TABURL" "g.html"
+
+# 3) 断言定位：text= / role= 定位器、缺失选择器 --negate、ref 失效 --negate
+cat > "$WORK/assert2.json" <<EOF2
+{"version":1,"created_ms":1,"steps":[
+ {"op":"open","url":"$URL2"},
+ {"op":"assert-text","target":"text=Save","text":"Save"},
+ {"op":"assert-selector","target":"text=Save","state":"exists"},
+ {"op":"assert-selector","target":"#definitely-missing","state":"exists","negate":true},
+ {"op":"assert-selector","target":"999999","state":"visible","negate":true}
+]}
+EOF2
+"$BIN" --space fl --json flow run "$WORK/assert2.json" > /dev/null 2>&1; RC=$?
+eq "text= 断言与 --negate 缺失目标全通过 rc" "$RC" "0"
+
+# 缺失目标不带 negate：断言失败（rc=1），不是参数错（rc=2）
+cat > "$WORK/assert-miss.json" <<EOF2
+{"version":1,"created_ms":1,"steps":[
+ {"op":"open","url":"$URL2"},
+ {"op":"assert-selector","target":"#definitely-missing","state":"exists"}
+]}
+EOF2
+"$BIN" --space fl flow run "$WORK/assert-miss.json" >/dev/null 2>&1; RC=$?
+eq "缺失选择器断言失败退出码 1" "$RC" "1"
+
+# 非法参数在 validate 阶段明确报错（退出码 2）
+BADVALID="0"
+for spec in \
+  '{"op":"assert-text"}' \
+  '{"op":"assert-text","text":"x","mode":"fuzzy"}' \
+  '{"op":"assert-url"}' \
+  '{"op":"assert-selector","target":"#a","state":"bogus"}'; do
+  printf '{"version":1,"created_ms":1,"steps":[%s]}' "$spec" > "$WORK/bad.json"
+  "$BIN" flow validate "$WORK/bad.json" >/dev/null 2>&1 && BADVALID=$((BADVALID + 1))
+done
+eq "非法断言参数全部拒绝（4 项）" "$BADVALID" "0"
+
+# 4) --from-step 只要求后续步骤的变量；空 flow 明确报错
+cat > "$WORK/partial.json" <<EOF2
+{"version":1,"created_ms":1,"steps":[
+ {"op":"open","url":"$URL2"},
+ {"op":"type","target":"#q","text":"\${early_var}"},
+ {"op":"assert-text","target":"#save","text":"Save"}
+]}
+EOF2
+"$BIN" --space fl --json flow run "$WORK/partial.json" --from-step 3 > "$WORK/partial.out.json" 2>/dev/null; RC=$?
+eq "from-step 忽略前面步骤的变量 rc" "$RC" "0"
+printf '{"version":1,"created_ms":1,"steps":[]}' > "$WORK/empty.json"
+"$BIN" --space fl flow run "$WORK/empty.json" >/dev/null 2> "$WORK/empty.err"; RC=$?
+eq "空 flow 退出码 2" "$RC" "2"
+has "空 flow 报错明确" "$(cat "$WORK/empty.err")" "没有步骤"
+
+# 5) --from-step 报告：passed / executed + 失败步真实 target + 一键复跑提示
+cat > "$WORK/partial-fail.json" <<EOF2
+{"version":1,"created_ms":1,"steps":[
+ {"op":"open","url":"$URL2"},
+ {"op":"assert-text","target":"#save","text":"Save"},
+ {"op":"assert-text","target":"#save","text":"绝不存在的文本XYZ"}
+]}
+EOF2
+PFREP="$(cygpath -m "$WORK/pf.html")"
+"$BIN" --space fl flow run "$WORK/partial-fail.json" --from-step 2 --report "$PFREP" > "$WORK/pf.out" 2> "$WORK/pf.err"; RC=$?
+eq "from-step 2 报告失败 rc" "$RC" "1"
+PFH="$(cat "$WORK/pf.html")"
+has "报告显示 passed/executed（1/2）" "$PFH" "<b>1/2</b>"
+has "失败步显示真实 target" "$PFH" "#save"
+has "失败提示带一键 --from-step 复跑" "$(cat "$WORK/pf.out" "$WORK/pf.err")" "--from-step 3"
+
+# 6) nth-of-type 按 tag 统计（异类兄弟不串号）+ SPA pushState 让 ref 失效
+cat > "$WORK/site/h.html" <<'EOF2'
+<!doctype html><html><head><meta charset="utf-8"><title>Mixed</title></head><body>
+<h1>Title</h1><button class="b">第一</button><button class="b">第二</button>
+</body></html>
+EOF2
+URL3="http://127.0.0.1:$PORT/h.html"
+NF="$WORK/nth.json"
+"$BIN" --space fl --record "$NF" open "$URL3" >/dev/null 2>&1
+"$BIN" --space fl --record "$NF" click "button.b:nth-of-type(2)" >/dev/null 2>&1
+NT="$(PYTHONIOENCODING=utf-8 python -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));s=d['steps'][-1];print(' '.join(s.get('targets') or []))" "$NF")"
+has "第二个 button 候选含 button:nth-of-type(2)" "$NT" "button:nth-of-type(2)"
+if printf '%s' "$NT" | grep -q "button:nth-of-type(3)"; then bad "nth-of-type 没串到 3"; else ok "nth-of-type 没有串到 3"; fi
+
+# SPA pushState（主世界调用）后旧 ref 必须判 stale，不能继续点
+"$BIN" --space fl --json snapshot > "$WORK/snap2.json" 2>/dev/null
+REFB="$(PYTHONIOENCODING=utf-8 python -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print([n['ref'] for n in d['nodes'] if n.get('name')=='第一' and n.get('ref')][0])" "$WORK/snap2.json")"
+"$BIN" --space fl evaluate "history.pushState({}, '', '/spa-moved')" >/dev/null 2>&1
+"$BIN" --space fl click "$REFB" >/dev/null 2>&1; RC=$?
+eq "SPA pushState 后旧 ref 判 stale rc" "$RC" "4"
+
 echo "flow: $pass passed, $fail failed"

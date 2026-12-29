@@ -297,10 +297,22 @@ async fn capture_one(
 /// 在子 frame 的上下文里求值（动作侧用）。
 pub async fn eval_in_frame(client: &CdpClient, frame_id: &str, expression: &str) -> Result<Value> {
     let children = child_frames(client).await;
-    let session = children
-        .iter()
-        .find(|c| c.frame_id == frame_id)
-        .and_then(|c| c.session.clone());
+    // 只保留目标 frame 的会话；child_frames 顺手 attach 的其它 OOPIF 立刻 detach，
+    // 否则每调一次 eval_in_frame 就多一串挂着的 flattened session。
+    let mut session: Option<String> = None;
+    let mut found = false;
+    for c in &children {
+        if c.frame_id == frame_id && !found {
+            found = true;
+            session = c.session.clone();
+            continue;
+        }
+        if let Some(sid) = c.session.as_deref() {
+            let _ = client
+                .browser_call("Target.detachFromTarget", json!({ "sessionId": sid }))
+                .await;
+        }
+    }
     let out = eval_raw(client, frame_id, session.as_deref(), expression).await;
     // 一次性会话用完即断（OOPIF），避免 serve 长跑线性泄漏。
     if let Some(sid) = session.as_deref() {
@@ -321,7 +333,7 @@ async fn eval_raw(
     let world = json!({
         "frameId": frame_id,
         "worldName": FRAME_WORLD,
-        "grantUniveralAccess": true,
+        "grantUniversalAccess": true,
     });
     let created = match session {
         Some(sid) => {

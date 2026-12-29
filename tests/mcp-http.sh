@@ -116,5 +116,34 @@ BODY="$(curl -s -X POST "$URL" -H "Authorization: Bearer $TOKEN" \
 if printf '%s' "$BODY" | grep -q '"prompts":\[\]'; then ok "prompts/list empty + hints"; else bad "prompts/list"; fi
 
 echo
+
+# 11) Origin 严格校验：后缀伪装 / userinfo / 非 UTF-8 → 403；合法 loopback → 放行
+check "Origin localhost.evil.com -> 403" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL" -H "Authorization: Bearer $TOKEN" -H "Origin: http://localhost.evil.com" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":91,"method":"ping"}')" "403"
+check "Origin userinfo localhost@evil -> 403" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL" -H "Authorization: Bearer $TOKEN" -H "Origin: http://localhost@evil.com" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":92,"method":"ping"}')" "403"
+C_OK="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL" -H "Authorization: Bearer $TOKEN" -H "Origin: http://localhost:3000" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":93,"method":"ping"}')"
+if [ "$C_OK" != "403" ]; then ok "Origin http://localhost:3000 放行 ($C_OK)"; else bad "Origin localhost:3000 被误拦"; fi
+PYTHONIOENCODING=utf-8 python - "$PORT" "$TOKEN" > "$WORK/origin_raw.out" 2>&1 <<'PY'
+import socket, sys
+port, token = int(sys.argv[1]), sys.argv[2]
+body = b'{"jsonrpc":"2.0","id":94,"method":"ping"}'
+req = (b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + token.encode() +
+       b"\r\nOrigin: http://localhost" + bytes([0xff]) + b"\r\nContent-Type: application/json\r\nContent-Length: "
+       + str(len(body)).encode() + b"\r\nConnection: close\r\n\r\n" + body)
+s = socket.create_connection(("127.0.0.1", port), timeout=5)
+s.sendall(req)
+data = b""
+while True:
+    chunk = s.recv(4096)
+    if not chunk:
+        break
+    data += chunk
+s.close()
+code = data.split(b" ")[1].decode()
+print(code)
+sys.exit(0 if code == "403" else 1)
+PY
+RC=$?
+if [ "$RC" = "0" ]; then ok "非 UTF-8 Origin -> 403 ($(cat "$WORK/origin_raw.out"))"; else bad "非 UTF-8 Origin 未拒绝 ($(cat "$WORK/origin_raw.out"))"; fi
+
 echo "mcp-http summary: $pass passed, $fail failed"
 [ "$fail" = "0" ]

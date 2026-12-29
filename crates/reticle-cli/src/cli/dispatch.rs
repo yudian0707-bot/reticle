@@ -228,7 +228,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
             .await
         }
         Command::Drag { from, to, diff } => {
-            drag_cmd(&ctx, &ctx.target_arg(&from)?, &ctx.target_arg(&to)?, diff).await
+            drag_cmd(&ctx, &ctx.target_arg(&from)?, &ctx.read_arg(&to)?, diff).await
         }
         Command::Select {
             target,

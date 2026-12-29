@@ -170,3 +170,28 @@ mod tests {
         assert!(wait_target(None, None, None, None).is_err());
     }
 }
+
+#[cfg(test)]
+mod fetch_policy_tests {
+    use super::*;
+
+    fn parse(json_text: &str) -> Op {
+        serde_json::from_str(json_text).unwrap_or_else(|e| panic!("解析失败 {json_text}: {e}"))
+    }
+
+    #[test]
+    fn precheck_rejects_absolute_fetch_outside_allowlist() {
+        let policy = Policy::new(["example.com"]);
+        let ok = parse(r#"{"op":"fetch","url":"https://example.com/api"}"#);
+        assert!(precheck(&policy, &ok).is_ok());
+        let bad = parse(r#"{"op":"fetch","url":"https://evil.com/api"}"#);
+        let err = precheck(&policy, &bad).expect_err("evil.com must be blocked");
+        assert_eq!(err.exit_code(), 5);
+        // 相对 URL 在 precheck 阶段放行，由 exec_op 按当前页地址解析后再校验
+        let rel = parse(r#"{"op":"fetch","url":"/api"}"#);
+        precheck(&policy, &rel).expect("relative url passes precheck");
+        // 反斜杠绕过同样被拦
+        let bs = parse(r#"{"op":"fetch","url":"https://evil.com\\@example.com/api"}"#);
+        assert!(precheck(&policy, &bs).is_err());
+    }
+}

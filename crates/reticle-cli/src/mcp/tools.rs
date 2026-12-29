@@ -111,7 +111,7 @@ pub(crate) fn extra_tools() -> Vec<Value> {
             "name": "highlight",
             "description": "高亮一个元素（调试/演示；ref 或 CSS）",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "duration_ms": {{"type": "integer", "minimum": 50, "default": 1200}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "duration_ms": {{"type": "integer", "minimum": 50, "maximum": 10000, "default": 1200}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
             )),
         }),
     ]

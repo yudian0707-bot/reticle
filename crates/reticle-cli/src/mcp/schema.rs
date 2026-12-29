@@ -24,14 +24,14 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "snapshot",
             "description": "采集页面结构快照（紧凑文本或带 ref 的 JSON）",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"format": {{"type": "string", "enum": ["text", "json"], "default": "text"}}, "scope": {{"type": "string", "enum": ["page", "viewport"], "default": "page"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "additionalProperties": false"#
+                r#""type": "object", "properties": {{"format": {{"type": "string", "enum": ["text", "json"], "default": "text"}}, "scope": {{"type": "string", "enum": ["page", "viewport"], "default": "page"}}, "diff": {{"type": "boolean", "default": false}}, "raw_clickable": {{"type": "boolean", "default": false, "description": "不折叠无名的 clickable 包装层（回到 0.4.0 字节金标）"}}, "root": {{"type": "string", "description": "只快照某个子树（ref 或 CSS 选择器）"}}, "no_closed_shadow": {{"type": "boolean", "default": false, "description": "跳过 closed shadow root 的整树扫描"}}, {SPACE_PROP}}}, "additionalProperties": false"#
             )),
         }),
         json!({
             "name": "click",
             "description": "点击元素（ref / CSS / role= / href= / text= / xpath=）。付款、删除、会提交表单的动作需要 approve=true",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "approve": {{"type": "boolean", "description": "确认执行危险动作", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "approve": {{"type": ["boolean", "string"], "enum": [true, false, "gui"], "description": "确认执行危险动作（true 或 \"gui\"）", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
             )),
         }),
         json!({
@@ -106,7 +106,7 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "dblclick",
             "description": "双击元素；危险动作需要 approve=true",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "approve": {{"type": "boolean", "description": "确认执行危险动作", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "approve": {{"type": ["boolean", "string"], "enum": [true, false, "gui"], "description": "确认执行危险动作（true 或 \"gui\"）", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
             )),
         }),
         json!({
@@ -208,15 +208,7 @@ pub(crate) fn annotate(mut tool: Value) -> Value {
         .to_string();
     let read_only = matches!(
         name.as_str(),
-        "snapshot"
-            | "title"
-            | "url"
-            | "tabs"
-            | "spaces"
-            | "wait_for"
-            | "screenshot"
-            | "observe_query"
-            | "webmcp"
+        "snapshot" | "title" | "url" | "tabs" | "spaces" | "wait_for" | "screenshot"
     );
     let open_world = matches!(
         name.as_str(),

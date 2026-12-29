@@ -124,14 +124,48 @@ pub fn key_spec(raw: &str) -> Result<KeySpec> {
     if chars.len() == 1 {
         let ch = chars[0];
         if ch.is_ascii_graphic() || ch == ' ' {
-            let upper = ch.to_ascii_uppercase();
-            let vk = upper as u32;
-            let code = if ch.is_ascii_alphabetic() {
-                format!("Key{upper}")
-            } else if ch.is_ascii_digit() {
-                format!("Digit{ch}")
-            } else {
-                String::new()
+            // OEM 键有自己的虚拟键码（逗号 VK_OEM_COMMA=188，不是 ASCII 44）；
+            // 带 Shift 的字符（! @ # …）映射到底层物理键的 VK 与 code。
+            let (vk, code) = match ch {
+                c if c.is_ascii_alphabetic() => {
+                    let u = c.to_ascii_uppercase();
+                    (u as u32, format!("Key{u}"))
+                }
+                c if c.is_ascii_digit() => (c as u32, format!("Digit{c}")),
+                ' ' => (32, "Space".to_string()),
+                '`' => (192, "Backquote".to_string()),
+                '-' => (189, "Minus".to_string()),
+                '=' => (187, "Equal".to_string()),
+                '[' => (219, "BracketLeft".to_string()),
+                ']' => (221, "BracketRight".to_string()),
+                '\u{5c}' => (220, "Backslash".to_string()),
+                ';' => (186, "Semicolon".to_string()),
+                '\'' => (222, "Quote".to_string()),
+                ',' => (188, "Comma".to_string()),
+                '.' => (190, "Period".to_string()),
+                '/' => (191, "Slash".to_string()),
+                '~' => (192, "Backquote".to_string()),
+                '!' => (49, "Digit1".to_string()),
+                '@' => (50, "Digit2".to_string()),
+                '#' => (51, "Digit3".to_string()),
+                '$' => (52, "Digit4".to_string()),
+                '%' => (53, "Digit5".to_string()),
+                '^' => (54, "Digit6".to_string()),
+                '&' => (55, "Digit7".to_string()),
+                '*' => (56, "Digit8".to_string()),
+                '(' => (57, "Digit9".to_string()),
+                ')' => (48, "Digit0".to_string()),
+                '_' => (189, "Minus".to_string()),
+                '+' => (187, "Equal".to_string()),
+                '{' => (219, "BracketLeft".to_string()),
+                '}' => (221, "BracketRight".to_string()),
+                '|' => (220, "Backslash".to_string()),
+                ':' => (186, "Semicolon".to_string()),
+                '"' => (222, "Quote".to_string()),
+                '<' => (188, "Comma".to_string()),
+                '>' => (190, "Period".to_string()),
+                '?' => (191, "Slash".to_string()),
+                _ => (ch as u32, String::new()),
             };
             return Ok(KeySpec {
                 key: ch.to_string(),
@@ -203,4 +237,34 @@ pub async fn press(client: &CdpClient, raw_key: &str) -> Result<KeySpec> {
 
     tracing::debug!(key = %spec.key, vk = spec.vk, "已按键");
     Ok(spec)
+}
+
+#[cfg(test)]
+mod key_spec_tests {
+    use super::*;
+
+    #[test]
+    fn punctuation_uses_oem_vk_codes() {
+        assert_eq!(key_spec(",").unwrap().vk, 188);
+        assert_eq!(key_spec(".").unwrap().vk, 190);
+        assert_eq!(key_spec("/").unwrap().code, "Slash");
+        assert_eq!(key_spec(";").unwrap().vk, 186);
+        assert_eq!(key_spec("-").unwrap().code, "Minus");
+        assert_eq!(key_spec(",").unwrap().code, "Comma");
+    }
+
+    #[test]
+    fn shifted_symbols_map_to_base_key() {
+        let bang = key_spec("!").unwrap();
+        assert_eq!(
+            (bang.vk, bang.code.as_str(), bang.text.as_deref()),
+            (49, "Digit1", Some("!"))
+        );
+        let plus = key_spec("+").unwrap();
+        assert_eq!(plus.vk, 187);
+        let lt = key_spec("<").unwrap();
+        assert_eq!((lt.vk, lt.code.as_str()), (188, "Comma"));
+        let at = key_spec("@").unwrap();
+        assert_eq!(at.vk, 50);
+    }
 }

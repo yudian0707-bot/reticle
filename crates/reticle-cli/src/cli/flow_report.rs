@@ -52,9 +52,10 @@ pub(crate) fn render(
     records: &[StepRecord],
     elapsed_ms: u128,
     passed: bool,
-    observe: Option<&Value>,
+    observes: &[(usize, String, Value)],
 ) -> String {
     let ok_count = records.iter().filter(|r| r.status == "PASS").count();
+    let executed = total.saturating_sub(from_step.saturating_sub(1));
     let status = if passed { "PASSED" } else { "FAILED" };
     let badge = if passed { "pass" } else { "fail" };
     let stamp = stamp(reticle_core::paths::now_ms());
@@ -121,65 +122,74 @@ pub(crate) fn render(
         }
     }
 
-    let obs_html = match observe {
-        None => String::new(),
-        Some(o) => {
-            let failed = o
-                .pointer("/net/failed")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let console: Vec<Value> = o
-                .get("console")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|e| e.get("level").and_then(Value::as_str) == Some("error"))
-                .collect();
-            let page_errors = o
-                .get("page_errors")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let total = failed.len() + console.len() + page_errors.len();
-            let mut lines = String::new();
-            for f in failed.iter().take(4) {
-                let status_html = match f.get("status").and_then(Value::as_u64) {
-                    Some(c) if c >= 400 => format!("<span class=\"pill err\">{c}</span>"),
-                    Some(c) => format!("<span class=\"pill ok\">{c}</span>"),
-                    None => String::new(),
-                };
-                lines.push_str(&format!(
-                    "<li><span class=\"tag\">NET</span> <code>{}</code> {status_html}</li>",
-                    esc(f.get("url").and_then(Value::as_str).unwrap_or(""))
-                ));
-            }
-            for c in console.iter().take(4) {
-                lines.push_str(&format!(
-                    "<li><span class=\"tag\">CON</span> {}</li>",
-                    esc(c.get("text").and_then(Value::as_str).unwrap_or(""))
-                ));
-            }
-            for e in page_errors.iter().take(4) {
-                lines.push_str(&format!(
-                    "<li><span class=\"tag\">ERR</span> {}</li>",
-                    esc(e.as_str().unwrap_or(&e.to_string()))
-                ));
-            }
-            format!(
-                "<h2 class=\"sec\">OBSERVE</h2><div class=\"obs\">\
-<span class=\"pill obs-pill {cls}\">{total} 个观测异常</span>\
-<span class=\"obs-n\">NET {net} · CON {con} · ERR {err}</span>\
-<ul>{lines}</ul></div>",
-                cls = if total > 0 { "err" } else { "ok" },
-                total = total,
-                net = failed.len(),
-                con = console.len(),
-                err = page_errors.len(),
-                lines = lines
-            )
+    let mut obs_net = 0usize;
+    let mut obs_con = 0usize;
+    let mut obs_err = 0usize;
+    let mut obs_lines = String::new();
+    for (step_no, op, o) in observes {
+        let failed = o
+            .pointer("/net/failed")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let console: Vec<Value> = o
+            .get("console")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.get("level").and_then(Value::as_str) == Some("error"))
+            .collect();
+        let page_errors = o
+            .get("page_errors")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if failed.is_empty() && console.is_empty() && page_errors.is_empty() {
+            continue;
         }
+        obs_net += failed.len();
+        obs_con += console.len();
+        obs_err += page_errors.len();
+        let step_tag = format!(
+            "<span class=\"stepno\">STEP {step_no:02} · {}</span>",
+            esc(op)
+        );
+        for f in failed.iter().take(4) {
+            let status_html = match f.get("status").and_then(Value::as_u64) {
+                Some(c) if c >= 400 => format!("<span class=\"pill err\">{c}</span>"),
+                Some(c) => format!("<span class=\"pill ok\">{c}</span>"),
+                None => String::new(),
+            };
+            obs_lines.push_str(&format!(
+                "<li>{step_tag}<span class=\"tag\">NET</span> <code>{}</code> {status_html}</li>",
+                esc(f.get("url").and_then(Value::as_str).unwrap_or(""))
+            ));
+        }
+        for c in console.iter().take(4) {
+            obs_lines.push_str(&format!(
+                "<li>{step_tag}<span class=\"tag\">CON</span> {}</li>",
+                esc(c.get("text").and_then(Value::as_str).unwrap_or(""))
+            ));
+        }
+        for e in page_errors.iter().take(4) {
+            obs_lines.push_str(&format!(
+                "<li>{step_tag}<span class=\"tag\">ERR</span> {}</li>",
+                esc(e.as_str().unwrap_or(&e.to_string()))
+            ));
+        }
+    }
+    let obs_total = obs_net + obs_con + obs_err;
+    let obs_html = if observes.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<h2 class=\"sec\">OBSERVE</h2><div class=\"obs\">\
+<span class=\"pill obs-pill {cls}\">{obs_total} 个观测异常</span>\
+<span class=\"obs-n\">NET {obs_net} · CON {obs_con} · ERR {obs_err}</span>\
+<ul>{obs_lines}</ul></div>",
+            cls = if obs_total > 0 { "err" } else { "ok" },
+        )
     };
 
     format!(
@@ -238,13 +248,14 @@ dialog#lb form{{margin:8px 0 0;text-align:right}}dialog#lb button{{font:600 11px
 .obs-n{{margin-left:10px;font:10.5px/1 var(--mono);color:var(--muted)}}
 .obs ul{{margin:10px 0 0;padding-left:0;list-style:none;color:var(--muted);font:11.5px/1.7 var(--mono)}}
 .tag{{display:inline-block;min-width:34px;color:var(--muted)}}
+.stepno{{display:inline-block;min-width:128px;margin-right:8px;color:var(--faint);font-size:10.5px}}
 footer{{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);font:10.5px/1.6 var(--mono);color:var(--faint)}}
 </style></head><body>
 <header class="bar"><span class="brand"><svg width="22" height="22" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="4.5" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="#C9C7C0" stroke-width="2.4" opacity=".55"/><circle cx="48" cy="48" r="3.6" fill="#D7A052"/></svg><b>reticle</b></span><span class="crumb">FLOW REPORT</span><span class="stamp">{stamp}</span></header>
 <main>
 <section class="hero"><div class="file">{name}</div><div class="badge {badge}">{status}</div></section>
 <section class="kpis">
-<div><b>{ok}/{total}</b><span>步骤通过</span></div>
+<div><b>{ok}/{executed}</b><span>步骤通过</span></div>
 <div><b>{elapsed}</b><span>总耗时</span></div>
 <div><b>{from_step}</b><span>起始步</span></div>
 <div><b>v{version}</b><span>reticle</span></div>
@@ -259,7 +270,7 @@ footer{{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);font:1
         badge = badge,
         status = status,
         ok = ok_count,
-        total = total,
+        executed = executed,
         elapsed = human_ms(elapsed_ms),
         from_step = from_step,
         version = reticle_core::VERSION,

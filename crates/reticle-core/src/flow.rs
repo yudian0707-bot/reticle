@@ -97,6 +97,24 @@ pub fn collect_vars(flow: &Value) -> Vec<String> {
     out.into_iter().collect()
 }
 
+/// `--from-step N` 用：只收集第 N 步起（含 N）后续步骤里的 `${var}`。
+/// 前面步骤的变量不该再要求用户传（恢复时那些步骤不会执行）。
+pub fn collect_vars_from(flow: &Value, start: usize) -> Vec<String> {
+    let steps = match flow.get("steps").and_then(Value::as_array) {
+        Some(s) => s,
+        None => return Vec::new(),
+    };
+    let mut out = BTreeSet::new();
+    for step in steps.iter().skip(start.saturating_sub(1)) {
+        walk_strings(step, &mut |s| {
+            for name in placeholders(s) {
+                out.insert(name);
+            }
+        });
+    }
+    out.into_iter().collect()
+}
+
 fn placeholders(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
@@ -295,51 +313,77 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
                 .map(str::to_string),
             url: step.get("url").and_then(Value::as_str).map(str::to_string),
         },
-        "assert-text" => Op::AssertText {
-            target: step
-                .get("target")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            text: step
+        "assert-text" => {
+            let text = step
                 .get("text")
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            mode: match step
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| AbError::BadArg("步骤 `assert-text` 缺少非空 text".to_string()))?
+                .to_string();
+            let mode_raw = step
                 .get("mode")
                 .and_then(Value::as_str)
-                .unwrap_or("contains")
-            {
+                .unwrap_or("contains");
+            let mode = match mode_raw {
+                "contains" => AssertMode::Contains,
                 "exact" => AssertMode::Exact,
-                _ => AssertMode::Contains,
-            },
-            negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
-        },
-        "assert-url" => Op::AssertUrl {
-            contains: step
+                other => {
+                    return Err(AbError::BadArg(format!(
+                        "步骤 `assert-text` mode 只支持 contains|exact，收到: {other}"
+                    )))
+                }
+            };
+            Op::AssertText {
+                target: target.clone(),
+                text,
+                mode,
+                negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
+            }
+        }
+        "assert-url" => {
+            let contains = step
                 .get("contains")
                 .and_then(Value::as_str)
-                .map(str::to_string),
-            regex: step
+                .filter(|v| !v.is_empty())
+                .map(str::to_string);
+            let regex = step
                 .get("regex")
                 .and_then(Value::as_str)
-                .map(str::to_string),
-            negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
-        },
-        "assert-selector" => Op::AssertSelector {
-            target: need_target(target)?,
-            state: match step
+                .filter(|v| !v.is_empty())
+                .map(str::to_string);
+            if contains.is_none() && regex.is_none() {
+                return Err(AbError::BadArg(
+                    "步骤 `assert-url` 需要非空的 contains 或 regex".to_string(),
+                ));
+            }
+            Op::AssertUrl {
+                contains,
+                regex,
+                negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
+            }
+        }
+        "assert-selector" => {
+            let state_raw = step
                 .get("state")
                 .and_then(Value::as_str)
-                .unwrap_or("exists")
-            {
+                .unwrap_or("exists");
+            let state = match state_raw {
+                "exists" => SelectorState::Exists,
                 "visible" => SelectorState::Visible,
                 "count" => SelectorState::Count,
-                _ => SelectorState::Exists,
-            },
-            count: step.get("count").and_then(Value::as_u64),
-            negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
-        },
+                other => {
+                    return Err(AbError::BadArg(format!(
+                        "步骤 `assert-selector` state 只支持 exists|visible|count，收到: {other}"
+                    )))
+                }
+            };
+            Op::AssertSelector {
+                target: need_target(target)?,
+                state,
+                count: step.get("count").and_then(Value::as_u64),
+                negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
+            }
+        }
         other => return Err(AbError::BadArg(format!("流程里不支持的步骤 op: {other}"))),
     };
     Ok(value)

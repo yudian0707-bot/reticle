@@ -90,18 +90,27 @@ pub(crate) async fn doctor(ctx: &Ctx) -> Result<u8> {
         },
     ));
 
-    // HTTP 端口占用情况
-    match std::net::TcpListener::bind(("127.0.0.1", 8787)) {
-        Ok(_) => checks.push((
+    // HTTP serve：先看 serve.json 登记的实例（自定义 `--port` 时 8787 仍是空闲的）。
+    if let Some(serve) = crate::remote::discover() {
+        let p = serve.port;
+        checks.push((
+            format!("HTTP {p}"),
+            "ok",
+            format!("serve 在运行（端口 {p}，serve.json）"),
+        ));
+    } else if let Ok(l) = std::net::TcpListener::bind(("127.0.0.1", 8787)) {
+        checks.push((
             "HTTP 8787".to_string(),
             "warn",
             "空闲（serve 未运行）".to_string(),
-        )),
-        Err(_) => checks.push((
+        ));
+        drop(l);
+    } else {
+        checks.push((
             "HTTP 8787".to_string(),
             "ok",
             "已被监听（serve 在运行或有其他程序占用）".to_string(),
-        )),
+        ));
     }
 
     // 已落盘的 Space 存活情况；顺带核对「记录的内核版本 vs 当前探测到的版本」
@@ -118,7 +127,8 @@ pub(crate) async fn doctor(ctx: &Ctx) -> Result<u8> {
         let mut cdp_note = String::new();
         if alive && !space.ws_url.is_empty() {
             let probe = async {
-                let client = CdpClient::connect(&space.ws_url).await.ok()?;
+                let client =
+                    reticle_core::attach::probe_client(&space, Duration::from_secs(2)).await?;
                 client
                     .browser_call("Browser.getVersion", Value::Null)
                     .await

@@ -131,7 +131,9 @@ pub(crate) async fn exec_tab(
     match action.trim().to_ascii_lowercase().as_str() {
         "" | "list" => exec_tabs(session, space).await,
         "new" => {
-            let want = url.map(crate::url::normalise);
+            // `reticle tab new https://…` 的位置参数会落到 `target`（action/target/url 三连），
+            // 以及 MCP/script 里的 `tab new` 也可能只给 target —— 统一兜底。
+            let want = url.or(target).map(crate::url::normalise);
             if let Some(target) = want.as_deref() {
                 policy.check_url(target)?;
             }

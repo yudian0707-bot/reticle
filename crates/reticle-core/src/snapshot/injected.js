@@ -231,6 +231,17 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 主世界 pushState 不走 isolated world 的 patched history：resolve/snapshot 先对一遍 URL。
+  function syncRoute() {
+    const now = String(location.href || '');
+    if (now !== state.routeKey) {
+      state.routeKey = now;
+      rebase('route-change');
+      return true;
+    }
+    return false;
+  }
+
   // 3. 可见性 / 角色 / 名字 / 值 / 状态
   // ---------------------------------------------------------------------------
 
@@ -1002,6 +1013,7 @@
   // ---------------------------------------------------------------------------
 
   function snapshot(opts) {
+    syncRoute();
     const o = opts || {};
     const scope = o.scope === 'viewport' ? 'viewport' : 'page';
     const removed = prune();
@@ -1180,15 +1192,27 @@
   }
 
 
-  // 录制用：把一个目标（ref/CSS/role=…）翻译成「稳定候选链」（0.7.0）。
+  // 录制/Aim 用：把元素翻译成「稳定候选链」（0.7.0）。
   // 顺序：data-testid/… > #id > role+name > text= > placeholder/aria-label > CSS 路径。
-  function describeTarget(spec, expect) {
+  function nthOfTypeIndex(node) {
+    const parent = node.parentElement;
+    if (!parent) return 0;
+    let idx = 0;
+    for (let i = 0; i < parent.children.length; i++) {
+      const sib = parent.children[i];
+      if (sib.tagName === node.tagName) idx++;
+      if (sib === node) break;
+    }
+    return idx;
+  }
+  function cssEscape(v) {
+    return (window.CSS && window.CSS.escape)
+      ? window.CSS.escape(String(v))
+      : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+  }
+  function describeElement(el) {
     const normName = (s) => String(s == null ? '' : s).replace(/[\s\u00a0\u200b-\u200f]+/g, ' ').trim();
-    const esc = (v) => (window.CSS && window.CSS.escape ? window.CSS.escape(String(v)) : String(v).replace(/[^a-zA-Z0-9_-]/g, '\$&'));
     const attrEsc = (v) => String(v).replace(/"/g, '\\"');
-    const r = resolveTarget(spec, expect);
-    if (!r || !r.ok) return { ok: false, reason: (r && r.reason) || 'not-found', hint: (r && r.hint) || '' };
-    const el = r.el;
     const out = [];
     const add = (s) => { if (s && out.indexOf(s) < 0) out.push(s); };
     const attr = (n) => (el.getAttribute ? el.getAttribute(n) : null);
@@ -1196,7 +1220,7 @@
       const v = attr(a);
       if (v) add('[' + a + '="' + attrEsc(v) + '"]');
     }
-    if (el.id) add('#' + esc(el.id));
+    if (el.id) add('#' + cssEscape(el.id));
     const role = String(attr('role') || implicitRole(el) || '').toLowerCase();
     const name = normName(accessibleName(el));
     if (role && name) add('role=' + role + '[name=' + JSON.stringify(name.slice(0, 60)) + ']');
@@ -1210,19 +1234,20 @@
     const parts = [];
     while (node && node.nodeType === 1 && parts.length < 6 && node !== document.body) {
       let part = node.tagName.toLowerCase();
-      if (node.id) { parts.unshift('#' + esc(node.id)); break; }
-      const parent = node.parentElement;
-      if (parent) {
-        const idx = Array.prototype.indexOf.call(parent.children, node) + 1;
-        part += ':nth-of-type(' + idx + ')';
-      }
+      if (node.id) { parts.unshift('#' + cssEscape(node.id)); break; }
+      const idx = nthOfTypeIndex(node);
+      if (idx > 0) part += ':nth-of-type(' + idx + ')';
       parts.unshift(part);
       node = node.parentElement;
     }
     if (parts.length) add(parts.join(' > '));
     return { ok: true, tag: el.tagName, name, targets: out };
   }
-
+  function describeTarget(spec, expect) {
+    const r = resolveTarget(spec, expect);
+    if (!r || !r.ok) return { ok: false, reason: (r && r.reason) || 'not-found', hint: (r && r.hint) || '' };
+    return describeElement(r.el);
+  }
 
   // 点击探针（0.7.0 从 action 的 CLICK_PROBE_JS 搬进来）：一次求值完成
   // 可见性 / enabled / 真实命中 / 危险词识别，返回点击坐标与诊断。
@@ -1378,12 +1403,9 @@
     let node = el;
     while (node && node.nodeType === 1 && node !== document.body && parts.length < 6) {
       let part = node.tagName.toLowerCase();
-      if (node.id) { parts.unshift('#' + node.id); break; }
-      const parent = node.parentElement;
-      if (parent) {
-        const idx = Array.prototype.indexOf.call(parent.children, node) + 1;
-        part += ':nth-of-type(' + idx + ')';
-      }
+      if (node.id) { parts.unshift('#' + cssEscape(node.id)); break; }
+      const idx = nthOfTypeIndex(node);
+      if (idx > 0) part += ':nth-of-type(' + idx + ')';
       parts.unshift(part);
       node = node.parentElement;
     }
@@ -1397,7 +1419,7 @@
     let el = hit;
     try { const up = hit.closest ? hit.closest(SEL) : null; if (up) el = up; } catch (e) {}
     const r = el.getBoundingClientRect();
-    const d = describeTarget(cssPathFor(el), null);
+    const d = describeElement(el);
     let role = '';
     try { role = String((el.getAttribute && el.getAttribute('role')) || (typeof implicitRole === 'function' ? implicitRole(el) : '') || '').toLowerCase(); } catch (e) {}
     let name = (d && d.name) ? String(d.name) : '';
@@ -1448,6 +1470,7 @@
     // **每个新文档里都从头分配**，跨文档只按号解析会点到一个完全不相干的新元素，
     // 所以这里先做文档身份校验 —— 不一致就直接判 stale。
     resolve(ref, expect) {
+      syncRoute();
       const n = Number(ref);
       if (expect && expect.docId && String(expect.docId) !== state.docId) {
         return {

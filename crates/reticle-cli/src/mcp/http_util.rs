@@ -58,10 +58,43 @@ pub(crate) fn validate_headers(headers: &HeaderMap, request: &Value) -> Option<R
 }
 
 pub(crate) fn origin_allowed(origin: &str) -> bool {
-    let origin = origin.trim_end_matches('/');
-    origin.starts_with("http://127.0.0.1")
-        || origin.starts_with("http://localhost")
-        || origin.starts_with("http://[::1]")
+    let origin = origin.trim().trim_end_matches('/');
+    let Some(rest) = origin.strip_prefix("http://") else {
+        return false;
+    };
+    if rest.is_empty() || rest.contains(['/', '@', '\u{5c}', '?', '#']) {
+        return false;
+    }
+    let (host, port) = if rest.starts_with('[') {
+        let Some(end) = rest.find(']') else {
+            return false;
+        };
+        let tail = &rest[end + 1..];
+        let port = if tail.is_empty() {
+            None
+        } else if let Some(p) = tail.strip_prefix(':') {
+            Some(p)
+        } else {
+            return false;
+        };
+        (&rest[..=end], port)
+    } else {
+        match rest.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (rest, None),
+        }
+    };
+    if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
+        return false;
+    }
+    match port {
+        None => true,
+        Some(p) => {
+            !p.is_empty()
+                && p.chars().all(|c| c.is_ascii_digit())
+                && p.parse::<u16>().map(|v| v > 0).unwrap_or(false)
+        }
+    }
 }
 
 pub(crate) fn json_ok(value: Value) -> Response {
@@ -108,4 +141,45 @@ pub(crate) fn version_error(id: Value, requested: &str) -> Response {
         body.to_string(),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::origin_allowed;
+
+    #[test]
+    fn accepts_exact_loopback_origins() {
+        for ok in [
+            "http://localhost",
+            "http://localhost:3000",
+            "http://127.0.0.1",
+            "http://127.0.0.1:8080",
+            "http://[::1]",
+            "http://[::1]:8788",
+            "http://localhost/",
+        ] {
+            assert!(origin_allowed(ok), "{ok} must be allowed");
+        }
+    }
+
+    #[test]
+    fn rejects_suffix_userinfo_and_junk() {
+        for bad in [
+            "http://localhost.evil.com",
+            "http://localhost@evil.com",
+            "http://127.0.0.1.evil.com",
+            "http://[::1]x",
+            "http://localhost:0",
+            "http://localhost:99999",
+            "http://localhost:80:90",
+            "http://localhost/path",
+            "https://localhost",
+            "http://evil.com",
+            r"http://localhost\@evil.com",
+            "http://127.0.0.1:abc",
+            "",
+        ] {
+            assert!(!origin_allowed(bad), "{bad} must be rejected");
+        }
+    }
 }

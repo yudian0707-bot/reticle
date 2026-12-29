@@ -44,10 +44,18 @@ pub async fn highlight(
     h: r.height
   };
 })()"#;
+    // 与 UPLOAD_OBJECT_JS 一样包一层 `__inner`：解析失败时返回 null（原始值，不带 objectId），
+    // 否则 resolve 片段返回的 `{ok:false}` 对象会拿到 objectId，被误当成节点去 describeNode。
     const HIGHLIGHT_OBJECT_JS: &str = r#"(() => {
   'use strict';
+  const __inner = () => {
 /*TARGET*/
-  return el;
+    return el;
+  };
+  let got = null;
+  try { got = __inner(); } catch (e) { return null; }
+  if (!got || !got.tagName) return null;
+  return got;
 })()"#;
 
     let probe = client
@@ -94,7 +102,26 @@ pub async fn highlight(
         )));
     };
 
+    // 上限 10s（与 MCP schema 的 maximum 对齐；直接调 CLI 的超长 duration 也夹住）。
+    let duration_ms = duration_ms.min(10_000);
     client.page_call("Overlay.enable", json!({})).await?;
+    // 取消（任务被 abort / 看门狗）时也要把高亮清掉，别在页面上留一个永不消失的琥珀框。
+    struct OverlayCleanup(CdpClient, bool);
+    impl Drop for OverlayCleanup {
+        fn drop(&mut self) {
+            if !self.1 {
+                return;
+            }
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let client = self.0.clone();
+                handle.spawn(async move {
+                    let _ = client.page_call("Overlay.hideHighlight", json!({})).await;
+                    let _ = client.page_call("Overlay.disable", json!({})).await;
+                });
+            }
+        }
+    }
+    let mut cleanup = OverlayCleanup(client.clone(), true);
     let config = json!({
         "showInfo": true,
         "contentColor": { "r": 215, "g": 160, "b": 82, "a": 0.14 },
@@ -116,6 +143,7 @@ pub async fn highlight(
         Err(e) => Err(e),
     };
     let _ = client.page_call("Overlay.disable", json!({})).await;
+    cleanup.1 = false;
     result?;
 
     Ok(HighlightOutcome {

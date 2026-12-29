@@ -183,14 +183,6 @@ pub(crate) fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
         "open" => CmdOp::Open {
             url: req_str(args, "url", "open")?,
         },
-        "snapshot" => CmdOp::Snapshot {
-            format: arg_str(args, "format").unwrap_or("text").to_string(),
-            scope: arg_str(args, "scope").unwrap_or("page").to_string(),
-            diff,
-            raw_clickable: arg_bool(args, "raw_clickable"),
-            root: arg_str(args, "root").map(str::to_string),
-            no_closed_shadow: arg_bool(args, "no_closed_shadow"),
-        },
         "click" => CmdOp::Click {
             target: req_str(args, "target", "click")?,
             diff,

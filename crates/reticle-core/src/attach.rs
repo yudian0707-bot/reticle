@@ -138,7 +138,8 @@ impl AttachReport {
         if self.auto && !self.consent_reusable {
             Some(
                 "这次 Chrome 的「允许远程调试」确认框只对当前连接有效（没有发 X-DevTools-Auth-Token）：\
-                 下一条 CLI 命令重连时会再弹一次「要允许远程调试吗？」。                 想只确认一次：起 `reticle serve` 常驻（复用同一条 CDP 连接），                 或改用带 --remote-debugging-port 的独立 profile 浏览器（不弹框）。"
+                 下一条 CLI 命令重连时会再弹一次「要允许远程调试吗？」。想只确认一次：起 `reticle serve` 常驻（复用同一条 CDP 连接），\
+                 或改用带 --remote-debugging-port 的独立 profile 浏览器（不弹框）。"
                     .to_string(),
             )
         } else {
@@ -633,6 +634,26 @@ pub fn release_tab_lock(target_id: &str, space: &str) {
 // attach 主流程
 // ---------------------------------------------------------------------------
 
+/// 只读探活（doctor / spaces / space list）：attached Space 连的时候带上缓存的 auth token，
+/// 否则 Chrome 144+ 会为每一次「看一眼」弹一次「允许远程调试」确认框。
+pub async fn probe_client(state: &SpaceState, timeout: Duration) -> Option<CdpClient> {
+    if state.ws_url.is_empty() {
+        return None;
+    }
+    let key = state
+        .attach_auth_key
+        .clone()
+        .unwrap_or_else(|| token_key(None, &state.ws_url));
+    let token = load_token(&key);
+    let (client, issued) = CdpClient::connect_with_token(&state.ws_url, timeout, token.as_deref())
+        .await
+        .ok()?;
+    if let Some(tok) = issued {
+        save_token(&key, &tok);
+    }
+    Some(client)
+}
+
 /// 把 `Space` 标记为 attached（接管已有浏览器）并落盘。
 pub async fn attach_space(
     name: &str,
@@ -647,7 +668,7 @@ pub async fn attach_space(
         )));
     }
     let started = Instant::now();
-    let _lock = SpaceLock::acquire(name)?;
+    let _lock = SpaceLock::acquire_async(name).await?;
     let previous = SpaceState::load(name);
     if let Some(prev) = &previous {
         if !prev.is_attached() && prev.pid != 0 && pid_alive(prev.pid) {
@@ -779,7 +800,12 @@ pub async fn attach_space(
 
     crate::watchdog::stage("attach page target");
     let attach = client.attach_target(&chosen.target_id, false);
-    match tokio::time::timeout(ATTACH_ENABLE_TIMEOUT, attach).await {
+    let attach_res = tokio::time::timeout(ATTACH_ENABLE_TIMEOUT, attach).await;
+    // attach 失败时回滚刚拿到的 tab lock，别让「这次 connect 失败」把标签页锁给别的 Space。
+    if pinned_requested && !matches!(attach_res, Ok(Ok(()))) {
+        release_tab_lock(&chosen.target_id, name);
+    }
+    match attach_res {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             let text = e.to_string();

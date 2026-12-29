@@ -67,9 +67,11 @@ pub(crate) async fn http_mcp(
     body: String,
 ) -> Response {
     // Origin 校验：防 DNS rebinding（只允许本机来源）。
-    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-        if !origin_allowed(origin) {
-            return (StatusCode::FORBIDDEN, "invalid Origin\n").into_response();
+    if let Some(raw) = headers.get(header::ORIGIN) {
+        match raw.to_str() {
+            Ok(origin) if origin_allowed(origin) => {}
+            // 非 UTF-8 的 Origin 不能静默放行（to_str().ok() 会跳过检查）。
+            _ => return (StatusCode::FORBIDDEN, "invalid Origin\n").into_response(),
         }
     }
     if let Some(want) = &st.token {

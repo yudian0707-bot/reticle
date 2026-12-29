@@ -31,7 +31,12 @@ fn find_gui_bin() -> Result<PathBuf> {
             }
         }
     }
-    Ok(PathBuf::from("reticle-gui.exe"))
+    // 跨平台兜底：非 Windows 的二进制名没有 .exe。
+    Ok(PathBuf::from(if cfg!(windows) {
+        "reticle-gui.exe"
+    } else {
+        "reticle-gui"
+    }))
 }
 
 pub(crate) async fn gui_cmd(ctx: &Ctx, port: Option<u16>, no_window: bool) -> Result<u8> {

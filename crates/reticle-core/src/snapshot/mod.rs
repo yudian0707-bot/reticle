@@ -340,7 +340,10 @@ pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
         frames: Vec::new(),
         modal: value.get("modal").and_then(Value::as_bool).unwrap_or(false),
     };
-    enrich_frames(client, &mut snap).await?;
+    // `--root` 子树快照：子 frame / closed shadow 的增强是全页级信息，混进来会越出子树边界。
+    if opts.root.is_none() {
+        enrich_frames(client, &mut snap).await?;
+    }
     Ok(snap)
 }
 
@@ -529,6 +532,7 @@ async fn enrich_frames(client: &CdpClient, snap: &mut Snapshot) -> Result<()> {
         "scope": snap.stats.get("scope").cloned().unwrap_or(json!("page")),
         "omitted": snap.stats.get("omitted").cloned().unwrap_or(json!(0)),
         "truncated": snap.stats.get("truncated").cloned().unwrap_or(json!(false)),
+        "modal": snap.modal,
     });
     let js = format!(
         "window.__ab.renderMerged({})",

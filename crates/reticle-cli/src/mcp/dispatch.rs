@@ -22,6 +22,15 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
             return response;
         }
     }
+    // 档位闸门：--tools core 时 full 档才有的 4 个工具真的不能调用。
+    if !tool_tier_allows(st, name) {
+        return rpc_ok(
+            id,
+            tool_error(&AbError::BadArg(format!(
+                "未知工具: {name}（当前 --tools 档位不允许；默认 full 档才有）"
+            ))),
+        );
+    }
     let space = arg_str(&args, "space").unwrap_or(&st.space).to_string();
     let policy = st.policy.clone();
     let approval = approval_of(&args);
@@ -93,4 +102,16 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
         }
         Err(e) => rpc_ok(id, tool_error(&e)),
     }
+}
+
+/// 档位闸门：`--tools core` 时拒绝 full 档才有的 4 个工具；未 `--allow-attach` 时拒绝 `connect`。
+fn tool_tier_allows(st: &McpState, name: &str) -> bool {
+    const FULL_ONLY: [&str; 4] = ["tab", "observe_query", "webmcp", "highlight"];
+    if FULL_ONLY.contains(&name) && st.opts.tools == ToolsTier::Core {
+        return false;
+    }
+    if name == "connect" && !st.opts.allow_attach {
+        return false;
+    }
+    true
 }

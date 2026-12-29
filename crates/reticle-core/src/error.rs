@@ -69,6 +69,7 @@ impl AbError {
             "blocked" => ("blocked", 5),
             "tab_gone" => ("tab_gone", 1),
             "tab_locked" => ("tab_locked", 1),
+            "paused_by_human" => ("paused_by_human", 1),
             "consent_timeout" => ("consent_timeout", 3),
             "consent_denied" => ("consent_denied", 3),
             "cdp" => ("cdp", 1),

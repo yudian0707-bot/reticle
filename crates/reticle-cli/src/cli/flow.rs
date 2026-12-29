@@ -212,6 +212,12 @@ pub(crate) async fn flow_run(
     let flow = reticle_core::flow::load(file)?;
     let steps = steps_of(&flow);
     let total = steps.len();
+    if total == 0 {
+        return Err(AbError::BadArg(format!(
+            "流程 {} 里没有步骤（steps 为空，先用 --record 录几步）",
+            file.display()
+        )));
+    }
     let start = from_step.unwrap_or(1);
     if start == 0 || start > total {
         return Err(AbError::BadArg(format!(
@@ -225,7 +231,7 @@ pub(crate) async fn flow_run(
         };
         vars.insert(k.trim().to_string(), ctx.read_arg(v)?);
     }
-    let missing: Vec<String> = reticle_core::flow::collect_vars(&flow)
+    let missing: Vec<String> = reticle_core::flow::collect_vars_from(&flow, start)
         .into_iter()
         .filter(|name| !vars.contains_key(name))
         .collect();
@@ -270,7 +276,7 @@ pub(crate) async fn flow_run(
     let mut records: Vec<StepRecord> = Vec::new();
     let mut actions: Vec<Value> = Vec::new();
     let mut failure: Option<AbError> = None;
-    let mut observe_summary: Option<Value> = None;
+    let mut observes: Vec<(usize, String, Value)> = Vec::new();
 
     for (i, raw) in steps.iter().enumerate() {
         let step_no = i + 1;
@@ -335,12 +341,14 @@ pub(crate) async fn flow_run(
         };
         let mut ok = false;
         let mut last_err: Option<AbError> = None;
+        let mut last_target: Option<String> = None;
         for target in &attempts {
+            last_target = target.clone();
             let op = reticle_core::flow::op_from_step(&step, target.as_deref())?;
             match agent::cmd::exec(&mut session, &ctx.space, &policy, ctx.approve, op).await {
                 Ok(reply) => {
                     if let Some(obs) = reply.json.get("observe") {
-                        observe_summary = Some(obs.clone());
+                        observes.push((step_no, op_name.clone(), obs.clone()));
                     }
                     if strict_observe {
                         if let Some(obs) = reply.json.get("observe") {
@@ -371,9 +379,11 @@ pub(crate) async fn flow_run(
             }
         }
         record.ms = step_started.elapsed().as_millis();
-        let shown_target = record.target.clone().unwrap_or_else(|| "-".to_string());
+        let mut shown_target = record.target.clone().unwrap_or_else(|| "-".to_string());
         if !ok {
             record.status = "FAIL";
+            record.target = last_target.clone();
+            shown_target = record.target.clone().unwrap_or_else(|| "-".to_string());
             let err = match last_err {
                 Some(e) if e.exit_code() == 4 => AbError::ElementNotFound(format!(
                     "第 {step_no} 步（{op_name}）所有 target 都没命中: {e}"
@@ -404,6 +414,14 @@ pub(crate) async fn flow_run(
                     st.muted("提示"),
                     st.muted("先 reticle snapshot 拿新 ref；或检查 targets 链是否仍然成立")
                 );
+                println!(
+                    "      {} {}",
+                    st.muted("复跑"),
+                    st.accent(&format!(
+                        "reticle flow run {} --from-step {step_no}",
+                        file.display()
+                    ))
+                );
             }
             failure = Some(map_flow_error(err));
             break;
@@ -426,15 +444,8 @@ pub(crate) async fn flow_run(
     let passed = failure.is_none();
     let mut report_path: Option<String> = None;
     if let Some(out) = report {
-        let html = super::flow_report::render(
-            file,
-            total,
-            start,
-            &records,
-            elapsed_ms,
-            passed,
-            observe_summary.as_ref(),
-        );
+        let html =
+            super::flow_report::render(file, total, start, &records, elapsed_ms, passed, &observes);
         if let Some(dir) = out.parent() {
             if !dir.as_os_str().is_empty() {
                 std::fs::create_dir_all(dir).map_err(|e| {
@@ -467,6 +478,7 @@ pub(crate) async fn flow_run(
             "file": file.display().to_string(),
             "steps": total,
             "from_step": start,
+            "executed": total - start + 1,
             "passed": records.len(),
             "elapsed_ms": elapsed_ms,
             "report": report_path,

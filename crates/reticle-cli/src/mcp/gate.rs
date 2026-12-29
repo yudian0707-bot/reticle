@@ -1,6 +1,6 @@
 use super::*;
 use reticle_core::agent::cmd;
-use reticle_core::error::Result;
+use reticle_core::error::{AbError, Result};
 use serde_json::{json, Value};
 
 /// click / dblclick 的审批闸门（MRTR）结果。
@@ -28,11 +28,24 @@ pub(crate) async fn gate_action(
     let entry = st.pool.get(space).await?;
     let (danger, reason) = {
         let guard = entry.sess.lock().await;
-        cmd::danger_of(&guard, target).await?
+        match cmd::danger_of(&guard, target).await {
+            Ok(v) => v,
+            Err(e) => {
+                // transport 层错误：连接可能已死，淘汰池里的缓存，下一轮重开。
+                if matches!(e, AbError::Cdp(_) | AbError::Kernel(_) | AbError::Io(_)) {
+                    drop(guard);
+                    st.pool.invalidate(space);
+                }
+                return Err(e);
+            }
+        }
     };
     if !danger {
         return Ok(Gated::Execute);
     }
+    // 页面当前 origin：requestState 会绑定它（批准 A 页面不能拿去点 B 页面）。
+    let page_url = entry.client().current_url().await.unwrap_or_default();
+    let origin = crate::mcp_mrtr::origin_of(&page_url);
     if let Some(responses) = params.get("inputResponses") {
         let Some(state) = params.get("requestState").and_then(Value::as_str) else {
             return Ok(Gated::Respond(rpc_error(
@@ -41,7 +54,7 @@ pub(crate) async fn gate_action(
                 "缺少 requestState（审批状态必须原样回显）".to_string(),
             )));
         };
-        if let Err(e) = crate::mcp_mrtr::verify_click_state(state, tool, target) {
+        if let Err(e) = crate::mcp_mrtr::verify_click_state(state, tool, target, space, &origin) {
             return Ok(Gated::Respond(rpc_error(
                 id.clone(),
                 -32602,
@@ -62,7 +75,7 @@ pub(crate) async fn gate_action(
             crate::mcp_mrtr::approval_denied(&format!("{tool} {target} 需要批准（{reason}）"));
         return Ok(Gated::Respond(rpc_ok(id.clone(), denied)));
     }
-    let state = match crate::mcp_mrtr::new_click_state(tool, target) {
+    let state = match crate::mcp_mrtr::new_click_state(tool, target, space, &origin) {
         Ok(state) => state,
         Err(e) => {
             return Ok(Gated::Respond(rpc_error(

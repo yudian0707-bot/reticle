@@ -136,9 +136,15 @@ pub async fn probe_danger(
     target: &Target,
     expect_doc: Option<&str>,
 ) -> Result<(bool, String)> {
-    let probe = client
+    let mut probe = client
         .evaluate_isolated(&probe_call(target, expect_doc))
         .await?;
+    if probe.get("reason").and_then(Value::as_str) == Some("no-query-api") {
+        ensure_query_api(client).await?;
+        probe = client
+            .evaluate_isolated(&probe_call(target, expect_doc))
+            .await?;
+    }
     if probe.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&probe, "click", target));
     }
@@ -344,9 +350,15 @@ pub async fn dblclick(
     space: &str,
 ) -> Result<ClickOutcome> {
     // 引擎在 isolated world：探针（解析 ref / 读 __ab）必须去那个 world 里跑。
-    let probe = client
+    let mut probe = client
         .evaluate_isolated(&probe_call(target, expect_doc))
         .await?;
+    if probe.get("reason").and_then(Value::as_str) == Some("no-query-api") {
+        ensure_query_api(client).await?;
+        probe = client
+            .evaluate_isolated(&probe_call(target, expect_doc))
+            .await?;
+    }
     if probe.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(to_error(&probe, "dblclick", target));
     }

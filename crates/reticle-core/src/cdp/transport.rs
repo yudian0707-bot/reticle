@@ -7,7 +7,7 @@
 //! - 连接断开时把所有等待者唤醒为错误，不留下永久挂起。
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -68,6 +68,48 @@ const EVENT_BUFFER: usize = 512;
 type Responder = oneshot::Sender<std::result::Result<Value, String>>;
 type PendingMap = Arc<Mutex<HashMap<u64, Responder>>>;
 
+/// 等待响应期间被 drop（任务被取消 / abort）时清掉 pending 条目：
+/// 否则取消掉的请求会一直留在 map 里（长跑的 serve/MCP 会线性泄漏）。
+struct PendingGuard {
+    pending: PendingMap,
+    id: u64,
+    armed: bool,
+}
+
+impl PendingGuard {
+    fn new(pending: PendingMap, id: u64) -> Self {
+        Self {
+            pending,
+            id,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Ok(mut map) = self.pending.try_lock() {
+            map.remove(&self.id);
+            return;
+        }
+        // 锁正好被占用：交给运行时异步清理（不阻塞 drop）。
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let pending = Arc::clone(&self.pending);
+            let id = self.id;
+            handle.spawn(async move {
+                pending.lock().await.remove(&id);
+            });
+        }
+    }
+}
+
 /// 一条 CDP WebSocket 连接。
 ///
 /// `Clone` 共享同一条 WS（pending / outgoing / events / next_id 都是 Arc）——
@@ -79,6 +121,8 @@ pub struct CdpTransport {
     pending: PendingMap,
     events: broadcast::Sender<Value>,
     next_id: Arc<AtomicU64>,
+    /// 读任务结束时置 true：连接已断，会话池据此直接淘汰。
+    closed: Arc<AtomicBool>,
 }
 
 impl CdpTransport {
@@ -147,6 +191,8 @@ impl CdpTransport {
 
         let reader_pending = Arc::clone(&pending);
         let reader_events = events.clone();
+        let closed = Arc::new(AtomicBool::new(false));
+        let reader_closed = Arc::clone(&closed);
         tokio::spawn(async move {
             while let Some(item) = stream.next().await {
                 match item {
@@ -167,6 +213,7 @@ impl CdpTransport {
                 }
             }
             // 连接已断：唤醒所有等待者，避免调用方永久挂起。
+            reader_closed.store(true, Ordering::SeqCst);
             let mut guard = reader_pending.lock().await;
             for (_, tx) in guard.drain() {
                 let _ = tx.send(Err("CDP 连接已关闭".to_string()));
@@ -179,9 +226,16 @@ impl CdpTransport {
                 pending,
                 events,
                 next_id: Arc::new(AtomicU64::new(1)),
+                closed,
             },
             issued_token,
         ))
+    }
+
+    /// 连接是否已经关闭（读任务结束 / 发送通道断开）。会话池据此直接淘汰，
+    /// 不再把 touch() 后的 TTL 当成「还活着」。
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     /// 订阅事件流（`Page.loadEventFired` 等）。
@@ -209,14 +263,17 @@ impl CdpTransport {
 
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
+        let mut guard = PendingGuard::new(Arc::clone(&self.pending), id);
 
         let text = serde_json::to_string(&frame)?;
         if self.outgoing.send(Message::Text(text.into())).is_err() {
+            self.closed.store(true, Ordering::SeqCst);
             self.pending.lock().await.remove(&id);
+            guard.disarm();
             return Err(AbError::cdp("CDP 发送通道已关闭"));
         }
 
-        match tokio::time::timeout(CALL_TIMEOUT, rx).await {
+        let outcome = match tokio::time::timeout(CALL_TIMEOUT, rx).await {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err(msg))) => Err(AbError::cdp(format!("{method} 失败: {msg}"))),
             Ok(Err(_)) => Err(AbError::cdp(format!("{method} 的响应通道被丢弃"))),
@@ -224,7 +281,9 @@ impl CdpTransport {
                 self.pending.lock().await.remove(&id);
                 Err(AbError::cdp(format!("{method} 超时")))
             }
-        }
+        };
+        guard.disarm();
+        outcome
     }
 }
 
@@ -410,5 +469,42 @@ mod tests {
             .err()
             .expect("must fail");
         assert!(matches!(err, WsConnectError::Other(_)), "{err:?}");
+    }
+}
+
+#[cfg(test)]
+mod closed_flag_tests {
+    use super::*;
+
+    async fn spawn_closing_server() -> u16 {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
+                        let _ = ws.close(None).await;
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn closed_flag_flips_when_the_socket_ends() {
+        let port = spawn_closing_server().await;
+        let url = format!("ws://127.0.0.1:{port}/devtools/browser/test");
+        let t = CdpTransport::connect(&url).await.expect("connect");
+        assert!(!t.is_closed());
+        for _ in 0..50 {
+            if t.is_closed() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("transport never reported closed");
     }
 }

@@ -16,7 +16,7 @@ pub(crate) async fn space_cmd(ctx: &Ctx, action: SpaceAction) -> Result<u8> {
         SpaceAction::New { name, copy_from } => space_new(ctx, &name, copy_from.as_deref()).await,
         SpaceAction::List => space_list(ctx).await,
         SpaceAction::Reap { once } => space_reap(once, ctx.json),
-        SpaceAction::Close { name, purge } => space_close(&name, purge).await,
+        SpaceAction::Close { name, purge } => space_close(&name, purge, ctx.json).await,
     }
 }
 

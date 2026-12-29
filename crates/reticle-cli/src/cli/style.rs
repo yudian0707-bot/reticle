@@ -25,8 +25,12 @@ impl Style {
         let forced = std::env::var("RETICLE_FORCE_COLOR")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        // TERM=dumb（如 cmd 里某些老环境 / CI 里强制 TERM=dumb）不支持颜色序列
+        let dumb = std::env::var("TERM")
+            .map(|v| v.trim().eq_ignore_ascii_case("dumb"))
+            .unwrap_or(false);
         let tty = std::io::stdout().is_terminal();
-        Self::new(!no_color && (forced || tty))
+        Self::new(!no_color && !dumb && (forced || tty))
     }
 
     fn paint(&self, code: &str, text: &str) -> String {
@@ -115,18 +119,38 @@ fn strip_ansi(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
+        if ch != '\u{1b}' {
+            out.push(ch);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                // CSI: ESC [ params... final(0x40..=0x7E)
                 chars.next();
                 for n in chars.by_ref() {
-                    if n.is_ascii_alphabetic() {
+                    if ('\u{40}'..='\u{7e}').contains(&n) {
                         break;
                     }
                 }
             }
-            continue;
+            Some(']') => {
+                // OSC: ESC ] ... BEL 或 ESC \ 结束
+                chars.next();
+                while let Some(n) = chars.next() {
+                    if n == '\u{7}' {
+                        break;
+                    }
+                    if n == '\u{1b}' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            _ => {
+                // 其它两字符转义序列：ESC + 1 个字符
+                chars.next();
+            }
         }
-        out.push(ch);
     }
     out
 }
@@ -136,7 +160,18 @@ fn char_width(ch: char) -> usize {
     if c == 0 {
         return 0;
     }
-    if (0x0300..=0x036F).contains(&c) || (0xFE00..=0xFE0F).contains(&c) {
+    if (0x0300..=0x036F).contains(&c)
+        || (0xFE00..=0xFE0F).contains(&c)
+        || (0xFE20..=0xFE2F).contains(&c)
+        || (0x1AB0..=0x1AFF).contains(&c)
+        // 零宽字符（ZWSP/ZWNJ/ZWJ/LRM/RLM/WJ/BOM）：不占显示列
+        || (0x200B..=0x200F).contains(&c)
+        || (0x2060..=0x2064).contains(&c)
+        || c == 0xFEFF
+    {
+        return 0;
+    }
+    if c == 0x2028 || c == 0x2029 {
         return 0;
     }
     let wide = matches!(c,
@@ -200,5 +235,19 @@ mod tests {
         assert_eq!(s.pad_left("7", 3), "  7");
         assert_eq!(s.trunc("abcdef", 4), "abc…");
         assert_eq!(s.trunc("体检报告", 5), "体检…");
+    }
+}
+
+#[cfg(test)]
+mod style_extra_tests {
+    use super::*;
+
+    #[test]
+    fn strips_osc_and_csi_and_zero_width() {
+        let s = "\u{1b}]0;title\u{7}abc\u{1b}[31mred\u{1b}[0m\u{200b}";
+        assert_eq!(Style::width(s), 6);
+        assert_eq!(strip_ansi(s), "abcred\u{200b}");
+        assert_eq!(Style::width("a\u{200b}b"), 2);
+        assert_eq!(Style::width("🙂"), 2);
     }
 }
