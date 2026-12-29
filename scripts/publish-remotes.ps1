@@ -98,10 +98,16 @@ function Get-ReleaseNotes([string]$ver) {
 }
 
 function Invoke-GiteaGet([string]$url, $headers) {
+    # 只有 HTTP 404 当作「不存在」返回 $null；401/403/500/断网一律 throw。
     $prev = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
+    $ErrorActionPreference = "Stop"
     try {
         return Invoke-RestMethod -Uri $url -Headers $headers -Method Get
+    } catch {
+        $status = $null
+        try { $status = [int]$_.Exception.Response.StatusCode } catch {}
+        if ($status -eq 404) { return $null }
+        throw ("Gitea GET " + $url + " failed (HTTP " + $status + "): " + $_.Exception.Message)
     } finally {
         $ErrorActionPreference = $prev
     }
@@ -109,26 +115,40 @@ function Invoke-GiteaGet([string]$url, $headers) {
 
 function Post-GiteaAsset([string]$filePath, [string]$assetName, [string]$url, [string]$authB64) {
     Add-Type -AssemblyName System.Net.Http
-    $client = [System.Net.Http.HttpClient]::new()
-    $fs = $null
-    try {
-        $client.Timeout = [TimeSpan]::FromMinutes(60)
-        $client.DefaultRequestHeaders.Authorization =
-            [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Basic", $authB64)
-        $multipart = [System.Net.Http.MultipartFormDataContent]::new()
-        $fs = [System.IO.File]::OpenRead($filePath)
-        $fileContent = [System.Net.Http.StreamContent]::new($fs)
-        $fileContent.Headers.ContentType =
-            [System.Net.Http.Headers.MediaTypeHeaderValue]::new("application/octet-stream")
-        $multipart.Add($fileContent, "attachment", $assetName)
-        $resp = $client.PostAsync($url, $multipart).GetAwaiter().GetResult()
-        $code = [int]$resp.StatusCode
-        $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-        return @{ code = $code; text = $text }
-    } finally {
-        if ($null -ne $fs) { $fs.Dispose() }
-        $client.Dispose()
+    $last = @{ code = 0; text = "not attempted" }
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $client = [System.Net.Http.HttpClient]::new()
+        $fs = $null
+        $multipart = $null
+        try {
+            $client.Timeout = [TimeSpan]::FromMinutes(60)
+            $client.DefaultRequestHeaders.Authorization =
+                [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Basic", $authB64)
+            $multipart = [System.Net.Http.MultipartFormDataContent]::new()
+            $fs = [System.IO.File]::OpenRead($filePath)
+            $fileContent = [System.Net.Http.StreamContent]::new($fs)
+            $fileContent.Headers.ContentType =
+                [System.Net.Http.Headers.MediaTypeHeaderValue]::new("application/octet-stream")
+            $multipart.Add($fileContent, "attachment", $assetName)
+            $resp = $client.PostAsync($url, $multipart).GetAwaiter().GetResult()
+            $code = [int]$resp.StatusCode
+            $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $last = @{ code = $code; text = $text }
+            if ($code -ge 200 -and $code -lt 300) { return $last }
+        } catch {
+            $last = @{ code = 0; text = $_.Exception.Message }
+        } finally {
+            if ($null -ne $multipart) { $multipart.Dispose() }
+            if ($null -ne $fs) { $fs.Dispose() }
+            $client.Dispose()
+        }
+        if ($attempt -lt 3) {
+            $wait = [int][math]::Pow(2, $attempt)
+            Write-Host ("  upload attempt " + $attempt + " failed (HTTP " + $last.code + "); retry in " + $wait + "s") -ForegroundColor Yellow
+            Start-Sleep -Seconds $wait
+        }
     }
+    return $last
 }
 
 # ---------------------------------------------------------------- 0. inputs
@@ -202,22 +222,21 @@ if ($WithGiteaRelease) {
         $rawAssets = Invoke-RestMethod -Uri ($api + "/releases/" + $relId + "/assets") -Headers $headers
         $assetList = @()
         foreach ($a in $rawAssets) { $assetList += $a }
+        $expected = @{}
         foreach ($fname in $assetNames) {
+            # 逐项先删旧再传新：中途失败时其余旧资产仍在（不提前删光）。
             foreach ($a in $assetList) {
                 if ($a.name -eq $fname) {
                     Invoke-RestMethod -Uri ($api + "/releases/" + $relId + "/assets/" + $a.id) -Method Delete -Headers $headers | Out-Null
                     Write-Host ("  deleted old asset " + $fname)
                 }
             }
-        }
-
-        $expected = @{}
-        foreach ($fname in $assetNames) {
             $full = (Resolve-Path ("dist/" + $fname)).Path
             $want = [int64](Get-Item $full).Length
             $expected[$fname] = $want
             Write-Host ("  uploading " + $fname + " (" + $want + " B) ...")
-            $up = Post-GiteaAsset $full $fname ($api + "/releases/" + $relId + "/assets?name=" + $fname) $authB64
+            $enc = [uri]::EscapeDataString($fname)
+            $up = Post-GiteaAsset $full $fname ($api + "/releases/" + $relId + "/assets?name=" + $enc) $authB64
             Ensure ($up.code -ge 200 -and $up.code -lt 300) ("upload " + $fname + " failed: HTTP " + $up.code + " " + $up.text)
         }
 
@@ -250,6 +269,17 @@ if (-not $SkipGithub) {
 # --------------------------------------------------------- 4. verify both
 Step ("[4/4] verify origin/main == github/main and tags agree") {
     $oMain = ((git ls-remote origin refs/heads/main) -join " ").Trim()
+    if ($SkipGithub) {
+        # -SkipGithub：只核对 origin/main 与本地 HEAD + origin 上的 tag（不碰 github 远端）。
+        Ensure ($oMain) "ls-remote returned nothing for origin main"
+        $oShaOnly = ($oMain -split "\s+")[0]
+        $localShaOnly = ((git rev-parse main) -join "").Trim()
+        Write-Host ("  origin/main " + $oShaOnly + " (SkipGithub: github NOT compared)")
+        Ensure ($oShaOnly -eq $localShaOnly) ("origin/main " + $oShaOnly + " != local main " + $localShaOnly)
+        $oTagsOnly = @((git ls-remote --tags origin) | Where-Object { $_ -match "\srefs/tags/" })
+        Ensure ($oTagsOnly.Count -gt 0) "no tags found on origin"
+        Write-Host ("  origin tags: " + $oTagsOnly.Count + " refs (SkipGithub)")
+    } else {
     $gMain = ((git ls-remote github refs/heads/main) -join " ").Trim()
     Ensure ($oMain -and $gMain) "ls-remote returned nothing for main"
     $oSha = ($oMain -split "\s+")[0]
@@ -268,6 +298,7 @@ Step ("[4/4] verify origin/main == github/main and tags agree") {
         Ensure ($oTags[$i] -eq $gTags[$i]) ("tag mismatch: origin [" + $oTags[$i] + "] vs github [" + $gTags[$i] + "]")
     }
     Write-Host ("  tags agree: " + $oTags.Count + " refs on both remotes")
+    }
 }
 Write-Host ""
 Write-Host ("DONE: " + $tag + " is on 550D Gitea (origin) and GitHub (github), main + tags verified.") -ForegroundColor Green

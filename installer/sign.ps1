@@ -37,6 +37,7 @@ if (-not $Files) {
   $Files = @(
     (Get-ChildItem (Join-Path $root 'dist') -Filter 'reticle-setup-*.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     (Join-Path $root 'dist\reticle.exe')
+    (Join-Path $root 'dist\reticle-gui.exe')
   ) | Where-Object { $_ -and (Test-Path $_) }
 }
 if (-not $Files) { throw 'nothing to sign (build the installer first: installer\build.ps1)' }

@@ -2978,6 +2978,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "clap",
+ "embed-resource",
  "getrandom 0.3.4",
  "jsonschema",
  "reticle-api",
@@ -3018,6 +3019,7 @@ version = "0.8.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "getrandom 0.3.4",
  "reticle-core",
  "serde",
  "serde_json",

@@ -27,8 +27,9 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
   （去 BOM、去末尾单换行；`@@text` 表示字面量 `@text`）。
 - **CLI 精密终端**：`--json` / 非 TTY / `NO_COLOR` 严格 0 ANSI；TTY（或 `RETICLE_FORCE_COLOR=1`）下
   `doctor` / `space list` / `tabs` / `network` / `flow` 使用琥珀/翡翠/朱砂语义色与对齐表格。
-- **GUI 3.0**：`reticle-gui` / `reticle gui` 顶栏「接管中（Pause Agent）」会在 `spaces/<space>.paused` 落标记，agent 的页面动作挂起等待交还；
+- **GUI 3.0**：`reticle-gui` / `reticle gui` 顶栏「人工接管」/「交还 Agent」会在 `spaces/<space>.paused` 落标记，agent 的页面动作挂起等待交还；
   支持切 Space、滚轮/右键/快捷键、双主题（Dark · Optical Ink / Light · Studio Paper）、事件流、Aim 元素检视卡与双环准星。
+  本地服务（0.9.0 起）每会话随机 token：`GET /` 内联下发，`/api/*` 与 `/ws` 需 `X-Reticle-Token`（或 cookie）；Host/Origin 严格白名单，跨站 403。
 
 ## 接管用户已经在运行的浏览器（attach）
 

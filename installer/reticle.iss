@@ -32,7 +32,9 @@ OutputBaseFilename=reticle-setup-{#AppVersion}-lite
 OutputBaseFilename=reticle-setup-{#AppVersion}
 #endif
 SetupIconFile=..\crates\reticle-gui\icon.ico
-UninstallDisplayIcon={app}\{#AppExeName}
+UninstallDisplayIcon={app}\reticle-gui.exe
+eticle-gui.exe
+eticle-gui.exe
 UninstallDisplayName={#AppName} {#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
@@ -41,6 +43,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\LICENSE
 ChangesEnvironment=yes
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -63,7 +67,7 @@ Source: "..\dist\stage\reticle-win-x64\*"; DestDir: "{app}"; Flags: ignoreversio
 #endif
 
 [Registry]
-Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath('{app}')
+; PATH is added/removed in [Code] below (exact ';' segment match: no leading ';' and never ';;').
 #ifndef LITE
 Root: HKCU; Subkey: "Environment"; ValueType: string; ValueName: "RETICLE_KERNEL"; ValueData: "{app}\kernel\chrome.exe"; Flags: uninsdeletevalue
 #endif
@@ -96,24 +100,81 @@ begin
   Result := Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') = 0;
 end;
 
-procedure RemoveFromPath(Param: string);
+procedure AddToPath(Param: string);
 var
   OrigPath, NewPath: string;
 begin
   if not RegQueryStringValue(HKCU, 'Environment', 'Path', OrigPath) then
+    OrigPath := '';
+  if Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') > 0 then
     Exit;
-  if Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') = 0 then
-    Exit;
-  NewPath := OrigPath;
-  StringChangeEx(NewPath, ';' + Param, '', True);
-  StringChangeEx(NewPath, Param + ';', '', True);
-  if Uppercase(NewPath) = Uppercase(Param) then
-    NewPath := '';
+  if OrigPath = '' then
+    NewPath := Param
+  else
+    NewPath := OrigPath + ';' + Param;
   RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath);
+end;
+
+procedure RemoveFromPath(Param: string);
+var
+  OrigPath, NewPath, Seg: string;
+  I: Integer;
+begin
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', OrigPath) then
+    Exit;
+  // Exact ';' boundary match: rewrite segment by segment, never touch 'reticle-dev' etc.
+  NewPath := '';
+  while OrigPath <> '' do
+  begin
+    I := Pos(';', OrigPath);
+    if I > 0 then
+    begin
+      Seg := Copy(OrigPath, 1, I - 1);
+      OrigPath := Copy(OrigPath, I + 1, Length(OrigPath));
+    end
+    else
+    begin
+      Seg := OrigPath;
+      OrigPath := '';
+    end;
+    if (Seg <> '') and (CompareText(Seg, Param) <> 0) then
+    begin
+      if NewPath = '' then
+        NewPath := Seg
+      else
+        NewPath := NewPath + ';' + Seg;
+    end;
+  end;
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath);
+end;
+
+function IsRunningExe(const ExeName: string): Boolean;
+var
+  Code: Integer;
+begin
+  Exec('cmd.exe', '/c tasklist /FI "IMAGENAME eq ' + ExeName + '" /NH | find /I "' + ExeName + '" >nul', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := Code = 0;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if WizardIsTaskSelected('addtopath') then
+      AddToPath(ExpandConstant('{app}'));
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    if IsRunningExe('reticle-gui.exe') or IsRunningExe('reticle.exe') then
+    begin
+      if MsgBox('reticle is still running (reticle.exe / reticle-gui.exe). Close it first, then continue.', mbConfirmation, MB_OKCANCEL) = IDCANCEL then
+        Abort;
+    end;
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     RemoveFromPath(ExpandConstant('{app}'));

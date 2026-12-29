@@ -96,7 +96,12 @@ def load(fn):
     except Exception:
         return {}
 snap, raw = load("snap.json"), load("raw.json")
-obs = load("obs.json").get("observe") or {}
+root = load("obs.json")
+obs = root.get("observe") if isinstance(root.get("observe"), dict) else {}
+net_failed = len(((obs.get("net") or {}).get("failed")) or [])
+console_list = obs.get("console") or []
+console_errors = sum(1 for c in console_list if isinstance(c, dict) and str(c.get("level", "")).lower() == "error")
+page_errors = len(obs.get("page_errors") or [])
 chars = len(snap.get("text") or "")
 raw_chars = len(raw.get("text") or "")
 reduction = round(max(0.0, 100.0 * (raw_chars - chars) / raw_chars), 1) if raw_chars else 0.0
@@ -105,9 +110,9 @@ print(json.dumps({
     "open_ms": open_ms, "snap_ms": snap_ms, "scroll_ms": scroll_ms,
     "nodes": snap.get("count", 0), "chars": chars,
     "reduction": reduction,
-    "net_failed": obs.get("network_failed", 0),
-    "console_errors": obs.get("console_errors", 0),
-    "page_errors": obs.get("page_errors", 0),
+    "net_failed": net_failed,
+    "console_errors": console_errors,
+    "page_errors": page_errors,
     "title": (snap.get("url") and "") or "",
 }))
 PY

@@ -154,7 +154,7 @@
   <div class="wrap topbar">
     <a class="brand" href="#top" aria-label="reticle home">
       <svg width="22" height="22" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="4.5" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="#C9C7C0" stroke-width="2.4" opacity=".55"/><circle cx="48" cy="48" r="3.6" fill="#D7A052"/></svg>
-      <b>reticle</b><span class="ver">v0.8</span>
+      <b>reticle</b><span class="ver">v0.9</span>
     </a>
     <nav class="main">
       <a href="#gui">GUI 3.0</a>
@@ -180,7 +180,7 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <div class="eyebrow">RETICLE · v0.8 CRAFT &amp; PRECISION</div>
+        <div class="eyebrow">RETICLE · v0.9 ROCK-SOLID &amp; TOKEN-SHARP</div>
         <h1>The browser<br>an agent can <em>aim</em>.</h1>
         <p class="sub">Real Chrome / Edge over CDP. A compact, stable snapshot with <code>ref</code> targets. Invisible to the page, gated for dangerous clicks, isolated per Space.</p>
         <div class="install">
@@ -193,7 +193,7 @@
         <div class="kpi"><b>0.1 ms</b><span>MCP POOL p50</span></div>
         <div class="kpi"><b>0</b><span>MAIN-WORLD LEAK</span></div>
         <div class="kpi"><b>58/58</b><span>ANTI-BOT CHECKS</span></div>
-        <div class="kpi"><b>17</b><span>GATE SUITES</span></div>
+        <div class="kpi"><b>18</b><span>GATE SUITES</span></div>
       </div>
     </div>
   </section>
@@ -204,7 +204,7 @@
       
       <div class="gui-grid" style="margin-top: 20px;">
         <div class="cmp-caps"><span>DARK · OPTICAL INK</span><span>LIGHT · STUDIO PAPER</span></div>
-        <div class="compare" id="compare" role="slider" tabindex="0" aria-label="Compare dark and light GUI" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+        <div class="compare" id="compare" role="img" aria-label="Dark and light GUI comparison">
           <img id="cmp-dark" src="assets/screenshots/gui-dark-1440.png" alt="reticle GUI 3.0 in the Dark · Optical Ink theme">
           <img class="lite" id="cmp-light" src="assets/screenshots/gui-light-1440.png" alt="reticle GUI 3.0 in the Light · Studio Paper theme">
           <div class="bar" id="cmp-bar"></div>
@@ -214,7 +214,7 @@
           <input class="range" type="range" id="cmp-range" min="0" max="100" value="50" aria-label="Split position">
           <p class="side-note"><b>Aim mode.</b> Hover to inspect; click to pin the element card with tag, size and selector.</p>
           <p class="side-note"><b>Take over.</b> Pause the agent from the top bar; every queued action waits until you hand back.</p>
-          <p class="side-note"><b>Event stream.</b> ERR / NET / CON / ACT filters, per-tab counts, and a live 10-second rate.</p>
+          <p class="side-note"><b>Event stream.</b> ERR / NET / CON / ACT filters, live counts, and a 10-second frame rate.</p>
         </div>
       </div>
     </div>
@@ -228,7 +228,7 @@
         <button class="on" data-tab="snap" role="tab" aria-selected="true">Snapshot (−31%)</button>
         <button data-tab="flow" role="tab" aria-selected="false">Flow 2.0</button>
         <button data-tab="attach" role="tab" aria-selected="false">Attach &amp; Spaces</button>
-        <button data-tab="mcp" role="tab" aria-selected="false">MCP 24 Tools</button>
+        <button data-tab="mcp" role="tab" aria-selected="false">MCP 25 Tools</button>
       </div>
       <div class="panels">
         <div class="panel on" id="panel-snap" role="tabpanel">
@@ -239,6 +239,8 @@
               <li><code>--diff</code> · only changed nodes</li>
               <li><code>--scope viewport</code> · token-tight reads</li>
               <li><code>--raw-clickable</code> · byte-exact v0.4.0 golden</li>
+              <li><code>-i / --interactive</code> · interactive nodes only — <b>−92% chars</b> on dense pages</li>
+              <li><code>read</code> · clean Markdown · <code>screenshot --annotate</code> · optical @ref marks drawn in Rust</li>
             </ul>
           </div>
           <div class="codeblock"><div class="cap">SNAPSHOT · −31% TOKENS</div><pre>$ reticle --space work snapshot --scope viewport
@@ -266,7 +268,7 @@ button "Pay now"       [ref=1002]</pre></div>
             <img class="shot" src="assets/screenshots/flow-report-1440.png" alt="Flow 2.0 HTML report with PASS and FAIL steps">
           </div>
         </div>
-        <div class="panel" id="panel-attach">
+        <div class="panel" id="panel-attach" role="tabpanel">
           <div>
             <h3>Your browser. Your logins.</h3>
             <p><code>reticle connect</code> attaches to a Chrome you are already signed into — and never kills it. Each Space is its own kernel process, profile and debug port; idle Spaces are reaped automatically.</p>
@@ -285,20 +287,21 @@ NAME      MODE    PID    PORT TABS  UPTIME
 work      owned  41234  18101    2    1h02m
 default   cdp        -  9222     1       -</pre></div>
         </div>
-        <div class="panel" id="panel-mcp">
+        <div class="panel" id="panel-mcp" role="tabpanel">
           <div>
-            <h3>24 tools by default.</h3>
-            <p>MCP 2026-07-28 over stdio or Streamable HTTP, with MRTR approval for dangerous actions. Tiers keep the surface honest: classic 20, default 24, attach 25.</p>
+            <h3>25 tools by default.</h3>
+            <p>MCP 2026-07-28 over stdio or Streamable HTTP, with MRTR approval for dangerous actions. Tiers keep the surface honest: classic 20, default 25, attach 26.</p>
             <ul>
               <li><code>--tools core</code> · classic 20</li>
-              <li><code>--allow-attach</code> · adds <code>connect</code> (25)</li>
+              <li><code>--allow-attach</code> · adds <code>connect</code> (26)</li>
               <li><code>--http --port 8788 --token</code></li>
             </ul>
           </div>
-          <div class="codeblock"><div class="cap">MCP · DEFAULT 24</div><pre>open snapshot click type press scroll
+          <div class="codeblock"><div class="cap">MCP · DEFAULT 25</div><pre>open snapshot click type press scroll
 wait_for screenshot evaluate tabs spaces cdp_raw
 hover dblclick drag select upload dialog
-fetch script tab observe_query webmcp highlight</pre></div>
+fetch script tab observe_query webmcp highlight
+read</pre></div>
         </div>
       </div>
     </div>
@@ -312,7 +315,7 @@ fetch script tab observe_query webmcp highlight</pre></div>
         <figure class="poster-card" data-full="assets/posters/poster-1-hero.png"><img src="assets/posters/web/poster-1-hero.jpg" alt="Poster 1 — hero"><span>01 · HERO</span></figure>
         <figure class="poster-card" data-full="assets/posters/poster-2-isolated-world.png"><img src="assets/posters/web/poster-2-isolated-world.jpg" alt="Poster 2 — isolated world"><span>02 · ISOLATED WORLD</span></figure>
         <figure class="poster-card" data-full="assets/posters/poster-3-attach.png"><img src="assets/posters/web/poster-3-attach.jpg" alt="Poster 3 — attach"><span>03 · ATTACH</span></figure>
-        <figure class="poster-card" data-full="assets/posters/poster-4-mcp.png"><img src="assets/posters/web/poster-4-mcp.jpg" alt="Poster 4 — MCP 24 tools"><span>04 · MCP 24</span></figure>
+        <figure class="poster-card" data-full="assets/posters/poster-4-mcp.png"><img src="assets/posters/web/poster-4-mcp.jpg" alt="Poster 4 — MCP tools"><span>04 · MCP 25</span></figure>
         <figure class="poster-card" data-full="assets/posters/poster-5-flow-gui.png"><img src="assets/posters/web/poster-5-flow-gui.jpg" alt="Poster 5 — Flow 2.0 and GUI 3.0"><span>05 · FLOW + GUI</span></figure>
       </div>
     </div>
@@ -333,10 +336,10 @@ fetch script tab observe_query webmcp highlight</pre></div>
         <button id="copy-btn-2" aria-label="Copy install command">COPY</button>
       </div>
       <div class="docs">
-        <a href="protocol.md">protocol</a>
-        <a href="DESIGN.md">design</a>
-        <a href="ROADMAP.md">roadmap</a>
-        <a href="MAINTENANCE.md">maintenance</a>
+        <a href="https://github.com/yudian0707-bot/reticle/blob/main/docs/protocol.md">protocol</a>
+        <a href="https://github.com/yudian0707-bot/reticle/blob/main/docs/DESIGN.md">design</a>
+        <a href="https://github.com/yudian0707-bot/reticle/blob/main/docs/ROADMAP.md">roadmap</a>
+        <a href="https://github.com/yudian0707-bot/reticle/blob/main/docs/MAINTENANCE.md">maintenance</a>
         <a href="https://github.com/yudian0707-bot/reticle/blob/main/CHANGELOG.md">changelog</a>
         <a href="https://github.com/yudian0707-bot/reticle">github</a>
       </div>
@@ -346,12 +349,12 @@ fetch script tab observe_query webmcp highlight</pre></div>
 
 <footer>
   <div class="wrap">
-    <span>reticle v0.8 · Craft &amp; Precision · MIT</span>
+    <span>reticle v0.9 · Rock-Solid &amp; Token-Sharp · MIT</span>
     <span>Bundled Chromium kernel is BSD-3-Clause (Chromium Authors).</span>
   </div>
 </footer>
 
-<dialog id="lb"><img id="lb-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="Poster full size"><form method="dialog"><button>CLOSE</button></form></dialog>
+<dialog id="lb"><img id="lb-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="Poster full size"><form method="dialog"><button type="button" id="lb-copy">COPY ALT</button> <button>CLOSE</button></form></dialog>
 <script>
 (function () {
   var root = document.documentElement;
@@ -371,13 +374,33 @@ fetch script tab observe_query webmcp highlight</pre></div>
   function copyTo(btnEl) {
     var cmd = document.getElementById('install-cmd');
     var text = cmd ? (cmd.getAttribute('data-copy') || cmd.textContent) : '';
-    var done = function () {
-      btnEl.textContent = 'COPIED'; btnEl.classList.add('copied');
-      setTimeout(function () { btnEl.textContent = 'COPY'; btnEl.classList.remove('copied'); }, 1600);
+    var flash = function (label, ok) {
+      btnEl.textContent = label;
+      btnEl.classList.add(ok ? 'copied' : 'failed');
+      setTimeout(function () { btnEl.textContent = 'COPY'; btnEl.classList.remove('copied', 'failed'); }, 1600);
+    };
+    var legacy = function () {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      return ok;
+    };
+    var finish = function () {
+      if (legacy()) { flash('COPIED', true); } else { flash('COPY FAILED', false); }
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, done);
-    } else { done(); }
+      navigator.clipboard.writeText(text).then(function () { flash('COPIED', true); }, finish);
+    } else {
+      finish();
+    }
   }
   var b1 = document.getElementById('copy-btn'); if (b1) b1.addEventListener('click', function () { copyTo(b1); });
   var b2 = document.getElementById('copy-btn-2'); if (b2) b2.addEventListener('click', function () { copyTo(b2); });
@@ -420,6 +443,26 @@ fetch script tab observe_query webmcp highlight</pre></div>
   }
 
   var tabs = Array.prototype.slice.call(document.querySelectorAll('.tabs button'));
+  // ARIA: tab id / aria-controls for the 4 panels + arrow-key focus navigation inside the tablist.
+  tabs.forEach(function (tb) {
+    var panelId = 'panel-' + tb.dataset.tab;
+    tb.id = 'tab-' + tb.dataset.tab;
+    tb.setAttribute('aria-controls', panelId);
+    var pnl = document.getElementById(panelId);
+    if (pnl) { pnl.setAttribute('role', 'tabpanel'); pnl.setAttribute('aria-labelledby', tb.id); }
+  });
+  var tablist = document.querySelector('.tabs');
+  if (tablist) tablist.addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    var idx = tabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    var next = e.key === 'ArrowRight' ? (idx + 1) % tabs.length
+      : e.key === 'ArrowLeft' ? (idx - 1 + tabs.length) % tabs.length
+      : (e.key === 'Home' ? 0 : tabs.length - 1);
+    tabs[next].focus();
+    tabs[next].click();
+  });
   tabs.forEach(function (tb) {
     tb.addEventListener('click', function () {
       tabs.forEach(function (x) {
@@ -434,13 +477,34 @@ fetch script tab observe_query webmcp highlight</pre></div>
 
   var lb = document.getElementById('lb');
   var lbImg = document.getElementById('lb-img');
+  var openLb = function (card) {
+    if (!lb || !lbImg) return;
+    lbImg.src = card.getAttribute('data-full');
+    var img = card.querySelector('img');
+    lbImg.alt = (img && img.alt) ? img.alt : 'Poster full size';
+    if (lb.showModal) lb.showModal();
+  };
   Array.prototype.forEach.call(document.querySelectorAll('.poster-card'), function (card) {
-    card.addEventListener('click', function () {
-      if (!lb || !lbImg) return;
-      lbImg.src = card.getAttribute('data-full');
-      if (lb.showModal) lb.showModal();
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('role', 'button');
+    card.addEventListener('click', function () { openLb(card); });
+    card.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLb(card); }
     });
   });
+  if (lb) {
+    lb.addEventListener('click', function (e) { if (e.target === lb) lb.close(); });
+    var lbCopy = document.getElementById('lb-copy');
+    if (lbCopy) lbCopy.addEventListener('click', function () {
+      var text = (lbImg && lbImg.alt) ? lbImg.alt : '';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          lbCopy.textContent = 'COPIED';
+          setTimeout(function () { lbCopy.textContent = 'COPY ALT'; }, 1400);
+        }, function () {});
+      }
+    });
+  }
 })();
 </script>
 </body>

@@ -148,24 +148,61 @@ impl Canvas {
         let t = t.max(1);
         self.fill_rect(x, y, w, t, rgb, a);
         self.fill_rect(x, y + h - t, w, t, rgb, a);
-        self.fill_rect(x, y, t, h, rgb, a);
-        self.fill_rect(x + w - t, y, t, h, rgb, a);
+        // 左右竖边避开上下边已画的四角，避免半透明描边在角上叠两次发亮
+        let inner_h = (h - 2 * t).max(0);
+        if inner_h > 0 {
+            self.fill_rect(x, y + t, t, inner_h, rgb, a);
+            self.fill_rect(x + w - t, y + t, t, inner_h, rgb, a);
+        }
     }
 }
 
-/// 5×7 等宽点阵字（只含 `@` 与数字：编号胶囊用）。
-const GLYPHS: [[u8; 7]; 11] = [
-    [14, 17, 23, 21, 23, 16, 14], // @
-    [14, 17, 19, 21, 25, 17, 14], // 0
-    [4, 12, 4, 4, 4, 4, 14],      // 1
-    [14, 17, 1, 2, 4, 8, 31],     // 2
-    [30, 1, 1, 14, 1, 1, 30],     // 3
-    [2, 6, 10, 18, 31, 2, 2],     // 4
-    [31, 16, 30, 1, 1, 17, 14],   // 5
-    [6, 8, 16, 30, 17, 17, 14],   // 6
-    [31, 1, 2, 4, 8, 8, 8],       // 7
-    [14, 17, 17, 14, 17, 17, 14], // 8
-    [14, 17, 17, 15, 1, 2, 12],   // 9
+/// 7×9 细笔画等宽点阵字（`@` 与 0–9；按 dpr 1×/2×/3× 渲染，1× 屏是 1px 细线）。
+const GLYPHS: [&[&str]; 11] = [
+    &[
+        "..###..", ".#...#.", "#.#.##.", "#.#..#.", "#.#..#.", "#.####.", "#......", ".#...#.",
+        "..###..",
+    ],
+    &[
+        "..###..", ".#...#.", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", ".#...#.",
+        "..###..",
+    ],
+    &[
+        "...#...", "..##...", ".#.#...", "...#...", "...#...", "...#...", "...#...", "...#...",
+        "..###..",
+    ],
+    &[
+        "..###..", ".#...#.", "#.....#", "......#", ".....#.", "....#..", "...#...", "..#....",
+        "#######",
+    ],
+    &[
+        "..###..", ".#...#.", "......#", ".....#.", "...###.", ".....#.", "......#", ".#...#.",
+        "..###..",
+    ],
+    &[
+        ".....#.", "....##.", "...#.#.", "..#..#.", ".#...#.", "#.....#", "#######", ".....#.",
+        ".....#.",
+    ],
+    &[
+        "#######", "#......", "#......", "######.", "......#", "......#", "......#", "#.....#",
+        ".#####.",
+    ],
+    &[
+        "..###..", ".#...#.", "#......", "#......", "######.", "#.....#", "#.....#", "#.....#",
+        ".#####.",
+    ],
+    &[
+        "#######", "......#", ".....#.", "....#..", "...#...", "...#...", "..#....", "..#....",
+        "..#....",
+    ],
+    &[
+        "..###..", ".#...#.", "#.....#", ".#...#.", "..###..", ".#...#.", "#.....#", ".#...#.",
+        "..###..",
+    ],
+    &[
+        ".#####.", "#.....#", "#.....#", "#.....#", ".######", "......#", "......#", ".#...#.",
+        "..###..",
+    ],
 ];
 
 fn glyph_index(ch: char) -> Option<usize> {
@@ -176,19 +213,19 @@ fn glyph_index(ch: char) -> Option<usize> {
     }
 }
 
-/// 返回 (像素宽, 像素高)。`scale` = 每个点阵像素放大的边长。
+/// 返回 (像素宽, 像素高)。`scale` = dpr（1/2/3）。
 fn text_size(text: &str, scale: i64) -> (i64, i64) {
     let n = text.chars().count() as i64;
-    (n * 6 * scale - scale, 7 * scale)
+    (n * 8 * scale - scale, 9 * scale)
 }
 
 fn draw_text(c: &mut Canvas, text: &str, x: i64, y: i64, scale: i64, rgb: [u8; 3]) {
     let mut cx = x;
     for ch in text.chars() {
         if let Some(gi) = glyph_index(ch) {
-            for (row, bits) in GLYPHS[gi].iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (1 << (4 - col)) != 0 {
+            for (row, line) in GLYPHS[gi].iter().enumerate() {
+                for (col, byte) in line.bytes().enumerate() {
+                    if byte == b'#' {
                         c.fill_rect(
                             cx + col as i64 * scale,
                             y + row as i64 * scale,
@@ -201,7 +238,7 @@ fn draw_text(c: &mut Canvas, text: &str, x: i64, y: i64, scale: i64, rgb: [u8; 3
                 }
             }
         }
-        cx += 6 * scale;
+        cx += 8 * scale;
     }
 }
 
@@ -216,44 +253,62 @@ pub fn annotate_png(bytes: &[u8], input: &AnnotateInput) -> Result<Vec<u8>> {
     let vh = if input.vh > 0.0 { input.vh } else { c.h as f64 };
     let sx = c.w as f64 / vw;
     let sy = c.h as f64 / vh;
-    let scale: i64 = if c.w >= 1200 { 3 } else { 1 };
-    let border: i64 = if c.w >= 1200 { 2 } else { 1 };
+    // dpr 跟着「实际像素 / CSS 像素」走：1× 屏是 1px 细线 + 1px 字模，不再按图宽硬放大。
+    let dpr: i64 = sx.round().clamp(1.0, 3.0) as i64;
+    let gap = 2 * dpr;
+    let (max_x, max_y) = ((c.w as i64 - 1).max(1), (c.h as i64 - 1).max(1));
     let mut placed: Vec<(i64, i64, i64, i64)> = Vec::new();
     for a in &input.items {
         let x = (a.x * sx).round() as i64;
         let y = (a.y * sy).round() as i64;
         let w = (a.w * sx).round().max(2.0) as i64;
         let h = (a.h * sy).round().max(2.0) as i64;
-        c.fill_rect(x, y, w, h, AMBER, 0.07);
-        c.stroke_rect(x, y, w, h, border, AMBER, 0.95);
+        // 琥珀框外加一圈黑曜石对比外描边：实心琥珀/亮色按钮上也不融底。
+        c.stroke_rect(x - dpr, y - dpr, w + 2 * dpr, h + 2 * dpr, dpr, INK, 0.72);
+        c.fill_rect(x, y, w, h, AMBER, 0.06);
+        c.stroke_rect(x, y, w, h, dpr, AMBER, 0.95);
         let label = format!("@{}", a.r#ref);
-        let (tw, th) = text_size(&label, scale);
-        let pad_x = 3 * scale;
-        let pad_y = 2 * scale;
+        let (tw, th) = text_size(&label, dpr);
+        let pad_x = 4 * dpr;
+        let pad_y = 3 * dpr;
         let bw = tw + pad_x * 2;
         let bh = th + pad_y * 2;
-        let mut bx = x.clamp(1, (c.w as i64 - bw - 1).max(1));
-        let mut by = y - bh - 3;
-        if by < 1 {
-            by = (y + 3).min((c.h as i64 - bh - 1).max(1));
+        // 候选位：顶左外 → 底左外 → 顶右外 → 水平错位，优先不压目标文字。
+        let mut cands: Vec<(i64, i64)> = vec![
+            (x, y - bh - gap),
+            (x, y + h + gap),
+            (x + w - bw, y - bh - gap),
+            (x + w - bw, y + h + gap),
+        ];
+        for k in 1..=4 {
+            let dx = k * (bw + gap + 2);
+            cands.push((x + dx, y - bh - gap));
+            cands.push((x - dx, y - bh - gap));
+            cands.push((x + dx, y + h + gap));
+            cands.push((x - dx, y + h + gap));
         }
-        for _ in 0..6 {
+        let mut chosen: Option<(i64, i64)> = None;
+        for (cx, cy) in &cands {
+            if *cy < 1 || *cy + bh > max_y || *cx < 1 || *cx + bw > max_x {
+                continue;
+            }
             let clash = placed
                 .iter()
-                .any(|p| bx < p.0 + p.2 && bx + bw > p.0 && by < p.1 + p.3 && by + bh > p.1);
+                .any(|p| *cx < p.0 + p.2 && *cx + bw > p.0 && *cy < p.1 + p.3 && *cy + bh > p.1);
             if !clash {
+                chosen = Some((*cx, *cy));
                 break;
             }
-            let next_below = by + bh + 2;
-            if next_below + bh < c.h as i64 {
-                by = next_below;
-            } else {
-                bx = (bx - bw / 2 - 4).max(1);
-            }
         }
+        let (bx, by) = chosen.unwrap_or_else(|| {
+            (
+                x.clamp(1, (max_x - bw).max(1)),
+                (y - bh - gap).clamp(1, (max_y - bh).max(1)),
+            )
+        });
         c.fill_rect(bx, by, bw, bh, INK, 0.96);
-        c.stroke_rect(bx, by, bw, bh, 1, AMBER, 1.0);
-        draw_text(&mut c, &label, bx + pad_x, by + pad_y, scale, BONE);
+        c.stroke_rect(bx, by, bw, bh, dpr, AMBER, 1.0);
+        draw_text(&mut c, &label, bx + pad_x, by + pad_y, dpr, BONE);
         placed.push((bx, by, bw, bh));
     }
     encode_png(&c)

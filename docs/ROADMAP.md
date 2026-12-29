@@ -152,3 +152,10 @@
 - **本文件 = 升级（做什么、什么时候做、怎么算做完）**；
 - `docs/MAINTENANCE.md` = 维护与维修（每天/每月/每季度查什么、坏了怎么修）。
 - 日检只读：发现需要升级/维修的，写进 `state.json.pending_actions`，按本文件排期；不在巡检里改代码。
+
+## 7. 0.9.0 —— Rock-Solid & Token-Sharp（三段合入 main，待终局发版）
+
+- **Wave A（已合入 `d49b100`）**：Core/CLI/MCP/Flow 2.0 全量 P0×5 + P1×6 排雷与回归；盲审 8.7/10（0 P0/P1）。
+- **Wave B（已合入 `0bcdbb5`）**：`snapshot -i/--depth`（−92.4% chars）、`reticle read` + MCP `read`（25 工具）、`screenshot --annotate/--target`、`--delta`、`back/forward/reload/pdf`、CLI `assert-*`、`@file` 扩面；盲审 8.6/10（0 P0 / 1 P1 已修）；gate 18/18。
+- **Wave C（当前）**：光学标注精修（DPR 字体 + 黑曜外描边）、GUI 3.0 安全/推流/焦点/末标签加固与 `server.rs` 五文件拆分、安装包（`kernel-permissions.cmd` / 版本资源 / `install.ps1` / `reticle.iss`）、`publish-remotes.ps1` / `canary` 修复、展示站与全量文档 0.9.0 同步。
+- 终局：盲审 ≥8.5 且 0 P0/P1 → bump `0.9.0` → 双远端发版（先 550D 后 GitHub）。

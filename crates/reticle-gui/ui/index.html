@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; font-src 'self' data:; object-src 'none'; base-uri 'none'">
 <title>reticle</title>
 <style>
   /* reticle-gui 3.0 · 光学取景器控制台（docs/DESIGN.md v0.8） */
@@ -128,6 +129,8 @@
   .canvas-wrap { position:relative; line-height:0; outline:1px solid rgba(255,255,255,.08); }
   html[data-theme="light"] .canvas-wrap { outline:1px solid rgba(20,22,26,.14); box-shadow:0 2px 8px rgba(20,22,26,.06); }
   #screen { display:block; }
+  #screen:focus { outline:2px solid var(--accent); outline-offset:3px; border-radius:2px; }
+  canvas:focus { outline: none; }
   #overlay { position:absolute; left:0; top:0; pointer-events:none; }
   /* 四角取景括线：跟着画布外框走 */
   .brk { position:absolute; width:14px; height:14px; pointer-events:none; z-index:6; }
@@ -307,7 +310,7 @@
     <div class="tabstrip"><div id="tabs" style="display:flex;min-width:0"></div><button class="newtab" id="newtab" title="新建标签页">+</button></div>
     <div class="view" id="view">
       <div class="canvas-wrap" id="canvas-wrap">
-        <canvas id="screen"></canvas>
+        <canvas id="screen" tabindex="0" aria-label="远程页面画布：获焦后键盘直接打给网页，Esc 释放焦点"></canvas>
         <canvas id="overlay"></canvas>
         <i class="brk tl"></i><i class="brk tr"></i><i class="brk bl"></i><i class="brk br"></i>
       </div>
@@ -371,15 +374,17 @@
 </div></div>
 <div class="overlay-scrim" id="help"><div class="sheet">
   <h3>快捷键 · Shortcuts</h3>
-  <div class="row"><span>切换 Aim 准星取元素</span><span><span class="kb">I</span></span></div>
-  <div class="row"><span>专注紧凑模式（收起左右栏）</span><span><span class="kb">F</span></span></div>
-  <div class="row"><span>切换 Light / Dark 主题</span><span><span class="kb">T</span></span></div>
+  <div class="row"><span>切换 Aim 准星取元素（画布获焦时用 Alt 组合）</span><span><span class="kb">I</span> / <span class="kb">Alt+I</span></span></div>
+  <div class="row"><span>专注紧凑模式（收起左右栏）</span><span><span class="kb">F</span> / <span class="kb">Alt+F</span></span></div>
+  <div class="row"><span>切换 Light / Dark 主题</span><span><span class="kb">T</span> / <span class="kb">Alt+T</span></span></div>
   <div class="row"><span>聚焦地址栏</span><span><span class="kb">/</span></span></div>
+  <div class="row"><span>点画布后键盘直接打给网页；Esc 释放焦点回面板</span><span><span class="kb">Esc</span></span></div>
   <div class="row"><span>退出 Aim / 关闭浮层</span><span><span class="kb">Esc</span></span></div>
   <div class="row"><span>打开本帮助</span><span><span class="kb">?</span></span></div>
   <div class="actions"><button class="primary" id="help-close">知道了</button></div>
 </div></div>
 <div id="toast"></div>
+<script>window.__GUI_TOKEN__ = '';</script>
 <script>
 (() => {
   'use strict';
@@ -393,6 +398,9 @@
   const aimCard = $('aim-card'), aimTargets = $('aim-targets');
   const modal = $('modal'), modalBody = $('modal-body'), helpBox = $('help');
   const toastEl = $('toast');
+  const TOKEN = (typeof window.__GUI_TOKEN__ === 'string') ? window.__GUI_TOKEN__ : '';
+  const authHeaders = (extra) => Object.assign({ 'x-reticle-token': TOKEN }, extra || {});
+  const apiFetch = (path, opts) => fetch(path, Object.assign({}, opts || {}, { headers: authHeaders((opts && opts.headers) || {}) }));
 
   const S = {
     paused: false, frames: 0, lastFpsAt: performance.now(), fps: 0,
@@ -442,7 +450,7 @@
     toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
   };
   const post = async (path, body) => {
-    const resp = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const resp = await apiFetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     let data = null;
     try { data = await resp.json(); } catch (e) { /* 非 JSON */ }
     if (!resp.ok) toast((data && data.error) ? String(data.error) : `${path} 失败: ${resp.status}`);
@@ -485,7 +493,11 @@
     canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
     overlay.style.width = cw + 'px'; overlay.style.height = ch + 'px';
   };
-  const drawFrame = (dataUrl) => {
+  // 单槽帧解码：只留最新一帧、上一帧解完才解下一帧（不积压、不乱序）。
+  let frameSlot = null, frameBusy = false;
+  const pumpFrame = () => {
+    if (!frameSlot) { frameBusy = false; return; }
+    const dataUrl = frameSlot; frameSlot = null; frameBusy = true;
     const img = new Image();
     img.onload = () => {
       if (canvas.width !== img.width || canvas.height !== img.height) {
@@ -505,29 +517,37 @@
         $('t-fps').textContent = S.fps > 0.05 ? S.fps.toFixed(1) : '–';
         S.frames = 0; S.lastFpsAt = now;
       }
+      frameBusy = false; pumpFrame();
     };
+    img.onerror = () => { frameBusy = false; pumpFrame(); };
     img.src = dataUrl;
   };
-  const kScale = () => (S.vp && S.vp.w > 0 && S.frameW > 0 ? S.frameW / S.vp.w : 1);
+  const drawFrame = (dataUrl) => { frameSlot = dataUrl; if (!frameBusy) pumpFrame(); };
+  // 帧像素 / CSS 视口的缩放比（x/y 分开：帧尺寸与 metadata 视口不一定等比）。
+  const kScaleXY = () => {
+    const ok = S.vp && S.vp.w > 0 && S.vp.h > 0 && S.frameW > 0 && S.frameH > 0;
+    return ok ? { x: S.frameW / S.vp.w, y: S.frameH / S.vp.h } : { x: 1, y: 1 };
+  };
   const tick = () => {
     try {
     if (overlay.width !== canvas.width || overlay.height !== canvas.height) { overlay.width = canvas.width; overlay.height = canvas.height; }
     octx.clearRect(0, 0, overlay.width, overlay.height);
     const now = performance.now();
     S.ripples = S.ripples.filter((r) => now - r.at < 300);
-    const k = kScale();
+    const kxy = kScaleXY();
+    const kx = kxy.x, ky = kxy.y;
     const accent = accentColor;
     for (const r of S.ripples) {
       const t = (now - r.at) / 300;
       octx.globalAlpha = 0.9 * (1 - t);
       octx.strokeStyle = accent; octx.lineWidth = 2;
-      octx.beginPath(); octx.arc(r.x * k, r.y * k, 6 + 34 * t, 0, Math.PI * 2); octx.stroke();
-      octx.fillStyle = accent; octx.beginPath(); octx.arc(r.x * k, r.y * k, 2.5, 0, Math.PI * 2); octx.fill();
+      octx.beginPath(); octx.arc(r.x * kx, r.y * ky, 6 + 34 * t, 0, Math.PI * 2); octx.stroke();
+      octx.fillStyle = accent; octx.beginPath(); octx.arc(r.x * kx, r.y * ky, 2.5, 0, Math.PI * 2); octx.fill();
     }
     if (S.aim) {
       const info = S.aimInfo;
       if (info && info.rect) {
-        const r = info.rect; const x = r.x * k, y = r.y * k, w = r.w * k, h = r.h * k;
+        const r = info.rect; const x = r.x * kx, y = r.y * ky, w = r.w * kx, h = r.h * ky;
         octx.globalAlpha = 0.12; octx.fillStyle = accent; octx.fillRect(x, y, w, h);
         // 深色反差底：深黑按钮/浅白页面都能一眼锁定
         octx.globalAlpha = 0.75; octx.strokeStyle = 'rgba(12,14,16,0.75)'; octx.lineWidth = 3;
@@ -542,7 +562,7 @@
         }
       }
       if (S.mouse.inside && !S.aimPinned) {
-        const mx = S.mouse.x * k, my = S.mouse.y * k;
+        const mx = S.mouse.x * kx, my = S.mouse.y * ky;
         octx.globalAlpha = 0.85; octx.strokeStyle = accent; octx.lineWidth = 1;
         octx.beginPath();
         octx.moveTo(mx - 9, my); octx.lineTo(mx - 3, my); octx.moveTo(mx + 3, my); octx.lineTo(mx + 9, my);
@@ -578,12 +598,13 @@
     const now = performance.now();
     if (now - lastMoveSent < 24) return;
     lastMoveSent = now;
-    post('/api/input', { type: 'mouse', event: 'mouseMoved', x: p.x, y: p.y });
+    post('/api/input', { type: 'mouse', event: 'mouseMoved', x: p.x, y: p.y, buttons: ev.buttons });
   });
   canvas.addEventListener('mouseleave', () => { S.mouse.inside = false; });
   canvas.addEventListener('mousedown', (ev) => {
     ev.preventDefault();
     if (S.aim) return;
+    try { canvas.focus({ preventScroll: true }); } catch (e) { canvas.focus(); }
     const p = toPage(ev);
     const button = ev.button === 2 ? 'right' : 'left';
     post('/api/input', { type: 'mouse', event: 'mousePressed', x: p.x, y: p.y, button, buttons: ev.button === 2 ? 2 : 1, clickCount: 1 });
@@ -608,21 +629,53 @@
 
   const modsOf = (ev) => (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 1 : 0) | (ev.shiftKey ? 8 : 0) | (ev.metaKey ? 4 : 0);
   const isPrintable = (ev) => ev.key && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+  const canvasFocused = () => document.activeElement === canvas;
+  const overlayOpen = () => helpBox.classList.contains('show') || modal.classList.contains('show');
   document.addEventListener('keydown', async (ev) => {
+    // 浮层打开时彻底拦住按键，绝不泄漏到远程页（只放行 Esc 关帮助）。
+    if (overlayOpen()) {
+      if (ev.key === 'Escape' && helpBox.classList.contains('show')) helpBox.classList.remove('show');
+      ev.preventDefault();
+      return;
+    }
     const t = ev.target;
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
+    // Alt+I/F/T：面板快捷键的随时触发通道（不受画布焦点影响）。
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      const k = ev.key.toLowerCase();
+      if (k === 'i') { ev.preventDefault(); setAim(!S.aim); return; }
+      if (k === 'f') { ev.preventDefault(); toggleCompact(); return; }
+      if (k === 't') { ev.preventDefault(); toggleTheme(); return; }
+    }
     if (ev.key === 'Escape') {
-      if (helpBox.classList.contains('show')) { helpBox.classList.remove('show'); return; }
-      if (modal.classList.contains('show')) return;
       if (S.aim) { setAim(false); return; }
+      if (canvasFocused()) { canvas.blur(); return; }
       if (typing) { t.blur(); return; }
     }
     if (typing) return;
-    if (ev.key === '?') { ev.preventDefault(); helpBox.classList.add('show'); return; }
-    if (ev.key === 'i' || ev.key === 'I') { ev.preventDefault(); setAim(!S.aim); return; }
-    if (ev.key === 'f' || ev.key === 'F') { ev.preventDefault(); toggleCompact(); return; }
-    if (ev.key === 't' || ev.key === 'T') { ev.preventDefault(); toggleTheme(); return; }
-    if (ev.key === '/') { ev.preventDefault(); address.focus(); address.select(); return; }
+    if (canvasFocused()) {
+      // 画布获焦：所有按键（含 i/f/t/?// 单键）原样打给网页，不做任何面板拦截。
+      if (isPrintable(ev)) {
+        await post('/api/input', { type: 'text', text: ev.key });
+        ev.preventDefault();
+        return;
+      }
+      await post('/api/input', {
+        type: 'key', event: 'keyDown', key: ev.key, code: ev.code,
+        windowsVirtualKeyCode: ev.keyCode, nativeVirtualKeyCode: ev.keyCode, modifiers: modsOf(ev),
+      });
+      if (['Tab', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) ev.preventDefault();
+      return;
+    }
+    const noMods = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+    if (noMods && ev.key === '?') { ev.preventDefault(); helpBox.classList.add('show'); return; }
+    const plain = noMods && !ev.shiftKey;
+    if (plain) {
+      if (ev.key === 'i' || ev.key === 'I') { ev.preventDefault(); setAim(!S.aim); return; }
+      if (ev.key === 'f' || ev.key === 'F') { ev.preventDefault(); toggleCompact(); return; }
+      if (ev.key === 't' || ev.key === 'T') { ev.preventDefault(); toggleTheme(); return; }
+      if (ev.key === '/') { ev.preventDefault(); address.focus(); address.select(); return; }
+    }
     if (isPrintable(ev)) {
       await post('/api/input', { type: 'text', text: ev.key });
       ev.preventDefault();
@@ -635,9 +688,10 @@
     if (['Enter', 'Tab', 'Backspace', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) ev.preventDefault();
   });
   document.addEventListener('keyup', (ev) => {
+    if (overlayOpen()) { ev.preventDefault(); return; }
     const t = ev.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
-    if (isPrintable(ev)) return;
+    if (isPrintable(ev)) return; // 可打印键走 keydown 的 insertText，不发 keyUp
     post('/api/input', {
       type: 'key', event: 'keyUp', key: ev.key, code: ev.code,
       windowsVirtualKeyCode: ev.keyCode, nativeVirtualKeyCode: ev.keyCode, modifiers: modsOf(ev),
@@ -651,6 +705,7 @@
     if (!text) return;
     await post('/api/typing', { text });
     textInput.value = '';
+    syncSend();
   };
   $('send').addEventListener('click', sendText);
   textInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); sendText(); } });
@@ -670,9 +725,12 @@
       post('/api/inspect/clear', {});
     }
   };
+  let aimSeq = 0;
   const inspectAt = async (x, y, pin) => {
     if (pin) S.aimPinned = true;
+    const my = ++aimSeq;
     const r = await post('/api/inspect', { x, y });
+    if (my !== aimSeq) return; // 悬停请求乱序：丢旧存新
     if (!r.ok) return;
     const d = r.data || {};
     if (!d.ok) { if (pin) { S.aimPinned = false; toast('这里没有可检视的元素'); } return; }
@@ -741,7 +799,7 @@
     document.body.classList.toggle('compact', on);
     localStorage.setItem('reticle-compact', on ? '1' : '0');
     $('compact-btn').classList.toggle('on', on);
-    setTimeout(syncOverlayBox, 30);
+    setTimeout(() => { syncOverlayBox(); fitCanvas(); }, 30);
   };
   if (localStorage.getItem('reticle-compact') === '1') {
     document.body.classList.add('compact');
@@ -777,7 +835,7 @@
       grip.classList.remove('drag');
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
-      setTimeout(syncOverlayBox, 20);
+      setTimeout(() => { syncOverlayBox(); fitCanvas(); }, 20);
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
@@ -836,7 +894,7 @@
   };
   const pollTabs = async () => {
     try {
-      const resp = await fetch('/api/tabs');
+      const resp = await apiFetch('/api/tabs');
       const d = await resp.json();
       if (d.ok) { S.tabs = d.tabs || []; renderTabs(); }
     } catch (e) { /* 服务重启中 */ }
@@ -864,6 +922,7 @@
     const raw = address.value.trim();
     if (!raw) return;
     address.blur();
+    // 裸输内网/本机地址由后端补 http://，显式 scheme 原样保留（不把 http://10.x 强升 https）。
     await post('/api/navigate', { action: 'goto', url: raw });
   });
   const navAction = (action) => post('/api/navigate', { action });
@@ -1038,7 +1097,7 @@
     modal.classList.add('show');
     addEvent({ kind: 'log', text: `待审批: ${req.target}（${req.reason}）`, bad: false });
     requestAnimationFrame(() => {
-      fetch('/api/approval-seen', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: req.id }) }).catch(() => {});
+      apiFetch('/api/approval-seen', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: req.id }) }).catch(() => {});
     });
   };
   const answerApproval = async (approved) => {
@@ -1053,7 +1112,7 @@
   $('deny').addEventListener('click', () => answerApproval(false));
   const pollApprovals = async () => {
     try {
-      const resp = await fetch('/api/approvals');
+      const resp = await apiFetch('/api/approvals');
       const d = await resp.json();
       if (d.pending && d.pending.length && !S.approval) showApproval(d.pending[0]);
     } catch (e) { /* GUI 服务重启中 */ }
@@ -1067,7 +1126,7 @@
   // ── 状态轮询（Space / 地址 / 历史 / 帧龄）──────────────────────
   const pollState = async () => {
     try {
-      const resp = await fetch('/api/state');
+      const resp = await apiFetch('/api/state');
       const d = await resp.json();
       S.space = d.space || S.space;
       $('space-name').textContent = d.space || '—';
@@ -1096,11 +1155,15 @@
   };
 
   // ── WebSocket：帧（watch 最新）+ 事件流 + 日志 + 涟漪 ──────────
+  let wsDelay = 1000;
+  let wsDown = false;
   const connect = () => {
-    const ws = new WebSocket(`ws://${location.host}/ws`);
+    const ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(TOKEN)}`);
+    ws.onopen = () => { wsDelay = 1000; };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === 'frame') {
+        if (msg.vw && msg.vh) S.vp = { w: msg.vw, h: msg.vh };
         drawFrame(`data:image/${msg.format};base64,${msg.data}`);
         if (AUTO_AIM && !AUTO_AIM.done && S.frameW > 0) {
           AUTO_AIM.done = true;
@@ -1112,22 +1175,32 @@
         addEvent({ kind: msg.kind || 'event', bad: !!msg.bad, text: msg.text || '', method: msg.method, url: msg.url, status: msg.status, ms: msg.ms, seq: msg.seq, ts: msg.ts, space: msg.space });
       } else if (msg.type === 'ripple') {
         S.ripples.push({ x: msg.x, y: msg.y, at: performance.now(), kind: msg.kind });
+        if (S.ripples.length > 20) S.ripples.splice(0, S.ripples.length - 20);
       } else if (msg.type === 'paused') {
         setPausedUi(!!msg.paused);
       } else if (msg.type === 'space') {
         S.space = msg.space; $('space-name').textContent = msg.space;
       } else if (msg.type === 'hello') {
         S.connected = true;
+        wsDown = false;
+        wsDelay = 1000;
+        if (msg.viewport && msg.viewport.vw) S.vp = { w: msg.viewport.vw, h: msg.viewport.vh };
         setPausedUi(!!msg.paused);
         setStatus();
+        tabsSig = ''; spacesSig = '';
         addEvent({ kind: 'log', text: `GUI 已连接 Space ${msg.space}` });
       }
     };
     ws.onclose = () => {
       S.connected = false;
       setStatus();
-      addEvent({ kind: 'log', text: '推流断开，3 秒后重连', bad: true });
-      setTimeout(connect, 3000);
+      if (!wsDown) {
+        wsDown = true;
+        addEvent({ kind: 'log', text: `推流断开，${Math.round(wsDelay / 1000)}s 后重连`, bad: true });
+      }
+      const wait = wsDelay;
+      wsDelay = Math.min(wsDelay * 2, 10000);
+      setTimeout(connect, wait);
     };
   };
 

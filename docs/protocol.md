@@ -510,3 +510,37 @@ S9 补充的边界（如实记录）：
   （退出码 1，建议「在 GUI 顶栏点交还」）。读操作（title/snapshot/evaluate）不受影响。
 - 手工恢复：删掉 `spaces/<space>.paused` 即可。
 - 验收：`tests/gui.sh`（暂停期间 CLI 动作挂起、交还后立即成功）。
+
+## 8. v0.9.0 增量契约（Wave B / C）
+
+### 8.1 MCP 工具面（默认 full 25 / core 20 / +attach 26）
+
+- 默认 full 档新增只读工具 **`read`**（`readOnlyHint:true` / `idempotentHint:true` / 独立 `outputSchema`）：
+  `{"root?": "ref|css", "max_chars?": 12000}` → `{ok, space, title, url, markdown, content, truncated, total_chars, container}`。
+- `snapshot` 新增参数：`interactive?: bool`（只留可交互节点 + 标题上下文）、`depth?: int ≥1`（DOM 深度剪枝；`0` → 参数错）。
+- `screenshot` 新增参数：`annotate?: bool`（返回 `annotations:[{ref,role,name,x,y,w,h}]` + `count`，PNG 像素由 Rust 侧画琥珀框/黑曜胶囊，**零 DOM 注入**）、`target?: string`（元素裁剪，文档坐标 + 4px 留白）；两者互斥（同时给 → `bad_arg`）。
+- `click` / `dblclick` / `type` / `press` / `select` 新增 `delta?: bool` → 返回体多一个 `delta: {url_changed, prev_url, url, added[], removed[], truncated}`（added/removed 各 ≤30 行）；原字段不变。
+
+### 8.2 CLI 新命令
+
+- `reticle snapshot [-i|--interactive] [--depth N]`；`reticle read [--root <ref|sel>] [--max-chars N]`（<200 → rc2）。
+- `reticle screenshot [--annotate] [--target <ref|sel>]`（`--annotate` + `--target` 互斥 → rc2）。
+- `reticle back` / `reticle forward` / `reticle reload`；`reticle pdf <out.pdf> [--landscape] [--no-background] [--scale 0.1..2.0]`。
+- `reticle assert-text --text <s> [--target <t>] [--mode contains|exact] [--negate]`、
+  `reticle assert-url --contains <s> | --regex <re> [--negate]`、
+  `reticle assert-selector <target> --state exists|visible|count [--count N] [--negate]`；
+  均支持全局 `--record` 写入 flow 步骤（`assert-text` / `assert-url` / `assert-selector`），`flow run` 可回放。
+- `@file` 扩面：`evaluate`、`wait-for --selector/--text/--fn`、`select` 的 value、`fetch --body`、`snapshot --root`、`assert-text --text`；
+  `type` / `select` / `upload` 配全局 `--target-file` 时可省略位置参数 `<TARGET>`。
+- `precheck` 静态预检覆盖 `Assert*` / `Tab` / `Pdf` / `Read` / 快照 depth / screenshot target 互斥（非法参数零冷启动 rc2）。
+
+### 8.3 GUI 3.0 本地服务（安全模型）
+
+- 启动生成每会话 32-byte 随机 token（hex 64）：`GET /` 把 token 内联进页面并种 `Set-Cookie: reticle_session=<token>; HttpOnly; SameSite=Strict`；
+  token 同时写入 `<control_dir>/gui.token`（权限收紧，供 `--no-window` 验收脚本读取）。
+- 所有请求：`Host` 必须为 `127.0.0.1:<port>` 或 `localhost:<port>`（否则 403）。
+- `/api/*` 与 `/ws`：必须带 `X-Reticle-Token: <token>` 头，或 cookie，或 `?token=`（WS）；缺/错 token → 401。
+- 若带 `Origin` 头：必须精确等于 `http://127.0.0.1:<port>` 或 `http://localhost:<port>`（跨站 → 403）。
+- 新增/变更输出：`/api/state` 多 `viewport:{vw,vh}|null`（来自 screencastFrame metadata）且 browser PID 有缓存；
+  WS `hello` 带 `viewport`，每帧 `frame` 带 `vw`/`vh`；`POST /api/flow/append` 仅允许 `op ∈ {click,dblclick,hover,type,press,scroll}`；
+  `api_tabs("close")` 关最后一个标签时先开 `about:blank` 再关旧页。

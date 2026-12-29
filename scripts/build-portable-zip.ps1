@@ -33,10 +33,6 @@ foreach ($d in 'docs', 'examples', 'assets', 'licenses') {
   $src = Join-Path $root $d
   if (Test-Path $src) { Copy-Item $src $stageDir -Recurse -Force }
 }
-foreach ($f in 'kernel-permissions.cmd', 'installer/kernel-permissions.cmd') {
-  $src = Join-Path $root $f
-  if (Test-Path $src) { Copy-Item $src $stageDir -Force; break }
-}
 
 # 3) kernel (Chromium build that ships with the full installer)
 if (-not $NoKernel) {
@@ -51,6 +47,10 @@ if (-not $NoKernel) {
   $kd = Join-Path $stageDir 'kernel'
   New-Item -ItemType Directory -Force -Path $kd | Out-Null
   Copy-Item (Join-Path $Kernel '*') $kd -Recurse -Force
+  # 带内核的包必须附带 kernel-permissions.cmd（AppContainer 读 kernel 的授权脚本），缺失直接失败。
+  $perm = Join-Path $root 'installer/kernel-permissions.cmd'
+  if (-not (Test-Path $perm)) { throw 'missing installer/kernel-permissions.cmd (required when bundling kernel)' }
+  Copy-Item $perm (Join-Path $stageDir 'kernel-permissions.cmd') -Force
 }
 
 # 4) zip (7z when available, otherwise Compress-Archive)

@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 from datetime import datetime, timezone, timedelta
@@ -66,10 +67,14 @@ def history_rows():
 
 
 def p95_baseline(rows, key):
-    vals = [r.get(key) for r in rows if isinstance(r.get(key), (int, float)) and r.get(key) > 0]
-    if not vals:
+    # Baseline = rolling median of the last 8 healthy samples (passed == total, no warnings);
+    # fewer than 3 samples -> no baseline -> never raise a regression warning.
+    healthy = [r for r in rows if r.get("total") and r.get("passed") == r.get("total") and not r.get("warnings")]
+    recent = healthy[-8:]
+    vals = [r.get(key) for r in recent if isinstance(r.get(key), (int, float)) and r.get(key) > 0]
+    if len(vals) < 3:
         return None
-    return sum(vals) / len(vals)
+    return statistics.median(vals)
 
 
 def warn_state(notes):
@@ -82,16 +87,27 @@ def warn_state(notes):
     else:
         state = {}
     pending = state.setdefault("pending_actions", [])
-    for note in notes:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    for idx, note in enumerate(notes):
+        if "个站点失败" in note:
+            suffix = "sites"
+        elif note.startswith("open "):
+            suffix = "open"
+        elif note.startswith("snapshot "):
+            suffix = "snap"
+        else:
+            suffix = "n%d" % idx
         pending.append({
-            "id": "canary-" + datetime.now().strftime("%Y%m%d-%H%M"),
+            "id": "canary-" + stamp + "-" + suffix,
             "note": "⚠️ " + note,
             "added_at": NOW,
             "source": "reticle Canary 周检",
         })
-    with open(STATE, "w", encoding="utf-8", newline="\n") as fh:
+    tmp = STATE + ".tmp." + str(os.getpid())
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(state, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
+    os.replace(tmp, STATE)
 
 
 def main():

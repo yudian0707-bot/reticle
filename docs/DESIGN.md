@@ -94,7 +94,7 @@
   （琥珀 `#D7A052` 标识符、翡翠 `#3E8E6A` ok、朱砂 `#C8543F` fail、柔灰元数据）。
 - 表格用等宽对齐列 + `─` 发丝线；命令回执逐行步进表（`01/05 ✓ click … 38 ms`）。
 - CDP `Overlay.highlightNode` 用品牌琥珀：`content rgba(215,160,82,.16)`、`border rgba(215,160,82,.95)`，
-  `showInfo:false`（信息由 Aim 卡/终端承担）；零 DOM 注入，不引入任何节点。
+  `showInfo:true`（CDP overlay 自带信息条；Aim 卡/终端仍可给同一元素做检视）；零 DOM 注入，不引入任何节点。
 
 ## 8. 动效
 

@@ -115,8 +115,8 @@
 1. `cargo audit`（RustSec）复查：记录漏洞数与新 ID；`cargo audit --json` 落 `reports/maint/`。
 2. 双二进制与安装器：`target/release/reticle.exe`、`target/release/reticle-gui.exe` 的版本 / SHA256；
    `installer/reticle.iss`、`install.ps1`、`dist/install.ps1` 三处是否同步（GUI 资产 + PATH 旧副本处理）。
-3. 四大目录源码行数健康度：`crates/reticle-cli/src/cli`、`crates/reticle-core/src/action`、
-   `crates/reticle-core/src/agent/cmd`、`crates/reticle-cli/src/mcp` 下所有非测试 `.rs` 必须 ≤600 行；列出超限文件。
+3. 五大目录源码行数健康度：`crates/reticle-cli/src/cli`、`crates/reticle-core/src/action`、
+   `crates/reticle-core/src/agent/cmd`、`crates/reticle-cli/src/mcp`、`crates/reticle-gui/src` 下所有非测试 `.rs` 必须 ≤600 行；列出超限文件。
 4. 文档同步：`docs/MAINTENANCE.md`、`docs/ROADMAP.md`、`skills/reticle/SKILL.md` 与当前版本 / 工作流是否一致，列出过时段落。
 5. 报告写 `reports/maint/YYYY-MM.md`；仅 P0/P1 用 ⚠️ 追加 `state.json.pending_actions`。
 

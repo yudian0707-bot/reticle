@@ -30,7 +30,7 @@
 - **A snapshot an LLM can read.** The page becomes a compact text tree with stable `ref` targets — diff-able with `--diff`, scoped to the viewport when tokens are tight.
 - **Invisible to the page.** The snapshot engine and action probes live in a named isolated world: `Object.keys(window).filter(k => k.startsWith('__ab'))` is `[]`. Page scripts can neither see nor poison them.
 - **Your browser, your logins.** `reticle connect 9222` attaches to a browser you are already signed into — and never kills it.
-- **Built for agents.** MCP `2026-07-28` over stdio or Streamable HTTP, 24 annotated tools by default, MRTR approval for dangerous actions, allowlist and approval gates, plus an agent skill.
+- **Built for agents.** MCP `2026-07-28` over stdio or Streamable HTTP, 25 annotated tools by default, MRTR approval for dangerous actions, allowlist and approval gates, plus an agent skill.
 - **Many Spaces, one machine.** Each Space is its own kernel process, profile and debug port. Idle Spaces are reaped automatically.
 
 ## A session
@@ -96,7 +96,7 @@ codex mcp add  reticle -- reticle mcp --space work
 {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}
 ```
 
-- **24 tools by default** — `open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script` plus `tab observe_query webmcp highlight` — each with `annotations` and `outputSchema`. `--tools core` restores the classic 20; `--allow-attach` adds `connect` (25).
+- **25 tools by default** — `open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script` plus `tab observe_query webmcp highlight read` — each with `annotations` and `outputSchema`. `--tools core` restores the classic 20; `--allow-attach` adds `connect` (26).
 - **MRTR approval** — a dangerous `click` / `dblclick` returns `resultType:"input_required"` with a signed `requestState` when the client declares `elicitation`; approved retries execute, tampered state is rejected (`-32602`), clients without the capability get the classic blocked result (exit code 5).
 - **Streamable HTTP** — `reticle mcp --http --port 8788 --token <t>` serves a single `POST /mcp`.
 - **Skills over MCP (SEP-2640)** — `skill://reticle/SKILL.md` via `skills/list` and `skills/get`.

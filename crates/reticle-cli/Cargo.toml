@@ -10,6 +10,9 @@ description = "reticle 命令行"
 name = "reticle"
 path = "src/main.rs"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 reticle-api.workspace = true
 reticle-core.workspace = true

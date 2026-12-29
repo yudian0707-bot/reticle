@@ -33,8 +33,12 @@ if (-not (Test-Path $stage)) {
   Expand-Archive -Path $zip -DestinationPath (Join-Path $root 'dist\stage') -Force
 }
 
-# 2) refresh staged files from the repo / cargo output
+# 1.5) sign the release binaries before packaging (best effort: warn if signtool is missing)
 $exe = Join-Path $root 'target\release\reticle.exe'
+$gui = Join-Path $root 'target\release\reticle-gui.exe'
+try { & (Join-Path $PSScriptRoot 'sign.ps1') -Files @($exe, $gui) | Out-Host } catch { Write-Warning ('signing skipped: ' + $_.Exception.Message) }
+
+# 2) refresh staged files from the repo / cargo output
 if (Test-Path $exe) { Copy-Item $exe $stage -Force }
 $gui = Join-Path $root 'target\release\reticle-gui.exe'
 if (Test-Path $gui) { Copy-Item $gui $stage -Force } else { Write-Warning 'target\release\reticle-gui.exe missing - installer ships without GUI' }
@@ -46,6 +50,12 @@ if (Test-Path (Join-Path $root 'licenses')) {
 }
 Copy-Item (Join-Path $root 'skills\reticle\SKILL.md') $stage -Force
 Copy-Item (Join-Path $root 'examples\*') (Join-Path $stage 'examples') -Recurse -Force
+foreach ($d in 'docs', 'assets') {
+  $dst = Join-Path $stage $d
+  if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+  Copy-Item (Join-Path $root $d) $dst -Recurse -Force
+}
+Copy-Item (Join-Path $root 'installer\kernel-permissions.cmd') $stage -Force
 
 # 3) compile installer(s)
 $iss = Join-Path $PSScriptRoot 'reticle.iss'

@@ -8,7 +8,11 @@
 //! * 审批：`--approve` = 直接放行；`--approve gui` = 等 GUI 里的人点（GUI 不在线即拒绝）。
 
 mod app;
+mod hub;
+mod input;
+mod routes;
 mod server;
+mod ws;
 
 use std::path::PathBuf;
 

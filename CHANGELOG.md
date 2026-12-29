@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented here.
 
+## 0.9.0 — 待发（Wave A + B + C 已合入 main，未 bump/tag）
+
+> **Rock-Solid & Token-Sharp**：三段逐行审计 + 2026 同类标杆对标后的「铁壁排雷 → 新能力 → 加固收口」。
+
+### Fixed — Wave A（Core · CLI · MCP · Flow 2.0 排雷）
+- 5 个 P0：`@ref` 令牌参数识别、SessionPool 中毒（stale 必失效、仅 sideless 重试）、MCP HTTP Origin 严格解析、allowlist 下 fetch 相对 URL 预解析 + 重定向 `redirect:"manual"`、snapshot 注入脚本同 tag 计数/CSS.escape。
+- 6 组 P1：assert 模式与 flow 步骤一致性、MCP 工具表/注解、attach 回收、schema 校验、CLI 参数（`allow_hyphen_values` 保留）等；回归：flow 62 · attach 93 · mcp-mrtr 41 · mcp-http 18 · iw-golden 16。
+
+### Added — Wave B（标杆新能力）
+- `snapshot -i/--interactive`（只留可交互节点 + 标题上下文；密集正文页 2773 → 210 chars，**−92.4%**）与 `snapshot --depth N`（真实 DOM 深度剪枝，`0` 为参数错 rc2）。
+- `reticle read [--root] [--max-chars]` + MCP `read`：isolated world 干净 Markdown（article→main→[role=main]→最大文本块；清 nav/footer/aside/script/隐藏；标题/列表/表格/链接/代码块；顶部 `# 标题` + `> URL`；`truncated`/`total_chars`）。默认 MCP full 档 **24 → 25**（core 20 / +attach 26）。
+- `screenshot --annotate`（纯 Rust 解码 PNG → 画琥珀框/黑曜外描边/黑曜胶囊 `@N`，零 DOM 注入，返回 `annotations` 映射）与 `screenshot --target`（文档坐标 clip + 4px 留白）。
+- `click/dblclick/type/press/select --delta`（CLI `--delta` / MCP `delta:true`）：动作前后文本基线多集差 `{url_changed,prev_url,url,added,removed,truncated}`（各 ≤30 行）。
+- 一等导航 `back` / `forward` / `reload`（含 `--record` 与 flow 回放）、`pdf <out> [--landscape] [--no-background] [--scale]`（printToPDF）。
+- 交互式 `reticle assert-text/assert-url/assert-selector`（`--target/--text/--mode/--contains/--regex/--state/--count/--negate/--record`）+ `precheck` 静态预检全覆盖；`@file` 扩到 evaluate / wait-for / select value / fetch --body / snapshot --root / assert-text；`type/select/upload` 配 `--target-file` 可省 target。
+- 样张 `assets/screenshots/annotate-1440.png`（1440×900，10 标注）。
+
+### Changed — Wave C（光学标注精修 + GUI 3.0 加固 + 运维清雷）
+- `annotate.rs`：按 DPR（1×/2×/3×）渲染 7×9 细笔画等宽点阵字；胶囊 `pad_x=4dpr / pad_y=3dpr / gap=2dpr`；琥珀框外加黑曜石对比外描边（实心琥珀按钮不融底）；`stroke_rect` 四角不叠半透明；胶囊落位「顶左外→底左外→顶右外→水平错位」。
+- GUI 本地服务安全：每会话 32-byte 随机 token（`GET /` 内联 + `HttpOnly; SameSite=Strict` cookie；`/api/*` 与 `/ws` 需 `X-Reticle-Token`/cookie/`?token=`；`<control_dir>/gui.token` 权限收紧）；`Host` 仅 `127.0.0.1:<port>` / `localhost:<port>`；带 `Origin` 必须精确同源（跨站/伪造 Host → 403，缺 token → 401）。
+- GUI 推流：`screencast_gen` 改 `watch` 频道（`select!` 立刻响应切 Space/resize，不再被帧流饿死）；10s FPS 均值后 `count=0`；`screencastFrame.metadata.deviceWidth/Height` 记录并随 WS `frame`、`/api/state`（`viewport:{vw,vh}`）、`hello` 下发。
+- GUI 前端：首帧/`resize`/紧凑切换/拖拽分栏都重算 `fitCanvas` 且按 `kx/ky` 分开缩放；`mousemove` 透传 `buttons`（后端不再强制 0）；`<canvas tabindex="0">` 获焦后单键直进网页、`Esc` 释放焦点，`Alt+I/F/T` 面板快捷键随时可用，`?/I/F/T//` 严格 `!ctrl/meta/alt`；帮助/审批浮层拦截所有按键；单槽帧解码防乱序；Aim 悬停请求单调序号；涟漪上限 20；`sendText` 后刷新发送键态；地址栏保留显式 scheme 且内网补 http://；WS 指数退避 1→2→4→10s、断线日志去重、`hello` 重同步。
+- GUI 后端：关闭最后标签先开 `about:blank` 再关旧页；`tail_events` 检测 seq 回退（清空/重建）重置 `last_seq`；`flow::append_step` 原子替换 + `/api/flow/append` op 白名单；`/api/state` 三查询 `tokio::join!` + browser PID 缓存。
+- GUI 源码拆分：`server.rs`（1103 行）→ `hub.rs` / `routes.rs` / `input.rs` / `ws.rs` / `server.rs`（全部 ≤600 行）。
+- 安装包与脚本：新增 `installer/kernel-permissions.cmd`（`build-portable-zip.ps1` 带内核时强制打包）；`crates/reticle-cli/build.rs` 嵌入 `VS_VERSION_INFO` + `assets/icon.ico`（`reticle.exe` 的 `FileVersion` 真实可读）；`install.ps1` TLS1.2 / `.tmp`+SHA256SUMS 校验+原子替换 / 仅 404 当旧版无 GUI / 精确 `;` 分段 PATH + 刷新当前会话 / 区分只读权限与进程锁 / 开始菜单快捷方式；`reticle.iss` 精确分号边界 PATH（`[Code]`，不误伤 `reticle-dev`）、`UninstallDisplayIcon` 指 GUI、`CloseApplications=yes`、安装/卸载进程检查；`sign.ps1` 补 `reticle-gui.exe`；`installer/build.ps1` 打包前签名 + 每次强制刷新 docs/assets；`publish-remotes.ps1`：`-SkipGithub` 跳过 github 比对、Gitea GET 仅 404 返 null、资产上传 3 次指数退避 + 逐项先删旧再传新 + URL 编码；`canary.sh` 按真实 observe 结构统计 net/console/page 错误；`canary-record.py` 原子写 state、告警 ID 带指标后缀、基线改最近 8 条健康样本中位数（≥3 条才告警）。
+- 展示站与文档：`docs/index.html` 复制降级 + `COPY FAILED`、文档链接指 GitHub blob + `docs/.nojekyll`、tabs/面板 ARIA + 方向键、海报卡键盘可开 + 灯箱背景关闭 + 复制 alt、消除对比滑块双 tab stop、融入 0.9.0 亮点；`docs/{protocol,DESIGN,MAINTENANCE,ROADMAP}.md`、`README*.md`、`skills/reticle/SKILL.md` 同步 25 工具与 GUI 3.0 鉴权；重拍 `gui-*` / `site-*` 截图并镜像 `docs/assets/screenshots/`。
+
 ## 0.8.0 — 2026-12-27
 
 > **Craft & Precision**：把「对外门面 / 控制台 / 终端 / 录放」统一到同一套精密仪器语言。

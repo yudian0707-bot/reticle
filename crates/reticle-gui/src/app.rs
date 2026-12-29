@@ -1,12 +1,12 @@
-//! tauri 2 应用（GUI 2.0）：窗口 + 截图推流 + 本地服务。
+//! tauri 2 应用（GUI 3.0）：窗口 + 截图推流 + 本地服务。
 //!
-//! 0.6.0 的两个关键改动：
-//! * 帧传递改 `tokio::sync::watch`（只保最新一帧，慢消费者不积压内存）；
-//! * 删掉「2 秒没帧就 stop/start」的盲目重启：只在断连、切 Space 或手动 resize 时重启。
+//! * 帧传递用 `tokio::sync::watch`（只保最新一帧）；
+//! * 推流代际改成 `watch` 频道：`select!` 里 `gen_rx.changed()` 立刻响应
+//!   切 Space / resize，不再被活跃 >2fps 的帧流饿死；
+//! * 每帧的 `metadata.deviceWidth/Height` 记录成视口元数据，随帧和 `/api/state` 下发。
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reticle_core::cdp::CdpClient;
 use reticle_core::error::{AbError, Result};
@@ -14,7 +14,8 @@ use reticle_core::space::Session;
 use serde_json::{json, Value};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-use crate::server::{self, Hub};
+use crate::hub::Hub;
+use crate::server;
 use crate::GuiConfig;
 
 /// 默认端口；被占用时向上找 10 个。
@@ -29,7 +30,15 @@ pub fn run(runtime: tokio::runtime::Runtime, config: GuiConfig) -> Result<()> {
 
     let (frame_tx, _frame_rx) = tokio::sync::watch::channel(None);
     let (events, _) = tokio::sync::broadcast::channel(128);
-    let hub = Hub::new(space.clone(), client, launch.clone(), frame_tx, events);
+    let token = server::fresh_token();
+    let hub = Hub::new(
+        space.clone(),
+        client,
+        launch.clone(),
+        frame_tx,
+        events,
+        token,
+    );
     hub.log(format!(
         "已连接 Space `{space}`（内核 pid={} port={}）",
         session.state.pid, session.state.port
@@ -120,15 +129,30 @@ fn pick_port() -> Result<u16> {
     )))
 }
 
-/// `Page.startScreencast` 主循环。
-///
-/// 0.6.0：**不再**每 2 秒无脑 stop/start。只在三种情况下重启：
-/// * 切 Space / 手动 resize（`hub.screencast_gen` 变了）；
-/// * CDP 事件流断开（`rx.recv()` 返回 Closed）；
-/// * 启动失败（2 秒退避后重试）。
+/// 从 `Page.screencastFrame` 的 params 里抽 `metadata.deviceWidth/Height`。
+fn viewport_of(params: &Value) -> (u32, u32) {
+    let meta = match params.get("metadata") {
+        Some(m) => m,
+        None => return (0, 0),
+    };
+    let w = meta.get("deviceWidth").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let h = meta
+        .get("deviceHeight")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+    (w, h)
+}
+
+fn decode_frame(params: &Value) -> Option<Vec<u8>> {
+    let data = params.get("data").and_then(Value::as_str)?;
+    base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data.as_bytes()).ok()
+}
+
+/// `Page.startScreencast` 主循环（GUI 3.0：watch 代际防饥饿 + metadata 视口 + FPS 清零）。
 async fn screencast(hub: Arc<Hub>) {
+    use std::sync::atomic::Ordering;
     loop {
-        let generation = hub.screencast_gen.load(Ordering::Relaxed);
+        let (generation, mut gen_rx) = hub.gen_watch();
         let client = hub.client();
         let mut rx = client.subscribe();
         match client
@@ -154,8 +178,13 @@ async fn screencast(hub: Arc<Hub>) {
                 continue;
             }
         }
+        if hub.gen_now() != generation {
+            // 启动期间已经切了 Space / resize：直接重来，别漏掉这次代际变化。
+            let _ = client.page_call("Page.stopScreencast", Value::Null).await;
+            continue;
+        }
 
-        let mut last_log = std::time::Instant::now();
+        let mut last_log = Instant::now();
         let mut count: u64 = 0;
         let mut reason = "断连";
         loop {
@@ -168,11 +197,9 @@ async fn screencast(hub: Arc<Hub>) {
                         }
                         let params = event.get("params").cloned().unwrap_or(Value::Null);
                         let sid = params.get("sessionId").and_then(Value::as_u64).unwrap_or_default();
-                        let data = params.get("data").and_then(Value::as_str).unwrap_or("");
-                        if let Ok(jpeg) = base64::Engine::decode(
-                            &base64::engine::general_purpose::STANDARD,
-                            data.as_bytes(),
-                        ) {
+                        let (vw, vh) = viewport_of(&params);
+                        hub.set_viewport(vw, vh);
+                        if let Some(jpeg) = decode_frame(&params) {
                             hub.push_frame(jpeg);
                             count += 1;
                         }
@@ -183,14 +210,15 @@ async fn screencast(hub: Arc<Hub>) {
                         if last_log.elapsed() > Duration::from_secs(10) {
                             let fps = count as f64 / last_log.elapsed().as_secs_f64();
                             hub.log(format!("推流 {fps:.1} fps（10s 均值）"));
-                            last_log = std::time::Instant::now();
+                            last_log = Instant::now();
+                            count = 0;
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
                 },
-                _ = tokio::time::sleep(Duration::from_millis(500)) => {
-                    if hub.screencast_gen.load(Ordering::Relaxed) != generation {
+                changed = gen_rx.changed() => {
+                    if changed.is_err() || *gen_rx.borrow() != generation {
                         reason = "切换 Space / resize";
                         break;
                     }

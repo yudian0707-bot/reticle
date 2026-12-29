@@ -71,7 +71,40 @@ pub fn append_step(path: &Path, step: Value) -> Result<()> {
     if let Some(steps) = flow.get_mut("steps").and_then(Value::as_array_mut) {
         steps.push(step);
     }
-    write(path, &flow)
+    let text = serde_json::to_string_pretty(&flow)?
+        + "
+";
+    atomic_write(path, &text)
+}
+
+/// 原子替换：先写同目录 `*.tmp.<pid>`，再 rename 覆盖（Windows 目标存在时先删旧再换）。
+fn atomic_write(path: &Path, text: &str) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            let _ = crate::paths::ensure_dir(dir);
+        }
+    }
+    let fname = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "flow.json".to_string());
+    // pid + 毫秒 + 进程内自增：同进程同毫秒并发也不会共用临时文件。
+    let tmp = path.with_file_name(format!(
+        "{fname}.tmp.{}.{}.{}",
+        std::process::id(),
+        crate::paths::now_ms(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, text)
+        .map_err(|e| AbError::BadArg(format!("写临时流程文件 {} 失败: {e}", tmp.display())))?;
+    // std::fs::rename 在 Unix 原子替换、Windows 走 MoveFileEx(REPLACE_EXISTING)；
+    // 失败时原文件保持不动，只清理临时文件。
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        AbError::BadArg(format!("替换流程文件 {} 失败: {e}", path.display()))
+    })
 }
 
 /// 写流程文件（缩进 2 空格，便于 review）。
