@@ -342,6 +342,9 @@ async fn cmd_route(
     if let Err(e) = cmd::precheck(&policy, &body.op) {
         return fail(e);
     }
+    if let Err(e) = cmd::precheck_ssrf(&policy, &body.op).await {
+        return fail(e);
+    }
     let exec_result = match &launch_override {
         Some(l) => {
             state

@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## [0.10.0] - Unreleased
+## 0.10.0 — 2027-01-02
 
 ### Added — Dual-Engine & Stealth Core（Wave 1）
 - **第二引擎 Obscura**（纯 Rust 无头 CDP，v0.3.0）：`KernelKind::Obscura`、`EngineChoice {Chromium, Obscura, Auto}`、`EngineCaps`（`true_isolated_world:false`、`system_info_pid:false`、`overlay_supported:true`、`~20ms` 冷启…）。

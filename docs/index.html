@@ -160,6 +160,9 @@
   .w2card .k { font:600 9.5px/1 var(--mono); letter-spacing:.14em; color:var(--amber, #D7A052); }
   .w2card h3 { margin:8px 0 6px; font-size:15px; letter-spacing:-.01em; }
   .w2card p { margin:0; font-size:12.5px; line-height:1.65; color:var(--muted); }
+  @media (max-width: 480px) {
+    .hero .eyebrow { letter-spacing: 0.10em; font-size: 10.5px; line-height: 1.55; }
+  }
 </style>
 </head>
 <body>
@@ -197,7 +200,7 @@
         <h1>The browser<br>an agent can <em>aim</em>.</h1>
         <p class="sub">Real Chrome / Edge — or the pure-Rust <b>Obscura</b> engine (~21 ms cold start) — over one CDP contract. Compact, stable snapshots with <code>ref</code> targets; invisible to the page, gated for dangerous clicks, isolated per Space.</p>
         <div class="install">
-          <code id="install-cmd">powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">install.ps1</span> | iex"</code>
+          <code id="install-cmd">powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">reticle-install.ps1</span> | iex"</code>
           <button id="copy-btn" aria-label="Copy install command">COPY</button>
         </div>
         <div class="hero-meta">Windows x64 · Rust 1.80+ · MCP 2026-07-28 · MIT</div>
@@ -249,7 +252,7 @@
             <tr><td>overlay / record</td><td>yes</td><td>yes</td></tr>
             <tr><td>persistence</td><td>target-level</td><td>per CDP connection — reticle keeps a serve session pool alive (auto-serve bridge)</td></tr>
             <tr><td>routing</td><td>default · <code>--engine chromium</code></td><td><code>--engine obscura</code> · <code>--engine auto</code> (falls back to Chromium, reports <code>fallback_from:&quot;obscura&quot;</code>)</td></tr>
-            <tr><td>distribution</td><td>installer · lite · portable · scoop</td><td class="ob">on-demand — zero installer bloat</td></tr>
+            <tr><td>distribution</td><td>installer · portable · scoop</td><td class="ob">on-demand — zero installer bloat</td></tr>
           </tbody>
         </table>
       </div>
@@ -369,14 +372,14 @@ read emulate</pre></div>
     <div class="wrap">
       <div class="eyebrow">DOWNLOAD</div>
       <h2>One binary pair, three packages.</h2>
-      <p class="lede">Every 0.9.0 package ships both <code>reticle.exe</code> and <code>reticle-gui.exe</code>. Use the one-liner, or pick a file.</p>
+      <p class="lede">Every 0.10.0 release ships the same binary pair — <code>reticle.exe</code> and <code>reticle-gui.exe</code> — in seven signed assets. Use the one-liner, or pick a file.</p>
       <div class="dl">
-        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">FULL</div><b>reticle-setup-0.9.0.exe</b><p>Bundled Chromium 162 kernel and both binaries. Per-user install, PATH, clean uninstall.</p><div class="meta">~328 MB · recommended</div></a>
-        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">LITE</div><b>reticle-setup-0.9.0-lite.exe</b><p>Both binaries, no bundled kernel — drives the Chrome or Edge you already have.</p><div class="meta">~9.9 MB · uses system browser</div></a>
-        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">PORTABLE</div><b>reticle-win-x64.zip</b><p>Unzip anywhere and run either binary. Keep <code>kernel-permissions.cmd</code> handy.</p><div class="meta">~444 MB · no install</div></a>
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">FULL</div><b>reticle-setup-0.10.0.exe</b><p>Bundled Chromium 162 kernel and both binaries. Per-user install, PATH, clean uninstall.</p><div class="meta">~329 MB · recommended</div></a>
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">PORTABLE</div><b>reticle-win-x64.zip</b><p>Unzip anywhere and run either binary. Keep <code>kernel-permissions.cmd</code> handy.</p><div class="meta">~445 MB · no install</div></a>
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">SCRIPT</div><b>reticle-install.ps1</b><p>The one-command installer — TLS 1.2, SHA256SUMS verification before atomic replace. Also ships <code>reticle-codesign.cer</code>.</p><div class="meta">12.6 KB · script</div></a>
       </div>
       <div class="install" style="margin-top: 26px;">
-        <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">install.ps1</span> | iex"</code>
+        <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">reticle-install.ps1</span> | iex"</code>
         <button id="copy-btn-2" aria-label="Copy install command">COPY</button>
       </div>
       <div class="docs">

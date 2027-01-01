@@ -71,6 +71,10 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
         "screenshot" => screenshot_tool(st, &space, &args).await,
         _ => match op_from_tool(name, &args) {
             Ok(Some(op)) => {
+                // --block-private-network：在取会话/起浏览器之前先做 SSRF 预检。
+                if let Err(e) = reticle_core::agent::cmd::precheck_ssrf(&policy, &op).await {
+                    return rpc_ok(id, tool_error(&e));
+                }
                 // 可选 per-call 引擎意图（open 的 engine 参数）：只影响新建 Space。
                 let launch_override = match arg_str(&args, "engine") {
                     Some(eng) => match reticle_core::kernel::EngineChoice::parse(eng) {

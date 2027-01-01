@@ -61,18 +61,22 @@ ref 由 `snapshot` 分配并绑定到当前文档：页面一跳转，旧 ref �
 **一行命令（PowerShell）** —— 下载 `reticle.exe`、加进 PATH、安装 agent skill、打印 MCP 配置：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/install.ps1 | iex"
+powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/reticle-install.ps1 | iex"
 ```
 
 **或者从 [Releases](https://github.com/yudian0707-bot/reticle/releases/latest) 挑一个：**
 
 | 文件 | 说明 |
 |------|------|
-| `reticle-setup-0.9.0.exe` | **完整安装包**（~328 MB）—— 自带 Chromium 162 内核**与 `reticle-gui.exe`**；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH，设 `RETICLE_KERNEL`，可干净卸载 |
-| `reticle-setup-0.9.0-lite.exe` | **精简安装包**（~9.9 MB）—— `reticle.exe` + `reticle-gui.exe`，用系统的 Chrome / Edge |
-| `reticle-win-x64.zip` | **免安装便携包**（~443 MB）—— 解压即用；**三种包都内置 GUI** |
+| `reticle-setup-0.10.0.exe` | **完整安装包**（~329 MB）—— 自带 Chromium 162 内核**与 `reticle-gui.exe`**；按用户装到 `%LOCALAPPDATA%\Programs
+eticle`，写 PATH、设 `RETICLE_KERNEL`，可干净卸载 |
+| `reticle-win-x64.zip` | **便携 zip**（~445 MB）—— 解压即用任一二进制；含 GUI 与自带内核 |
+| `reticle-install.ps1` | **一键安装脚本**（12.6 KB）—— 上面一行命令用到的就是它（TLS + SHA256SUMS 校验 + 原子替换） |
+| `reticle.exe` · `reticle-gui.exe` | 独立 CLI / GUI 二进制（与包内逐字节一致） |
+| `reticle-codesign.cer` | 自签代码签名公钥证书（`CN=reticle (self-signed)`） |
+| `SHA256SUMS.txt` | 上面 6 个文件的 SHA-256（`sha256sum -c SHA256SUMS.txt` → 6/6 OK） |
 
-上表为 0.9.0 实测发布字节（`328,440,120` / `9,905,312` / `444,453,766`）。
+上表为 0.10.0 实测发布字节（`328,700,312` / `445,250,886` / `24,863,056` / `15,945,552`）。
 
 <details>
 <summary>沙箱权限 · 代码签名 · 从源码构建</summary>
@@ -149,7 +153,7 @@ codex mcp add  reticle -- reticle mcp --space work
 - **CLI 精密终端** —— 统一风格引擎，严格零 ANSI（`--json`、管道、`NO_COLOR`）；`doctor` / `space list` / `tabs` / `network` / `flow` 全部琥珀·翡翠·朱砂语义；CDP Overlay 同步光学琥珀 `#D7A052`。
 - **Flow 2.0** —— 录制 `hover` / `dblclick` / `upload` / `tab`；`assert-text` / `assert-url` / `assert-selector` 断言；`flow inspect`；`--from-step N` 断点续跑；`--report out.html` 单文件回执（失败步内嵌截图 + `--observe` 摘要）。
 - **中文 UTF-8 免疫** —— `--target-file <path>` 与 `@file` 值参数（去 BOM、去末尾单换行），MSYS / PowerShell 下中文定位符与文本稳定。
-- **安装包内置 GUI** —— full / lite / portable 三种包都带 `reticle-gui.exe`；`install.ps1` 同时升级两个二进制，并按 PID 检查 PATH 上被占用的旧 `reticle.exe`。
+- **安装包内置 GUI** —— full / portable 包都带 `reticle-gui.exe`；`reticle-install.ps1` 同时升级两个二进制，并按 PID 检查 PATH 上被占用的旧 `reticle.exe`。
 - **静态展示站** —— 零依赖 [`docs/index.html`](docs/index.html)：明暗主题、真实 GUI 对比滑块、能力切换与海报画廊。
 
 0.7.0 的要点（连接池、Snapshot 降噪、多标签页、MCP 分档、`profile launch`）已收进 [`CHANGELOG.md`](CHANGELOG.md)。

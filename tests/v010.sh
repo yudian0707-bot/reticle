@@ -120,6 +120,11 @@ for bad in "http://127.0.0.1:$PORT/p1" "http://localhost:$PORT/p1" "http://169.2
   OUT="$("$BIN" --space bp --headless --block-private-network --json open "$bad" 2>&1)"; RC=$?
   if [ "$RC" = "5" ] && printf '%s' "$OUT" | grep -q "block-private-network"; then ok "SSRF 拦截 $bad"; else bad "SSRF 未拦 $bad (rc=$RC)"; fi
 done
+OUT="$("$BIN" --space bpz --headless --block-private-network --json open "http://127.0.0.1:$PORT/p1" 2>&1)"; RC=$?
+[ "$RC" = "5" ] && ok "SSRF 预检在起浏览器前拒绝" || bad "SSRF 预检 rc=$RC"
+if [ ! -f "$RETICLE_HOME/spaces/bpz.json" ]; then ok "被拒 URL 未新建 Space（无 bpz.json）"; else bad "被拒 URL 仍留下 Space 状态"; fi
+LEFTBPZ="$(powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object { \$_.CommandLine -like '*bpz*' } | Measure-Object).Count" 2>/dev/null | tr -cd '0-9')"
+eq "被拒 URL 未起浏览器进程" "$LEFTBPZ" "0"
 O="$("$BIN" --space bp --headless --block-private-network --json open about:blank 2>/dev/null)"
 eq "block-private-network 放行 about:blank" "$(printf '%s' "$O" | jget "d['ok']")" "True"
 eq "open 开启时附 block_private_network:true" "$(printf '%s' "$O" | jget "d.get('block_private_network')")" "True"

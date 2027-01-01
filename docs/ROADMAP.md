@@ -160,8 +160,8 @@
 - **Wave C（当前）**：光学标注精修（DPR 字体 + 黑曜外描边）、GUI 3.0 安全/推流/焦点/末标签加固与 `server.rs` 五文件拆分、安装包（`kernel-permissions.cmd` / 版本资源 / `install.ps1` / `reticle.iss`）、`publish-remotes.ps1` / `canary` 修复、展示站与全量文档 0.9.0 同步。
 - 终局：盲审 ≥8.5 且 0 P0/P1 → bump `0.9.0` → 双远端发版（先 550D 后 GitHub）。
 
-## 8. 0.10.0 —— Dual-Engine & Stealth Core（进行中）
+## 8. 0.10.0 —— Dual-Engine & Stealth Core（✅ 已发布 2027-01-02）
 
 - **Wave 1（本波，已交付待审）**：双引擎底座（Chromium + Obscura v0.3.0）、`EngineChoice/EngineCaps`、`--engine`/`--obscura`、Auto-Serve 持久化桥、`--engine auto` 失败回退 Chromium（`fallback_from`）、`reticle engine list|install|remove`、doctor/space list/MCP engine 字段；`tests/obscura.sh` 34 项（含 --chrome-arg 过滤回归）。
 - **Wave 2（本波，已交付待审）**：`--block-trackers`（200+ 规则）· `--block-private-network` SSRF 全链路（预检/落点复核/fetch 逐跳/Obscura 去 `--allow-private-network`）· `reticle emulate`（+MCP，26 工具）· `reticle links` / `reticle batch` · GUI 引擎微标 + Obscura 待机取景窗 · `scoop/reticle.json` · 展示站与全套文档 v0.10；`tests/v010.sh` 76 项，gate 20/20。
-- 终局：主控视觉总监终审（≥9.0）→ bump 0.10.0 → 双远端发版。
+- 终局：主控复核 + 独立视觉总监终审 8/8 APPROVE（≥9.1）→ **v0.10.0 已 bump、双远端正式发版（2027-01-02）**。

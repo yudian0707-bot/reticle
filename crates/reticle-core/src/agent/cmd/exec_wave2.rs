@@ -1,5 +1,6 @@
 //! 0.10.0 Wave 2 命令执行：`emulate` 与 `links`（从 exec_op.rs 拆出，保持该文件 ≤600 行）。
 
+use super::Policy;
 use super::*;
 use crate::action::{self, Target};
 use crate::error::{AbError, Result};
@@ -125,4 +126,33 @@ pub(crate) async fn exec_links(
         human,
         raw: None,
     })
+}
+
+/// SSRF 预检（0.10.0 终局精修）：`--block-private-network` 开启且命令是 Open / Fetch 时，
+/// 在 `Session::open` 拉起浏览器进程**之前**先校验一次，避免被拒的私网 URL 白起一个空闲 Space。
+/// （相对 URL 的 Fetch 需页面基址，无法脱离会话解析 → 留给 exec 阶段的逐跳防护。）
+pub async fn precheck_ssrf(policy: &Policy, op: &Op) -> Result<()> {
+    use crate::net::ssrf;
+    if !policy.block_private_network {
+        return Ok(());
+    }
+    match op {
+        Op::Open { url, .. } => {
+            let target = crate::url::normalise(url);
+            ssrf::check_url(&target).await?;
+        }
+        Op::Fetch { url, .. } => {
+            let t = url.trim();
+            if t.starts_with("http://") || t.starts_with("https://") {
+                ssrf::check_url(t).await?;
+            }
+        }
+        Op::Script { ops } => {
+            for o in ops {
+                Box::pin(precheck_ssrf(policy, o)).await?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }

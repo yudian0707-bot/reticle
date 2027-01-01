@@ -61,18 +61,22 @@ Refs are minted by `snapshot` and bound to the document: after a navigation old 
 **One command (PowerShell)** — downloads `reticle.exe`, adds it to PATH, installs the agent skill, prints the MCP config:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/install.ps1 | iex"
+powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/reticle-install.ps1 | iex"
 ```
 
 **Or pick a file from [Releases](https://github.com/yudian0707-bot/reticle/releases/latest):**
 
 | File | What it is |
 |------|------------|
-| `reticle-setup-0.9.0.exe` | **Full installer** (~328 MB) — bundles the Chromium 162 kernel **and `reticle-gui.exe`**; per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
-| `reticle-setup-0.9.0-lite.exe` | **Lite installer** (~9.9 MB) — `reticle.exe` + `reticle-gui.exe`; uses the system Chrome / Edge |
-| `reticle-win-x64.zip` | **Portable zip** (~443 MB) — unzip and run either binary; **both include the GUI** |
+| `reticle-setup-0.10.0.exe` | **Full installer** (~329 MB) — bundles the Chromium 162 kernel **and `reticle-gui.exe`**; per-user install to `%LOCALAPPDATA%\Programs
+eticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
+| `reticle-win-x64.zip` | **Portable zip** (~445 MB) — unzip and run either binary; includes the GUI and the bundled kernel |
+| `reticle-install.ps1` | **One-command installer** (12.6 KB) — the script behind the one-liner above (TLS + SHA256SUMS verify + atomic replace) |
+| `reticle.exe` · `reticle-gui.exe` | Standalone CLI / GUI binaries (same bytes as inside the packages) |
+| `reticle-codesign.cer` | Self-signed code-signing public certificate (`CN=reticle (self-signed)`) |
+| `SHA256SUMS.txt` | SHA-256 for the six files above (`sha256sum -c SHA256SUMS.txt` → 6/6 OK) |
 
-Volumes are the measured 0.9.0 release bytes (`328,440,120` / `9,905,312` / `444,453,766`).
+Volumes are the measured 0.10.0 release bytes (`328,700,312` / `445,250,886` / `24,863,056` / `15,945,552`).
 
 <details>
 <summary>Sandbox permissions · code signing · building from source</summary>
@@ -153,7 +157,7 @@ Full contract: [`docs/protocol.md`](docs/protocol.md).
 - **CLI — precision terminal.** One style engine with a strict zero-ANSI guarantee (`--json`, pipes, `NO_COLOR`); amber / jade / vermilion semantics across `doctor`, `space list`, `tabs`, `network` and `flow`; the CDP overlay now uses the same optical amber `#D7A052`.
 - **Flow 2.0.** Record `hover` / `dblclick` / `upload` / `tab`, assert with `assert-text` / `assert-url` / `assert-selector`, inspect with `flow inspect`, resume with `--from-step N`, and export a self-contained `--report out.html` with inline failure screenshots and an `--observe` summary.
 - **UTF-8 immune.** `--target-file <path>` and `@file` values (BOM-stripped, one trailing newline trimmed) keep Chinese locators and text stable on MSYS and PowerShell.
-- **Installers ship the GUI.** Full, lite and portable builds all include `reticle-gui.exe`; `install.ps1` upgrades both binaries and detects a stale, locked `reticle.exe` earlier on PATH by PID instead of silently keeping it.
+- **Installers ship the GUI.** Full and portable builds all include `reticle-gui.exe`; `reticle-install.ps1` upgrades both binaries and detects a stale, locked `reticle.exe` earlier on PATH by PID instead of silently keeping it.
 - **Showcase site.** A zero-dependency [`docs/index.html`](docs/index.html) with dark / light themes, a real GUI comparison slider, capability tabs and the poster gallery.
 
 0.7.0 (connection pool, snapshot noise control, tabs, MCP tiers, `profile launch`) now lives in [`CHANGELOG.md`](CHANGELOG.md).

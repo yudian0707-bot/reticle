@@ -112,6 +112,8 @@ async fn run_op_inner(
     plan: reticle_core::kernel::EngineChoice,
     fallback_from: Option<&str>,
 ) -> Result<()> {
+    // --block-private-network：先预检再决定是否拉起/复用浏览器（拒绝时不新建 Space）。
+    agent::cmd::precheck_ssrf(&ctx.policy, op).await?;
     let want_json = op_want_json(op, ctx.json);
     let started = Instant::now();
     let annotate = should_annotate(ctx, plan);

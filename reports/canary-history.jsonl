@@ -2,3 +2,4 @@
 {"ts": "2026-12-27 09:45 +08:00", "version": "0.8.0", "passed": 15, "total": 15, "p95_open_ms": 4096, "p95_snapshot_ms": 1100, "failed_sites": [], "warnings": [], "report_age_min": 0.0}
 {"ts": "2026-12-27 10:01 +08:00", "version": "0.8.0", "passed": 15, "total": 15, "p95_open_ms": 4044, "p95_snapshot_ms": 1264, "failed_sites": [], "warnings": [], "report_age_min": 0.0}
 {"ts": "2026-12-30 03:29 +08:00", "version": "0.9.0", "passed": 15, "total": 15, "p95_open_ms": 4211, "p95_snapshot_ms": 1314, "failed_sites": [], "warnings": [], "report_age_min": 2.2}
+{"ts": "2027-01-02 04:28 +08:00", "version": "0.10.0", "passed": 15, "total": 15, "p95_open_ms": 5698, "p95_snapshot_ms": 1089, "failed_sites": [], "warnings": ["open p95 5698 ms 较基线 4122 ms 退化 >35%"], "report_age_min": 0.2}

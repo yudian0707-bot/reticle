@@ -10,8 +10,8 @@
   Steps:
     [1/4] git push origin main ; git push origin --tags
     [2/4] with -WithGiteaRelease: create/update the Gitea Release for v<Version> and
-          upload the 7 assets from dist\ (full, lite, zip, reticle.exe, reticle-gui.exe,
-          install.ps1, SHA256SUMS.txt); body = docs\releases\v<Version>.md
+          upload the 7 assets from dist (full setup, zip, reticle.exe, reticle-gui.exe,
+          reticle-install.ps1, reticle-codesign.cer, SHA256SUMS.txt); body = docseleases<Version>.md
     [3/4] git push github main ; git push github --tags
     [4/4] verify origin/main == github/main and every tag agrees on both remotes
 
@@ -170,11 +170,11 @@ Ensure ($githubUrl -match "github\.com/yudian0707-bot/reticle(\.git)?/?$") `
 
 $assetNames = @(
     ("reticle-setup-" + $Version + ".exe"),
-    ("reticle-setup-" + $Version + "-lite.exe"),
     "reticle-win-x64.zip",
     "reticle.exe",
     "reticle-gui.exe",
-    "install.ps1",
+    "reticle-install.ps1",
+    "reticle-codesign.cer",
     "SHA256SUMS.txt"
 )
 if ($WithGiteaRelease) {

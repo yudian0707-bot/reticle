@@ -2961,7 +2961,7 @@ dependencies = [
 
 [[package]]
 name = "reticle-api"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "reticle-core",
@@ -2973,7 +2973,7 @@ dependencies = [
 
 [[package]]
 name = "reticle-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "reticle-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3015,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "reticle-gui"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
