@@ -22,12 +22,17 @@ use reticle_core::kernel::LaunchOptions;
 use reticle_core::paths;
 
 pub async fn run(cli: Cli) -> Result<u8> {
-    let launch = LaunchOptions {
+    let mut launch = LaunchOptions {
         kernel_path: cli.chrome.clone(),
         headless: !cli.headful,
         extra_args: cli.chrome_args.clone(),
         ..LaunchOptions::default()
     };
+    apply_engine_opts(&mut launch, &cli.engine_opts)?;
+    // auto 规则：--headful 需要真窗口浏览器 → 直接 Chromium（Obscura 无头）。
+    if launch.engine == reticle_core::kernel::EngineChoice::Auto && !launch.headless {
+        launch.engine = reticle_core::kernel::EngineChoice::Chromium;
+    }
     // 全局 --space 与 space 子命令用同一套命名规则：只允许 [A-Za-z0-9_-]。
     // 不校验的话 "a b" 会被 sanitize 成 a_b 与真正的 a_b 撞同一个状态文件。
     if paths::sanitize(&cli.space) != cli.space {
@@ -76,6 +81,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
             | Command::Spaces
             | Command::Doctor
             | Command::Serve { .. }
+            | Command::Engine { .. }
             | Command::Mcp { .. }
             | Command::Gui { .. }
             | Command::TestServer { .. }
@@ -86,6 +92,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
 
     match cli.cmd {
         Command::Serve { port, token } => serve(&ctx, port, token).await,
+        Command::Engine { action } => engine_cmd(&ctx, action).await,
         Command::Doctor => doctor(&ctx).await,
         Command::Connect {
             target,

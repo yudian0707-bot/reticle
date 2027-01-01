@@ -117,6 +117,18 @@ Full contract: [`docs/protocol.md`](docs/protocol.md).
 - Exit codes: `0` ok · `1` error · `2` bad arguments · `3` kernel unavailable · `4` element not found · `5` safety gate.
 - Kernels run headless by default; pass `--headful` for a visible window.
 
+## What's new in 0.10.0 (Wave 1) — Dual-Engine
+
+- **Second engine: Obscura** (pure-Rust headless CDP, ~20 ms cold start) next to Chromium — `--engine chromium|obscura|auto`, `--obscura <path>`.
+  Spaces remember their engine; explicit conflicts tell you to `space close` first.
+- **Auto-Serve persistence bridge**: one-shot CLI commands against an Obscura Space transparently keep a `reticle serve --port 0` alive so
+  `open → snapshot -i → click @ref → read → screenshot --annotate → pdf` share the same page across processes.
+- **`--engine auto`**: new Spaces prefer Obscura when installed; if Obscura fails to start or hits an incompatible error, reticle releases the
+  Space, retries once on Chromium and reports `"engine":"chrome","fallback_from":"obscura"`.
+- **`reticle engine list | install obscura [--version v0.3.0] [--variant stealth] [--url <zip>] | remove obscura [--yes]`**;
+  `doctor` shows an Obscura row; `space list` / MCP `spaces` carry `engine`; MCP `open` accepts `engine`.
+- `tests/obscura.sh` (34 checks) covers engine list/doctor, cross-CLI persistence, auto fallback and engine install/remove — runs the real engine when installed, skips cleanly otherwise.
+
 ## What's new in 0.9.0 — Rock-Solid & Token-Sharp
 
 - **Wave A — bulletproof core.** 8 P0 + 23 P1 from a line-by-line audit and the 2026 benchmark scan: `@ref` parsing, SessionPool poisoning, strict MCP HTTP Origin, allowlist-safe fetch redirects, injected-script fixes, Flow 2.0 asserts, attach reclamation.

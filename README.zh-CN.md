@@ -117,6 +117,14 @@ codex mcp add  reticle -- reticle mcp --space work
 - 退出码：`0` 成功 · `1` 通用错误 · `2` 参数错误 · `3` 内核不可用 · `4` 元素未找到 · `5` 安全闸门。
 - 内核默认无头（headless）；要看得见的窗口加 `--headful`。
 
+## 0.10.0 新增（Wave 1）—— 双引擎
+
+- **第二引擎 Obscura**（纯 Rust 无头 CDP，约 20ms 冷启）与 Chromium 并存：`--engine chromium|obscura|auto`、`--obscura <path>`；Space 记住自己的引擎，显式冲突会提示先 `space close`。
+- **Auto-Serve 持久化桥**：单条 CLI 访问 Obscura Space 时自动后台保活 `reticle serve --port 0`，`open → snapshot -i → click @ref → read → screenshot --annotate → pdf` 跨进程共享同一页面。
+- **`--engine auto`**：新 Space 装了 Obscura 就优先选它；Obscura 启动失败 / 不兼容时释放 Space 并回退 Chromium 重试一次，JSON 附 `"engine":"chrome","fallback_from":"obscura"`。
+- **`reticle engine list | install obscura [--version v0.3.0] [--variant stealth] [--url <zip>] | remove obscura [--yes]`**；`doctor` 增 Obscura 行；`space list` / MCP `spaces` 带 `engine`；MCP `open` 接受 `engine`。
+- `tests/obscura.sh` 34 项真机检查：engine list/doctor、跨 CLI 持久化、auto 回退、engine install/remove（未装 Obscura 时优雅 skip）。
+
 ## 0.9.0 新增 —— Rock-Solid & Token-Sharp
 
 - **Wave A 铁壁排雷**：逐行审计 + 2026 同类标杆对标，8 P0 + 23 P1 清零（`@ref` 解析、SessionPool 中毒、MCP HTTP Origin、allowlist fetch 重定向、注入脚本、Flow 2.0 断言、attach 回收）。

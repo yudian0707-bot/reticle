@@ -31,6 +31,15 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
   支持切 Space、滚轮/右键/快捷键、双主题（Dark · Optical Ink / Light · Studio Paper）、事件流、Aim 元素检视卡与双环准星。
   本地服务（0.9.0 起）每会话随机 token：`GET /` 内联下发，`/api/*` 与 `/ws` 需 `X-Reticle-Token`（或 cookie）；Host/Origin 严格白名单，跨站 403。
 
+## 双引擎（0.10.0 Wave 1：Chromium + Obscura）
+
+- 全局 `--engine chromium|obscura|auto`（或 env `RETICLE_ENGINE`）、`--obscura <obscura.exe 路径>`（或 env `RETICLE_OBSCURA`）；默认 chromium 完全兼容旧用法。
+- Space 会记住落盘引擎（`space list` 的 ENGINE 列 / `--json` 的 `engine` 字段）：之后不带 `--engine` 的命令自动沿用；对已有 Space 显式换引擎会报错，先 `reticle space close <name>`。
+- `--engine obscura` 记住：Obscura 每条 CDP 连接独占一个 isolate；CLI 会自动后台拉起 `reticle serve --port 0` 做长连接池，保证 `open → snapshot -i → click @ref → read → screenshot --annotate → pdf` 跨进程共享页面。用完 `reticle space close <name>` 关掉内核。
+- `--engine auto`：新 Space 优先 Obscura；启动失败/不兼容自动回退 Chromium 重试一次，JSON 带 `engine:"chrome"` 与 `fallback_from:"obscura"`。
+- `reticle engine list [--json]` / `reticle engine install obscura [--version v0.3.0] [--variant stealth] [--url <zip>]` / `reticle engine remove obscura [--yes]`；`reticle doctor` 有「引擎（Obscura）」体检行。
+- Obscura 能力差异：无 SystemInfo（用 spawn pid）、`createIsolatedWorld` 与主世界共享 window（`window.__ab` 已非枚举挂载）、无 attach/screencast、`--allow-private-network` 才放行 127.0.0.1/局域网。
+
 ## 接管用户已经在运行的浏览器（attach）
 
 ```bash

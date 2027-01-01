@@ -63,11 +63,36 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
         "snapshot" => snapshot_tool(st, &space, &policy, effective, &args).await,
         "screenshot" => screenshot_tool(st, &space, &args).await,
         _ => match op_from_tool(name, &args) {
-            Ok(Some(op)) => st
-                .pool
-                .exec(&space, &policy, effective, op)
-                .await
-                .map(|reply| reply.json),
+            Ok(Some(op)) => {
+                // 可选 per-call 引擎意图（open 的 engine 参数）：只影响新建 Space。
+                let launch_override = match arg_str(&args, "engine") {
+                    Some(eng) => match reticle_core::kernel::EngineChoice::parse(eng) {
+                        Ok(c) => {
+                            let mut l = st.pool.launch().clone();
+                            l.engine = c;
+                            l.engine_explicit = true;
+                            if l.engine == reticle_core::kernel::EngineChoice::Auto && !l.headless {
+                                l.engine = reticle_core::kernel::EngineChoice::Chromium;
+                            }
+                            Some(l)
+                        }
+                        Err(e) => return rpc_ok(id, tool_error(&e)),
+                    },
+                    None => None,
+                };
+                match &launch_override {
+                    Some(l) => st
+                        .pool
+                        .exec_with_launch(&space, &policy, effective, l, op)
+                        .await
+                        .map(|reply| reply.json),
+                    None => st
+                        .pool
+                        .exec(&space, &policy, effective, op)
+                        .await
+                        .map(|reply| reply.json),
+                }
+            }
             Ok(None) => Err(AbError::BadArg(format!("未知工具: {name}"))),
             Err(e) => Err(e),
         },

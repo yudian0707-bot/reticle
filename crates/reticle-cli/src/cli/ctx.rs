@@ -84,6 +84,20 @@ impl Ctx {
         self.read_arg(raw)
     }
 
+    /// 轻量克隆（auto 回退 Chromium 重试时改 launch 用）。
+    pub(crate) fn shallow_clone(&self) -> Ctx {
+        Ctx {
+            space: self.space.clone(),
+            json: self.json,
+            launch: self.launch.clone(),
+            policy: self.policy.clone(),
+            approve: self.approve,
+            approve_raw: self.approve_raw.clone(),
+            direct: self.direct,
+            target_file: self.target_file.clone(),
+        }
+    }
+
     /// `--approve` 原始值（转发给 serve）。
     pub(crate) fn approve_flag(&self) -> Option<&str> {
         self.approve_raw.as_deref()

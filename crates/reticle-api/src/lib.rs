@@ -237,6 +237,14 @@ struct CmdRequest {
     /// CLI 的 `--observe`：动作后附带页面观测
     #[serde(default)]
     observe: bool,
+    /// 引擎意图（0.10.0）：chromium|obscura|auto（per-request，仅新建会话时生效）
+    #[serde(default)]
+    engine: Option<String>,
+    #[serde(default)]
+    engine_explicit: bool,
+    /// 显式 obscura.exe 路径
+    #[serde(default)]
+    obscura: Option<String>,
     /// 命令本身（serde tag = "op"）
     op: Op,
 }
@@ -246,6 +254,28 @@ struct CmdRequest {
 /// 为什么要有 raw：调用方（比如 Alma 自己的 `ab` 脚本）不需要 {ok,stdout,exit_code}
 /// 这层信封，也不想为此启动一个 JSON 解析器（Windows 上 python 冷启动 250-300ms，
 /// 比浏览器本身还慢）。raw=1 时直接吐命令的正文，HTTP 状态码就是退出码语义。
+/// 依据请求体里的引擎字段构造 per-request LaunchOptions 覆盖（没有则 None）。
+fn engine_override(
+    state: &ApiState,
+    body: &CmdRequest,
+) -> reticle_core::Result<Option<LaunchOptions>> {
+    if body.engine.is_none() && body.obscura.is_none() {
+        return Ok(None);
+    }
+    let mut launch = state.pool.launch().clone();
+    if let Some(eng) = &body.engine {
+        launch.engine = reticle_core::kernel::EngineChoice::parse(eng)?;
+        launch.engine_explicit = body.engine_explicit;
+    }
+    if let Some(ob) = &body.obscura {
+        launch.obscura_path = Some(std::path::PathBuf::from(ob));
+    }
+    if launch.engine == reticle_core::kernel::EngineChoice::Auto && !launch.headless {
+        launch.engine = reticle_core::kernel::EngineChoice::Chromium;
+    }
+    Ok(Some(launch))
+}
+
 #[derive(Debug, Deserialize)]
 struct RawQuery {
     #[serde(default)]
@@ -280,7 +310,7 @@ async fn cmd_route(
             error_response(err)
         }
     };
-    let space = space_of(body.space);
+    let space = space_of(body.space.clone());
     let started = Instant::now();
     if name != body.op.name() {
         return fail(AbError::BadArg(format!(
@@ -288,16 +318,29 @@ async fn cmd_route(
             body.op.name()
         )));
     }
-    let policy = Policy::new(body.allow).with_observe(body.observe);
+    let policy = Policy::new(body.allow.clone()).with_observe(body.observe);
     let approval = match Approval::from_flag(body.approve.as_deref().unwrap_or("")) {
         Ok(a) => a,
         Err(e) => return fail(e),
     };
 
+    let launch_override = match engine_override(&state, &body) {
+        Ok(v) => v,
+        Err(e) => return fail(e),
+    };
     if let Err(e) = cmd::precheck(&policy, &body.op) {
         return fail(e);
     }
-    let reply = match state.pool.exec(&space, &policy, approval, body.op).await {
+    let exec_result = match &launch_override {
+        Some(l) => {
+            state
+                .pool
+                .exec_with_launch(&space, &policy, approval, l, body.op)
+                .await
+        }
+        None => state.pool.exec(&space, &policy, approval, body.op).await,
+    };
+    let reply = match exec_result {
         Ok(r) => r,
         Err(e) => return fail(e),
     };

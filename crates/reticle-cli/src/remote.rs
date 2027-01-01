@@ -41,6 +41,7 @@ pub fn discover() -> Option<ServeClient> {
 /// * `Ok(Some(stdout))`：serve 已完成，stdout 就是 CLI 该原样写出的字节；
 /// * `Ok(None)`：没有 serve / 连不上 / 响应不可解析 —— 调用方回退直连；
 /// * `Err(e)`：serve 明确执行了命令并失败（不重放，避免副作用跑两遍）。
+#[allow(clippy::too_many_arguments)]
 pub async fn try_exec(
     space: &str,
     allow: &[String],
@@ -48,6 +49,7 @@ pub async fn try_exec(
     op: &Op,
     want_json: bool,
     observe: bool,
+    launch: &reticle_core::kernel::LaunchOptions,
 ) -> Result<Option<String>, AbError> {
     let Some(client) = discover() else {
         return Ok(None);
@@ -58,6 +60,9 @@ pub async fn try_exec(
         "approve": approve,
         "json": want_json,
         "observe": observe,
+        "engine": launch.engine.as_str(),
+        "engine_explicit": launch.engine_explicit,
+        "obscura": launch.obscura_path.as_ref().map(|p| p.display().to_string()),
         "op": op,
     })
     .to_string();

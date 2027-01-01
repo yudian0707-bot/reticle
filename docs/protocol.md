@@ -544,3 +544,12 @@ S9 补充的边界（如实记录）：
 - 新增/变更输出：`/api/state` 多 `viewport:{vw,vh}|null`（来自 screencastFrame metadata）且 browser PID 有缓存；
   WS `hello` 带 `viewport`，每帧 `frame` 带 `vw`/`vh`；`POST /api/flow/append` 仅允许 `op ∈ {click,dblclick,hover,type,press,scroll}`；
   `api_tabs("close")` 关最后一个标签时先开 `about:blank` 再关旧页。
+
+## 9. v0.10.0 Wave 1 —— 双引擎（Chromium + Obscura）
+
+- 全局参数：`--engine <chromium|obscura|auto>`（env `RETICLE_ENGINE`，默认 chromium）、`--obscura <PATH>`（或 env `RETICLE_OBSCURA`）。
+- 落盘规则：`SpaceState.kernel_kind ∈ chrome|edge|obscura`；未显式 `--engine` 时沿用落盘引擎；显式冲突（Chromium↔Obscura）→ `bad_arg` 提示先 `reticle space close <name>`。
+- `--engine auto`：新 Space 且本机有 Obscura → 选 Obscura；落盘 Space 沿用；Obscura 启动失败 / 不兼容错误 → 释放 Space 回退 Chromium 重试一次，JSON 附 `"engine":"chrome","fallback_from":"obscura"`。
+- 持久化：Obscura 每 CDP WS 连接独占 isolate —— CLI 在无 `serve.json` 时自动后台拉起 `reticle serve --port 0`，`/cmd/*` 请求体可带 `"engine"`、`"engine_explicit"`、`"obscura"` 作 per-request 新建会话覆盖（`SessionPool::exec_with_launch`）。
+- `reticle engine list|install obscura [--version|--variant|--url]|remove obscura [--yes]`；`doctor` 增「引擎（Obscura）」；`space list` / MCP `spaces` 增 `engine` 字段；MCP `open` 增 `engine` 参数。
+- 能力差异（`EngineCaps`）：Obscura `true_isolated_world=false`（createIsolatedWorld 共享 window）、`system_info_pid=false`（用 spawn pid）、无 attach/screencast、`overlay_supported=true`、冷启 `~20ms`。

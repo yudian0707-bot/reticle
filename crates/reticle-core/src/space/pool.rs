@@ -135,6 +135,15 @@ impl SessionPool {
 
     /// 取（必要时新建）缓存会话；并发首开只会留一条连接。
     pub async fn get(&self, space: &str) -> Result<CachedSession> {
+        self.get_with(space, None).await
+    }
+
+    /// 同 [`Self::get`]，但**新建**会话时用 `launch` 覆盖池的默认启动选项（per-request 引擎意图）。
+    pub async fn get_with(
+        &self,
+        space: &str,
+        launch: Option<&LaunchOptions>,
+    ) -> Result<CachedSession> {
         {
             let mut map = match self.entries.lock() {
                 Ok(m) => m,
@@ -149,7 +158,7 @@ impl SessionPool {
                 }
             }
         }
-        let session = Session::open(space, &self.launch).await?;
+        let session = Session::open(space, launch.unwrap_or(&self.launch)).await?;
         let fresh = CachedSession {
             client: Arc::new(std::sync::Mutex::new(session.client.clone())),
             sess: Arc::new(tokio::sync::Mutex::new(session)),
@@ -210,9 +219,33 @@ impl SessionPool {
         approval: Approval,
         op: Op,
     ) -> Result<Reply> {
+        self.exec_inner(space, policy, approval, None, op).await
+    }
+
+    /// 同 [`Self::exec`]，但新建缓存会话时按 `launch` 覆盖启动选项（serve 转发带引擎意图）。
+    pub async fn exec_with_launch(
+        &self,
+        space: &str,
+        policy: &Policy,
+        approval: Approval,
+        launch: &LaunchOptions,
+        op: Op,
+    ) -> Result<Reply> {
+        self.exec_inner(space, policy, approval, Some(launch), op)
+            .await
+    }
+
+    async fn exec_inner(
+        &self,
+        space: &str,
+        policy: &Policy,
+        approval: Approval,
+        launch: Option<&LaunchOptions>,
+        op: Op,
+    ) -> Result<Reply> {
         if let Op::Dialog { action } = &op {
             if self.has(space) {
-                let entry = self.get(space).await?;
+                let entry = self.get_with(space, launch).await?;
                 return cmd::dialog_with_client(&entry.client(), space, action).await;
             }
             return cmd::exec_dialog_light(space, &op).await;
@@ -220,7 +253,7 @@ impl SessionPool {
 
         let sideless = !op.has_side_effect();
         let name = op.name();
-        let entry = self.get(space).await?;
+        let entry = self.get_with(space, launch).await?;
         let closed_before = entry.transport_closed();
         let mut guard = entry.sess.lock().await;
         match cmd::exec(&mut guard, space, policy, approval, op.clone()).await {
@@ -238,7 +271,7 @@ impl SessionPool {
                 self.invalidate(space);
                 if sideless || closed_before || closed_now {
                     tracing::warn!(space = %space, cmd = %name, error = %e, "缓存连接失效，重开一次");
-                    let entry = self.get(space).await?;
+                    let entry = self.get_with(space, launch).await?;
                     let mut guard = entry.sess.lock().await;
                     let out = cmd::exec(&mut guard, space, policy, approval, op).await;
                     if out.is_ok() {

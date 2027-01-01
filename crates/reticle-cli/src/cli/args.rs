@@ -1,4 +1,6 @@
 use super::actions::*;
+use super::engine::{EngineAction, EngineOpts};
+use super::misc_opts::MiscOpts;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -22,6 +24,14 @@ pub struct Cli {
         help_heading = "全局参数"
     )]
     pub space: String,
+
+    /// 全局引擎参数（--engine / --obscura）
+    #[command(flatten)]
+    pub engine_opts: EngineOpts,
+
+    /// 低频全局参数（verbose / log-json / 兼容 headless）
+    #[command(flatten)]
+    pub misc_opts: MiscOpts,
 
     /// 输出单行 JSON 到 stdout
     #[arg(long, global = true, help_heading = "全局参数")]
@@ -58,14 +68,6 @@ pub struct Cli {
     )]
     pub headful: bool,
 
-    /// 已废弃的兼容参数：现默认已 headless，传入为 no-op
-    #[arg(long, global = true, help_heading = "全局参数")]
-    pub headless: bool,
-
-    /// 输出调试日志
-    #[arg(long, global = true, short = 'v', help_heading = "全局参数")]
-    pub verbose: bool,
-
     /// 允许导航的域名（可重复；自动包含子域）。不传 = 不限制
     #[arg(
         long = "allow-domain",
@@ -78,10 +80,6 @@ pub struct Cli {
     /// allowlist 文件（每行一个域名，`#` 开头为注释）
     #[arg(long, global = true, value_name = "PATH", help_heading = "全局参数")]
     pub allowlist: Option<PathBuf>,
-
-    /// 文件日志写成 JSON Lines（结构化日志，S6）
-    #[arg(long = "log-json", global = true, help_heading = "全局参数")]
-    pub log_json: bool,
 
     /// 跳过常驻 serve，强制走直连（排查用）
     #[arg(long, global = true, help_heading = "全局参数")]
@@ -135,6 +133,11 @@ pub enum Command {
         /// 除 /health 外需要的 Bearer token
         #[arg(long)]
         token: Option<String>,
+    },
+    /// 引擎管理：list / install <name> / remove <name>
+    Engine {
+        #[command(subcommand)]
+        action: EngineAction,
     },
     /// 环境自检
     Doctor,
@@ -240,7 +243,6 @@ pub enum Command {
         expression: String,
     },
     /// 接管已在运行的浏览器（Chrome/Edge）：connect <port|url|ws> 或 connect --auto-connect
-    ///
     /// 接管后该 Space 标记为 mode=attached：所有命令照常可用，但 reticle 永不 taskkill / 关闭它；
     /// `space reap` 输出 skip_attached，`space close` 只断开接管。
     Connect {
@@ -250,7 +252,6 @@ pub enum Command {
         #[arg(long, value_name = "DIR")]
         user_data_dir: Option<PathBuf>,
         /// 钉住一个标签页：`--pin-tab` = 默认标签页；`--pin-tab 2` = 第 2 个；也收 targetId / URL / 标题片段。
-        /// 被关掉报 tab_gone；被别的 Space 钉住或标签页无响应报 tab_locked
         #[arg(long, value_name = "TARGET", num_args = 0..=1, default_missing_value = "")]
         pin_tab: Option<String>,
         /// 等 Chrome 144+「允许远程调试」确认框的最长秒数（默认：--auto-connect 25s，显式端口 10s）

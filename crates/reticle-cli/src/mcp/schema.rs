@@ -17,7 +17,7 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "open",
             "description": "打开 URL（支持裸域名；域名受 allowlist 限制）",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"url": {{"type": "string", "description": "目标 URL / 域名 / 本地文件路径"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"url": {{"type": "string", "description": "目标 URL / 域名 / 本地文件路径"}}, "engine": {{"type": "string", "enum": ["chromium", "obscura", "auto"], "description": "引擎选择（仅新建 Space 生效；默认 chromium）"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
             )),
         }),
         json!({

@@ -28,9 +28,17 @@ fn main() -> ExitCode {
             }
     );
     let _log_guard = reticle_core::logging::init_with_file(
-        if parsed.verbose { Some("debug") } else { None },
-        parsed.log_json,
-        reticle_core::logging::file_logging_wanted(parsed.verbose, parsed.log_json, resident),
+        if parsed.misc_opts.verbose {
+            Some("debug")
+        } else {
+            None
+        },
+        parsed.misc_opts.log_json,
+        reticle_core::logging::file_logging_wanted(
+            parsed.misc_opts.verbose,
+            parsed.misc_opts.log_json,
+            resident,
+        ),
     );
     // 顺手清 7 天前的自动截图（失败忽略）。
     reticle_core::paths::cleanup_old_screenshots(7);

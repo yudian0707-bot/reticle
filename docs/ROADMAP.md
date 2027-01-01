@@ -159,3 +159,8 @@
 - **Wave B（已合入 `0bcdbb5`）**：`snapshot -i/--depth`（−92.4% chars）、`reticle read` + MCP `read`（25 工具）、`screenshot --annotate/--target`、`--delta`、`back/forward/reload/pdf`、CLI `assert-*`、`@file` 扩面；盲审 8.6/10（0 P0 / 1 P1 已修）；gate 18/18。
 - **Wave C（当前）**：光学标注精修（DPR 字体 + 黑曜外描边）、GUI 3.0 安全/推流/焦点/末标签加固与 `server.rs` 五文件拆分、安装包（`kernel-permissions.cmd` / 版本资源 / `install.ps1` / `reticle.iss`）、`publish-remotes.ps1` / `canary` 修复、展示站与全量文档 0.9.0 同步。
 - 终局：盲审 ≥8.5 且 0 P0/P1 → bump `0.9.0` → 双远端发版（先 550D 后 GitHub）。
+
+## 8. 0.10.0 —— Dual-Engine & Stealth Core（进行中）
+
+- **Wave 1（本波，已交付待审）**：双引擎底座（Chromium + Obscura v0.3.0）、`EngineChoice/EngineCaps`、`--engine`/`--obscura`、Auto-Serve 持久化桥、`--engine auto` 失败回退 Chromium（`fallback_from`）、`reticle engine list|install|remove`、doctor/space list/MCP engine 字段；`tests/obscura.sh` 34 项（含 --chrome-arg 过滤回归）。
+- Wave 2+：待主控下令（`--block-private-network` 默认化、stealth 吸收、更多能力对齐）。

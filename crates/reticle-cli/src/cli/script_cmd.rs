@@ -76,52 +76,91 @@ pub(crate) fn op_want_json(op: &agent::cmd::Op, global_json: bool) -> bool {
 
 /// 单条命令的执行入口。
 ///
-/// 1. 有 serve 就转发（命中即返回；serve 输出的 stdout 与直连逐字节一致）；
-/// 2. 没有 serve / 连不上 / 响应坏 → 直连（`--direct` 强制走这条）；
-/// 3. serve 真的执行了命令并报错 → 原样返回错误，**不重放**（避免 click 跑两次）。
+/// 1. Obscura Space：先确保有常驻 serve（auto-serve 桥），让命令走 SessionPool 长连接；
+/// 2. 有 serve 就转发（命中即返回；输出与直连一致，可带 engine / fallback_from 标注）；
+/// 3. 没有 serve / 连不上 / 响应坏 → 直连（`--direct` 强制走这条）；
+/// 4. serve 真的执行了命令并报错 → 原样返回错误，不重放；
+/// 5. `--engine auto` 选中 Obscura 却失败 → 释放该 Space 并透明回退 Chromium 重试一次。
 pub(crate) async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
-    // 参数/策略错误在拉起内核之前就报（与 S1/S2 的退出码语义一致）。
     agent::cmd::precheck(&ctx.policy, &op)?;
-    let want_json = op_want_json(&op, ctx.json);
+    let plan = planned_engine(ctx);
+    let fallback_ok = auto_fallback_eligible(ctx, plan);
+    match run_op_inner(ctx, &op, plan, None).await {
+        Ok(()) => Ok(0),
+        Err(e) if fallback_ok && is_fallback_error(&e) => {
+            tracing::info!(error = %e, space = %ctx.space, "auto 模式 Obscura 失败，释放 Space 并回退 Chromium 重试一次");
+            release_space(&ctx.space).await;
+            let mut ctx2 = ctx.shallow_clone();
+            ctx2.launch.engine = reticle_core::kernel::EngineChoice::Chromium;
+            ctx2.launch.engine_explicit = true;
+            run_op_inner(
+                &ctx2,
+                &op,
+                reticle_core::kernel::EngineChoice::Chromium,
+                Some("obscura"),
+            )
+            .await?;
+            Ok(0)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn run_op_inner(
+    ctx: &Ctx,
+    op: &agent::cmd::Op,
+    plan: reticle_core::kernel::EngineChoice,
+    fallback_from: Option<&str>,
+) -> Result<()> {
+    let want_json = op_want_json(op, ctx.json);
     let started = Instant::now();
-    // `--record` 必须在本地直连执行：serve 那侧不认识 flow 文件，远端跑完录不到。
+    let annotate = should_annotate(ctx, plan);
+    let label = engine_label(ctx, plan);
+    let is_obscura = plan == reticle_core::kernel::EngineChoice::Obscura;
+    // `--record` 必须在本地直连执行（serve 不认识 flow 文件，远端跑完录不到）。
     if !ctx.direct && ctx.policy.record.is_none() {
+        if is_obscura {
+            let _ = ensure_serve().await;
+        }
         match crate::remote::try_exec(
             &ctx.space,
             &ctx.policy.allow,
             ctx.approve_flag(),
-            &op,
+            op,
             want_json,
             ctx.policy.observe,
+            &ctx.launch,
         )
         .await
         {
             Ok(Some(stdout)) => {
-                log_route(&op, "server_hit", started);
-                print!("{stdout}");
+                log_route(op, "server_hit", started);
+                let text = if want_json && annotate {
+                    decorate_json(&stdout, label, fallback_from)
+                } else {
+                    stdout
+                };
+                print!("{text}");
                 use std::io::Write as _;
                 let _ = std::io::stdout().flush();
-                return Ok(0);
+                return Ok(());
             }
             Ok(None) => {}
             Err(e) if !op.has_side_effect() && matches!(e, AbError::Other(_) | AbError::Io(_)) => {
-                log_route(&op, "serve_err_fallback", started);
+                log_route(op, "serve_err_fallback", started);
             }
             Err(e) => {
-                log_route(&op, "server_err", started);
+                log_route(op, "server_err", started);
                 return Err(e);
             }
         }
     }
-    // 直连：dialog 不能先建完整会话。弹框开着时渲染进程被 JS 阻塞，`Session::open` 里的
-    // `Page.enable` / `Runtime.enable` 等不到回应（实测卡满 20 s 超时）；而这条命令只需要
-    // 「连 ws + attach + enable + handle」四步，走 `space::DialogChannel` 轻量通道。
-    // （serve 命中时不走这里：serve 的缓存会话早就 enable 过 Page，它才接得住弹框。）
+    // 直连：dialog 不能先建完整会话（弹框会把渲染进程卡住），走轻量通道。
     if matches!(op, agent::cmd::Op::Dialog { .. }) {
-        let reply = agent::cmd::exec_dialog_light(&ctx.space, &op).await?;
-        log_route(&op, "direct_dialog", started);
+        let reply = agent::cmd::exec_dialog_light(&ctx.space, op).await?;
+        log_route(op, "direct_dialog", started);
         print!("{}", reply.render(want_json));
-        return Ok(0);
+        return Ok(());
     }
     let mut session = ctx.session().await?;
     let reply = agent::cmd::exec(
@@ -133,7 +172,7 @@ pub(crate) async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
     )
     .await?;
     log_route(
-        &op,
+        op,
         if ctx.direct {
             "direct"
         } else {
@@ -141,8 +180,14 @@ pub(crate) async fn run_op(ctx: &Ctx, op: agent::cmd::Op) -> Result<u8> {
         },
         started,
     );
-    print!("{}", reply.render(want_json));
-    Ok(0)
+    let rendered = reply.render(want_json);
+    let text = if want_json && annotate {
+        decorate_json(&rendered, label, fallback_from)
+    } else {
+        rendered
+    };
+    print!("{text}");
+    Ok(())
 }
 
 /// 结构化打点：每条命令一行（`route` = server_hit / direct / direct_fallback / …）。

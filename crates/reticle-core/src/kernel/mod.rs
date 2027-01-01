@@ -7,6 +7,9 @@
 //!    `DevToolsActivePort` 文件为准**取真实端口，而不是相信传进去的参数。
 
 pub mod detect;
+pub mod engine;
+pub mod obscura;
+pub use engine::{EngineCaps, EngineChoice};
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -47,6 +50,12 @@ pub struct LaunchOptions {
     pub window_size: (u32, u32),
     /// 追加给内核的命令行参数（`--chrome-arg`，可重复）
     pub extra_args: Vec<String>,
+    /// 引擎选择（0.10.0）：默认 Chromium（100% 兼容旧行为）
+    pub engine: EngineChoice,
+    /// 是否由用户显式指定引擎（`--engine` / `RETICLE_ENGINE`）
+    pub engine_explicit: bool,
+    /// 显式指定 obscura.exe（`--obscura`）
+    pub obscura_path: Option<PathBuf>,
 }
 
 impl Default for LaunchOptions {
@@ -56,6 +65,9 @@ impl Default for LaunchOptions {
             headless: true,
             window_size: (1280, 900),
             extra_args: Vec::new(),
+            engine: EngineChoice::Chromium,
+            engine_explicit: false,
+            obscura_path: None,
         }
     }
 }
@@ -160,7 +172,7 @@ pub async fn is_alive(port: u16, expect_ws_url: &str) -> bool {
 }
 
 /// 等端口被交还出来（`taskkill` 之后系统回收端口有延迟）。
-async fn wait_port_released(port: u16) -> bool {
+pub(crate) async fn wait_port_released(port: u16) -> bool {
     let deadline = tokio::time::Instant::now() + PORT_RELEASE_TIMEOUT;
     loop {
         if port_is_free(port) {
@@ -479,6 +491,14 @@ pub async fn ensure_kernel(
     taken_ports: &[u16],
     opts: &LaunchOptions,
 ) -> Result<RunningKernel> {
+    let want_obscura = match opts.engine {
+        EngineChoice::Obscura => true,
+        EngineChoice::Auto => obscura::available(opts.obscura_path.as_deref()),
+        EngineChoice::Chromium => false,
+    };
+    if want_obscura {
+        return obscura::ensure_kernel(existing, user_data_dir, taken_ports, opts).await;
+    }
     if let Some(ex) = existing {
         crate::watchdog::stage("检查既有内核是否存活");
         if is_alive(ex.port, &ex.ws_url).await {

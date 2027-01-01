@@ -436,8 +436,23 @@ impl Session {
         let taken = SpaceState::taken_ports_except(name);
         let user_data_dir = paths::profile_dir_for(name);
 
+        // 引擎决议（0.10.0）：未显式指定 → 沿用落盘引擎；显式冲突 → 清晰报错。
+        let stored_kind = previous
+            .as_ref()
+            .map(|s| s.kernel_kind.clone())
+            .filter(|k| !k.is_empty());
+        let obscura_ok = kernel::obscura::available(opts.obscura_path.as_deref());
+        let resolved = kernel::engine::resolve_engine(
+            stored_kind.as_deref(),
+            opts.engine,
+            opts.engine_explicit,
+            obscura_ok,
+        )?;
+        let mut eff_opts = opts.clone();
+        eff_opts.engine = resolved;
+        eff_opts.engine_explicit = true;
         let mut kernel =
-            kernel::ensure_kernel(existing.as_ref(), &user_data_dir, &taken, opts).await?;
+            kernel::ensure_kernel(existing.as_ref(), &user_data_dir, &taken, &eff_opts).await?;
 
         let prefer = previous.as_ref().and_then(|s| s.target_id.clone());
         crate::watchdog::stage("连接 CDP 并 attach page target");
@@ -448,7 +463,9 @@ impl Session {
         // 拿不到就沿用 spawn/落盘的 pid（不影响主流程）。
         // 复用内核时没有必要再问一次主进程 pid（同一个内核，pid 不会变）。
         // 只有新 spawn（或落盘 pid 丢了）才查：省一次 SystemInfo 往返。
-        if !kernel.reused || kernel.pid == 0 {
+        // Obscura 没有 SystemInfo 域：直接用 spawn 出来的 pid（进程本身就是内核）。
+        if kernel.kind != kernel::detect::KernelKind::Obscura && (!kernel.reused || kernel.pid == 0)
+        {
             match client.browser_process_id().await {
                 Ok(real) if real != kernel.pid => {
                     tracing::info!(
@@ -745,7 +762,8 @@ pub async fn spaces_overview() -> serde_json::Value {
             "uptime": human_uptime(uptime_ms),
             "idle_ms": idle,
             "idle": human_uptime(idle),
-            "kernel": state.kernel_kind,
+            "kernel": state.kernel_kind.clone(),
+            "engine": state.kernel_kind,
             "version": state.kernel_version,
             "profile": state.user_data_dir,
         }));

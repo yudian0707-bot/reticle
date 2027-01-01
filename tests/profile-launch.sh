@@ -48,7 +48,7 @@ eq "attach 报 mode=attached" "$(printf '%s' "$A" | jget "d['attach']['mode']")"
 PID1="$(printf '%s' "$A" | jget "d['pid']")"
 
 # ---- B 持久 cookie 跨重启 ----
-"$BIN" --space pl evaluate 'document.cookie="persist=yes; path=/; expires=Fri, 01 Jan 2027 00:00:00 GMT"; document.cookie' >/dev/null 2>&1
+"$BIN" --space pl evaluate 'document.cookie="persist=yes; path=/; expires=Fri, 01 Jan 2032 00:00:00 GMT"; document.cookie' >/dev/null 2>&1
 BEFORE="$("$BIN" --space pl evaluate 'document.cookie' 2>/dev/null | tr -d '\r')"
 case "$BEFORE" in *persist=yes*) ok "cookie 已写入";; *) bad "cookie 未写入: $BEFORE";; esac
 # 优雅关浏览器（taskkill /F 不会给 Chrome flush cookie 的机会，真实用户是关窗口）

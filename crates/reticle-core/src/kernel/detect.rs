@@ -11,6 +11,8 @@ pub enum KernelKind {
     Chrome,
     /// Microsoft Edge
     Edge,
+    /// Obscura（纯 Rust 无头 CDP 引擎，0.10.0 可选第二引擎）
+    Obscura,
 }
 
 impl KernelKind {
@@ -19,6 +21,7 @@ impl KernelKind {
         match self {
             KernelKind::Chrome => "chrome",
             KernelKind::Edge => "edge",
+            KernelKind::Obscura => "obscura",
         }
     }
 
@@ -26,6 +29,7 @@ impl KernelKind {
     pub fn from_name(s: &str) -> Self {
         match s {
             "edge" => KernelKind::Edge,
+            "obscura" => KernelKind::Obscura,
             _ => KernelKind::Chrome,
         }
     }
@@ -145,7 +149,9 @@ fn kind_of(path: &Path) -> KernelKind {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if name.contains("msedge") || name.contains("edge") {
+    if name.contains("obscura") {
+        KernelKind::Obscura
+    } else if name.contains("msedge") || name.contains("edge") {
         KernelKind::Edge
     } else {
         KernelKind::Chrome

@@ -1576,7 +1576,13 @@
     }
   };
 
-  window.__ab = api;
+  // 0.10.0：非枚举挂载（Obscura 的 isolated world 与主世界共享 window，
+  // Object.keys(window) 里不该多出 __ab；Chromium 真孤立世界里同样无副作用）。
+  try {
+    Object.defineProperty(window, '__ab', { value: api, enumerable: false, configurable: true, writable: true });
+  } catch (e) {
+    window.__ab = api;
+  }
   // 兼容 S1 的动作层：`window.__abRefs` 仍然是「ref -> Element」的活映射
   try {
     Object.defineProperty(window, '__abRefs', {

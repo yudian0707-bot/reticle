@@ -118,7 +118,8 @@ pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
             "uptime": human_uptime(uptime_ms),
             "idle_ms": idle,
             "idle": human_uptime(idle),
-            "kernel": state.kernel_kind,
+            "kernel": state.kernel_kind.clone(),
+            "engine": state.kernel_kind,
             "version": state.kernel_version,
             "profile": state.user_data_dir,
         }));
@@ -140,9 +141,10 @@ pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
     );
     println!("{}", st.hr(78));
     println!(
-        "{} {} {} {} {} {}  {}",
+        "{} {} {} {} {} {} {}  {}",
         st.muted(&st.pad("NAME", 16)),
         st.muted(&st.pad("MODE", 8)),
+        st.muted(&st.pad("ENGINE", 9)),
         st.muted(&st.pad_left("PID", 7)),
         st.muted(&st.pad_left("PORT", 6)),
         st.muted(&st.pad_left("TABS", 4)),
@@ -172,9 +174,10 @@ pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
             flags.push(st.danger("dead"));
         }
         println!(
-            "{} {} {} {} {} {}  {}",
+            "{} {} {} {} {} {} {}  {}",
             name,
             st.pad(row["mode"].as_str().unwrap_or("?"), 8),
+            st.pad(row["engine"].as_str().unwrap_or("?"), 9),
             st.pad_left(&row["pid"].as_u64().unwrap_or(0).to_string(), 7),
             st.pad_left(&row["port"].as_u64().unwrap_or(0).to_string(), 6),
             st.pad_left(&tabs, 4),

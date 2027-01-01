@@ -49,6 +49,23 @@ pub(crate) async fn doctor(ctx: &Ctx) -> Result<u8> {
         }
     }
 
+    // 第二引擎 Obscura（0.10.0）：已装 → ok；未装 → warn（按需安装，不影响默认 Chromium）。
+    match reticle_core::kernel::obscura::detect_path(ctx.launch.obscura_path.as_deref()) {
+        Some(p) => {
+            let v = reticle_core::kernel::obscura::read_version(&p);
+            checks.push((
+                "引擎（Obscura）".to_string(),
+                "ok",
+                format!("{} v{}（--engine obscura | auto 可用）", p.display(), v),
+            ));
+        }
+        None => checks.push((
+            "引擎（Obscura）".to_string(),
+            "warn",
+            "未安装，可用 `reticle engine install obscura` 按需安装".to_string(),
+        )),
+    }
+
     // GUI（审批通道）在线状态：心跳 5 秒内更新过才算在线。
     let control_dir = reticle_core::control::control_dir();
     let gui_online = reticle_core::control::gui_online(&control_dir);
@@ -168,6 +185,10 @@ pub(crate) async fn doctor(ctx: &Ctx) -> Result<u8> {
         checks.push((format!("Space {}", space.name), status, detail));
         if attached {
             // 接管的浏览器版本跟着用户浏览器走，不参与「托管内核版本漂移」检查。
+            continue;
+        }
+        if space.kernel_kind == "obscura" {
+            // Obscura 版本与 Chromium 不同源，不参与「托管内核版本漂移」比较。
             continue;
         }
         if let (Some(detected), false) = (

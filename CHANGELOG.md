@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here.
 
+## 0.10.0 — 待发（Wave 1：双引擎底座，未 bump/未 tag）
+
+### Added — Dual-Engine & Stealth Core（Wave 1）
+- **第二引擎 Obscura**（纯 Rust 无头 CDP，v0.3.0）：`KernelKind::Obscura`、`EngineChoice {Chromium, Obscura, Auto}`、`EngineCaps`（`true_isolated_world:false`、`system_info_pid:false`、`overlay_supported:true`、`~20ms` 冷启…）。
+- 全局 `--engine <chromium|obscura|auto>`（env `RETICLE_ENGINE`）与 `--obscura <PATH>`；未显式指定时已用 Obscura 的 Space 自动沿用落盘引擎，显式冲突给出 `space close` 提示。
+- **Auto-Serve 持久化桥**：单条 CLI 访问 Obscura Space 时自动在后台拉起 `reticle serve --port 0`（SessionPool 长连接），`open → snapshot -i → click @ref → read → screenshot --annotate → pdf` 跨 CLI 进程 100% 共享页面；serve 请求体带 per-request 引擎意图（`exec_with_launch`）。
+- **`--engine auto` 智能回退**：新 Space 优先 Obscura；Obscura 启动失败 / `Unknown domain` 等不兼容错误时自动释放 Space 并透明切 Chromium 重试一次，`--json` 附 `"engine":"chrome","fallback_from":"obscura"`。
+- **`reticle engine`**：`list [--json]` · `install obscura [--version v0.3.0] [--variant …] [--url …]`（官方下载 SHA256SUMS 必校验 → 解压到 `<root>/engines/obscura/` → `--version` 验收）· `remove obscura [--yes]`（先停运行中 Obscura Space）。
+- `doctor` 新增「引擎（Obscura）」行；`space list` / `spaces_overview` 增 `engine` 字段（表格 ENGINE 列）；MCP `open` 增 `engine` 参数、`spaces` 返回每 Space `engine`。
+- `injected.js`：`window.__ab` 用 `Object.defineProperty(enumerable:false)` 挂载（Obscura 共享 window 时 `Object.keys(window)` 保持干净）。
+- 新测试套件 `tests/obscura.sh`（34 项，真机 Obscura + 隔离 `RETICLE_HOME`；未装时优雅 skip）。
+
 ## 0.9.0 — 2026-12-30
 
 > **Rock-Solid & Token-Sharp**：三段逐行审计 + 2026 同类标杆对标后的「铁壁排雷 → 新能力 → 加固收口」。
