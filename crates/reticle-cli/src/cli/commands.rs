@@ -16,6 +16,7 @@ pub(crate) async fn open(ctx: &Ctx, raw_url: &str) -> Result<u8> {
         ctx,
         agent::cmd::Op::Open {
             url: raw_url.to_string(),
+            block_trackers: ctx.policy.block_trackers,
         },
     )
     .await
@@ -329,6 +330,48 @@ pub(crate) async fn assert_selector_cmd(
             state,
             count,
             negate,
+        },
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn emulate_cmd(
+    ctx: &Ctx,
+    device: Option<String>,
+    viewport: Option<String>,
+    dpr: Option<f64>,
+    color_scheme: Option<String>,
+    reduced_motion: Option<String>,
+    ua: Option<String>,
+    touch: bool,
+    reset: bool,
+) -> Result<u8> {
+    let args = agent::cmd::EmulateArgs {
+        device,
+        viewport,
+        dpr,
+        color_scheme,
+        reduced_motion,
+        ua,
+        touch,
+        reset,
+    };
+    run_op(ctx, agent::cmd::Op::Emulate(args)).await
+}
+
+pub(crate) async fn links_cmd(
+    ctx: &Ctx,
+    root: Option<String>,
+    same_origin: bool,
+    limit: Option<u32>,
+) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Links {
+            root,
+            same_origin,
+            limit,
         },
     )
     .await

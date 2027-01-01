@@ -40,6 +40,15 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
 - `reticle engine list [--json]` / `reticle engine install obscura [--version v0.3.0] [--variant stealth] [--url <zip>]` / `reticle engine remove obscura [--yes]`；`reticle doctor` 有「引擎（Obscura）」体检行。
 - Obscura 能力差异：无 SystemInfo（用 spawn pid）、`createIsolatedWorld` 与主世界共享 window（`window.__ab` 已非枚举挂载）、无 attach/screencast、`--allow-private-network` 才放行 127.0.0.1/局域网。
 
+## 网络防护 / 设备模拟 / 链接抽取 / 批量（0.10.0 Wave 2）
+
+- `--block-trackers`（或 `RETICLE_BLOCK_TRACKERS=1`）：open 时拦 200+ 广告/追踪/遥测/指纹域（`Network.setBlockedURLs`，零 DOM 注入）；下次不带 flag 的 open 自动清空。MCP `open` 可传 `block_trackers:true`。
+- `--block-private-network`（或 `RETICLE_BLOCK_PRIVATE_NETWORK=1`）：SSRF 防护——拒内网/保留/云元数据 IPv4/IPv6/::ffff 映射、localhost/metadata/.internal、file:// 等本地协议；open 预检+落点复核，fetch 逐跳拦截；Obscura 启动自动去 `--allow-private-network`。被拦是 `Policy` 错误（退出码 5，`block-private-network:` 前缀）。MCP `fetch` 可传 `block_private_network:true`。
+- `reticle emulate --device iphone|android|mobile|tablet|desktop` + `--viewport 390x844 --dpr 3 --color-scheme dark --reduced-motion reduce --ua ... --touch --reset`：跨 CLI 持久（自动经 serve 池）；`--record`/flow 可回放；MCP 工具 `emulate`（默认 full 档 **26 工具**：core 20 / full 26 / +attach 27）。
+- `reticle links [--root <ref|sel>] [--same-origin] [--limit N]`：去重绝对 URL 链接表（`--json` → `{ok,url,count,total,links:[{href,text,rel,title,external}]}`）。
+- `reticle batch <url...> | --file <urls.txt|->`：并发批量抽取（`--mode read|links|text|eval`、`--expr`、`--concurrency 1..16`、`--timeout-ms`、`--output out.ndjson`）；stdout 是严格按输入顺序的 NDJSON（`--json` 为数组），stderr 是汇总；每个 URL 一个临时 Space，跑完即回收。
+- GUI：「抓一帧 / Snapshot / Read」按钮对应 `POST /api/capture`（静帧推 WS）与 `POST /api/probe {kind}`；`/api/state` 顶层和每个 Space 都带 `engine`；`scoop/reticle.json` 可 `scoop install reticle`。
+
 ## 接管用户已经在运行的浏览器（attach）
 
 ```bash
@@ -71,7 +80,7 @@ reticle mcp --chrome "<msedge.exe>" --space work \
   --allow-domain example.com --allow-domain 127.0.0.1
 ```
 
-stdio JSON-RPC。工具（25 个，`--tools core` 回到经典 20）：
+stdio JSON-RPC。工具（26 个，`--tools core` 回到经典 20）：
 
 | 工具 | 参数 | 说明 |
 |------|------|------|

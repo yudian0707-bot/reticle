@@ -245,6 +245,12 @@ struct CmdRequest {
     /// 显式 obscura.exe 路径
     #[serde(default)]
     obscura: Option<String>,
+    /// `--block-trackers`（0.10.0 Wave 2）
+    #[serde(default)]
+    block_trackers: bool,
+    /// `--block-private-network`（0.10.0 Wave 2）
+    #[serde(default)]
+    block_private_network: bool,
     /// 命令本身（serde tag = "op"）
     op: Op,
 }
@@ -259,10 +265,13 @@ fn engine_override(
     state: &ApiState,
     body: &CmdRequest,
 ) -> reticle_core::Result<Option<LaunchOptions>> {
-    if body.engine.is_none() && body.obscura.is_none() {
+    if body.engine.is_none() && body.obscura.is_none() && !body.block_private_network {
         return Ok(None);
     }
     let mut launch = state.pool.launch().clone();
+    if body.block_private_network {
+        launch.block_private_network = true;
+    }
     if let Some(eng) = &body.engine {
         launch.engine = reticle_core::kernel::EngineChoice::parse(eng)?;
         launch.engine_explicit = body.engine_explicit;
@@ -318,7 +327,9 @@ async fn cmd_route(
             body.op.name()
         )));
     }
-    let policy = Policy::new(body.allow.clone()).with_observe(body.observe);
+    let mut policy = Policy::new(body.allow.clone()).with_observe(body.observe);
+    policy.block_trackers = body.block_trackers;
+    policy.block_private_network = body.block_private_network;
     let approval = match Approval::from_flag(body.approve.as_deref().unwrap_or("")) {
         Ok(a) => a,
         Err(e) => return fail(e),
@@ -400,6 +411,7 @@ async fn open_impl(state: &ApiState, space: &str, url: &str) -> reticle_core::Re
             Approval::Deny,
             Op::Open {
                 url: reticle_core::url::normalise(url),
+                block_trackers: false,
             },
         )
         .await?;
@@ -451,6 +463,13 @@ mod tests {
             Op::Tabs,
             Op::Open {
                 url: "https://example.com/".into(),
+                block_trackers: false,
+            },
+            Op::Emulate(Default::default()),
+            Op::Links {
+                root: None,
+                same_origin: false,
+                limit: None,
             },
             Op::Snapshot {
                 format: "text".into(),

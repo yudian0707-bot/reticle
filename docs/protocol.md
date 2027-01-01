@@ -553,3 +553,14 @@ S9 补充的边界（如实记录）：
 - 持久化：Obscura 每 CDP WS 连接独占 isolate —— CLI 在无 `serve.json` 时自动后台拉起 `reticle serve --port 0`，`/cmd/*` 请求体可带 `"engine"`、`"engine_explicit"`、`"obscura"` 作 per-request 新建会话覆盖（`SessionPool::exec_with_launch`）。
 - `reticle engine list|install obscura [--version|--variant|--url]|remove obscura [--yes]`；`doctor` 增「引擎（Obscura）」；`space list` / MCP `spaces` 增 `engine` 字段；MCP `open` 增 `engine` 参数。
 - 能力差异（`EngineCaps`）：Obscura `true_isolated_world=false`（createIsolatedWorld 共享 window）、`system_info_pid=false`（用 spawn pid）、无 attach/screencast、`overlay_supported=true`、冷启 `~20ms`。
+
+## 10. v0.10.0 Wave 2 —— 网络防护 · 设备模拟 · 链接 / 批量抽取
+
+- **全局旗标**：`--block-trackers`（`RETICLE_BLOCK_TRACKERS=1`）、`--block-private-network`（`RETICLE_BLOCK_PRIVATE_NETWORK=1`）；serve 转发 `/cmd` 请求体带 `block_trackers`/`block_private_network`（进 Policy 与 per-request LaunchOptions）；MCP `open.block_trackers`、`fetch.block_private_network` 为 per-call。
+- **`open`**：trackers 开 → `Network.enable` + `Network.setBlockedURLs` 灌 200+ 规则（关 → `urls:[]` 清空）；`--json` 仅在开启时附 `block_trackers:true` / `block_private_network:true`。
+- **SSRF**：违规统一 `AbError::Policy`（exit 5，`block-private-network: …`）；`open` 导航前预检（scheme/IP/主机/DNS 全地址）+ 导航落点复核；`fetch` 初始 URL 校验 + CDP `Fetch` 域逐跳拦截（`Fetch.failRequest BlockedByClient`，被拦目标不发出）；Obscura spawn 在有该旗标时不再传 `--allow-private-network`。
+- **`emulate`**：`Op::Emulate(EmulateArgs{device,viewport,dpr,color_scheme,reduced_motion,touch,ua,reset})`；CLI `reticle emulate`；MCP 工具 `emulate`（默认 full **26**：core 20 / full 26 / +attach 27）；`--record`/flow 可录可放；`Emulation.*` 是会话级状态 → 经常驻 serve 池跨 CLI 持久。
+- **`links`**：`Op::Links{root,same_origin,limit}` → `{ok,url,count,total,links:[{href,text,rel,title,external}]}`。
+- **`batch`**（CLI）：`reticle batch <url...> | --file <f|-> [--concurrency 1..16=4] [--mode read|links|text|eval] [--expr JS] [--timeout-ms 15000] [--output NDJSON]`；stdout=NDJSON（`--json`=数组），stderr=汇总；记录 `{index,url,ok,engine,elapsed_ms,title?,content?|links?|value?,error?}`；临时 Space 结束即回收。
+- **GUI**：`/api/state` 顶层与每 Space 增 `engine`；`POST /api/capture`（静帧 JPEG 推 WS）；`POST /api/probe {kind:"read"|"snapshot"}`。
+- **分发**：`scoop/reticle.json`（`checkver: github` + autoupdate + extract_dir）。

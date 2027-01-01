@@ -26,13 +26,20 @@ pub const TOOL_NAMES: [&str; 20] = [
     "script",
 ];
 
-/// `full` 档在 20 工具之外追加的 5 个（0.6.0 四个 + 0.9.0 的 read）。
-pub const FULL_TOOL_NAMES: [&str; 5] = ["tab", "observe_query", "webmcp", "highlight", "read"];
+/// `full` 档在 20 工具之外追加的 6 个（0.6.0 四个 + 0.9.0 的 read + 0.10.0 的 emulate）。
+pub const FULL_TOOL_NAMES: [&str; 6] = [
+    "tab",
+    "observe_query",
+    "webmcp",
+    "highlight",
+    "read",
+    "emulate",
+];
 
 /// 只有 `--allow-attach` 才注册（会接管用户已在运行的浏览器，安全边界必须显式打开）。
 pub const ATTACH_TOOL_NAME: &str = "connect";
 
-/// 工具档位：`core` = 0.5 的 20 个；`full` = 25 个（默认）。
+/// 工具档位：`core` = 0.5 的 20 个；`full` = 26 个（默认）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolsTier {
     Core,
@@ -105,6 +112,13 @@ pub(crate) fn extra_tools() -> Vec<Value> {
             "description": "WebMCP：list 页面注册的工具，或 invoke 其中一个（危险词需 approve）",
             "inputSchema": schema(&format!(
                 r#""type": "object", "properties": {{"action": {{"type": "string", "enum": ["list", "invoke"], "default": "list"}}, "name": {{"type": "string"}}, "args": {{"type": "object", "default": {{}}}}, "allow_cross_origin": {{"type": "boolean", "default": false}}, "approve": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "additionalProperties": false"#
+            )),
+        }),
+        json!({
+            "name": "emulate",
+            "description": "设备与媒体偏好模拟：preset（desktop/mobile/tablet/iphone/android）+ viewport/dpr/color-scheme/reduced-motion/ua/touch/reset",
+            "inputSchema": schema(&format!(
+                r#""type": "object", "properties": {{"device": {{"type": "string", "enum": ["desktop", "mobile", "tablet", "iphone", "android"]}}, "viewport": {{"type": "string", "description": "WxH，如 1280x720"}}, "dpr": {{"type": "number", "minimum": 0.5, "maximum": 4.0}}, "color_scheme": {{"type": "string", "enum": ["dark", "light", "no-preference"]}}, "reduced_motion": {{"type": "string", "enum": ["reduce", "no-preference"]}}, "ua": {{"type": "string"}}, "touch": {{"type": "boolean", "default": false}}, "reset": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "additionalProperties": false"#
             )),
         }),
         json!({

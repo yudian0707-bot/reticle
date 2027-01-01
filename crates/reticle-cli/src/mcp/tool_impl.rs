@@ -1,5 +1,6 @@
 use super::*;
 use reticle_core::action::Approval;
+use reticle_core::agent::cmd::EmulateArgs as CmdEmulateArgs;
 use reticle_core::agent::cmd::Op as CmdOp;
 use reticle_core::agent::Policy;
 use reticle_core::error::{AbError, Result};
@@ -183,7 +184,18 @@ pub(crate) fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
     let op = match name {
         "open" => CmdOp::Open {
             url: req_str(args, "url", "open")?,
+            block_trackers: arg_bool(args, "block_trackers"),
         },
+        "emulate" => CmdOp::Emulate(CmdEmulateArgs {
+            device: arg_str(args, "device").map(str::to_string),
+            viewport: arg_str(args, "viewport").map(str::to_string),
+            dpr: args.get("dpr").and_then(Value::as_f64),
+            color_scheme: arg_str(args, "color_scheme").map(str::to_string),
+            reduced_motion: arg_str(args, "reduced_motion").map(str::to_string),
+            ua: arg_str(args, "ua").map(str::to_string),
+            touch: arg_bool(args, "touch"),
+            reset: arg_bool(args, "reset"),
+        }),
         "click" => CmdOp::Click {
             target: req_str(args, "target", "click")?,
             diff,

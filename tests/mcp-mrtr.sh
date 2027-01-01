@@ -335,13 +335,13 @@ EOF
 rpc tools/call test_input_required_result_elicitation "$WORK/req.json" >/dev/null
 check "fixture validate-input -> error" "$(jq_get "$WORK/resp.json" error.code)" "-32602"
 
-# 工具表：默认 full 档 25；夹具开关打开 = 25 + 8 = 33
+# 工具表：默认 full 档 26；夹具开关打开 = 26 + 8 = 34
 LIST_JSON="$("$BIN" mcp --list --json 2>/dev/null)"
 WITH_FIX="$(printf '%s' "$LIST_JSON" | python -c "import sys,json;print(json.load(sys.stdin)['count'])" 2>/dev/null)"
-check "tools count with fixtures" "$WITH_FIX" "33"
+check "tools count with fixtures" "$WITH_FIX" "34"
 LIST_JSON="$(env -u RETICLE_MCP_TEST_FIXTURES "$BIN" mcp --list --json 2>/dev/null)"
 WITHOUT_FIX="$(printf '%s' "$LIST_JSON" | python -c "import sys,json;print(json.load(sys.stdin)['count'])" 2>/dev/null)"
-check "tools count without fixtures" "$WITHOUT_FIX" "25"
+check "tools count without fixtures" "$WITHOUT_FIX" "26"
 
 echo "mcp-mrtr summary: $pass passed, $fail failed"
 [ "$fail" = 0 ]

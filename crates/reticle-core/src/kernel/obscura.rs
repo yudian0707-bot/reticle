@@ -152,7 +152,13 @@ pub fn filter_obscura_args(extra: &[String]) -> Vec<String> {
 }
 
 /// 脱离父进程启动 `obscura serve`，返回 spawn 出来的 pid。
-pub fn spawn(exe: &Path, port: u16, user_data_dir: &Path, extra_args: &[String]) -> Result<u32> {
+pub fn spawn(
+    exe: &Path,
+    port: u16,
+    user_data_dir: &Path,
+    extra_args: &[String],
+    allow_private: bool,
+) -> Result<u32> {
     crate::paths::ensure_dir(user_data_dir)?;
     let _ = std::fs::remove_file(ready_file(user_data_dir));
     let build = || -> Command {
@@ -165,8 +171,12 @@ pub fn spawn(exe: &Path, port: u16, user_data_dir: &Path, extra_args: &[String])
             .arg("--storage-dir")
             .arg(user_data_dir)
             .arg("--stealth")
-            .arg("--quiet")
-            .arg("--allow-private-network");
+            .arg("--quiet");
+        if allow_private {
+            // 默认放行 127.0.0.1/局域网；--block-private-network 时不传：
+            // 由 Obscura 原生 Rust 网络栈在 socket 层兜底（连同防 DNS rebinding）。
+            cmd.arg("--allow-private-network");
+        }
         for a in filter_obscura_args(extra_args) {
             cmd.arg(a);
         }
@@ -316,7 +326,13 @@ pub(crate) async fn ensure_kernel(
         )
     })?;
     let port = super::pick_port(existing.map(|e| e.port), taken_ports)?;
-    let pid = spawn(&exe, port, user_data_dir, &opts.extra_args)?;
+    let pid = spawn(
+        &exe,
+        port,
+        user_data_dir,
+        &opts.extra_args,
+        !opts.block_private_network,
+    )?;
     let (real_port, ws_url, info) = match wait_ready(port, user_data_dir, pid).await {
         Ok(r) => r,
         Err(e) => {

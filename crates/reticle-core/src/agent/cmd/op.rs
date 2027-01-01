@@ -11,6 +11,9 @@ use serde_json::Value;
 pub enum Op {
     Open {
         url: String,
+        /// `--block-trackers`：本次 open 用 Network.setBlockedURLs 拦广告/追踪域（0.10.0）
+        #[serde(default)]
+        block_trackers: bool,
     },
     Title,
     Url,
@@ -179,6 +182,17 @@ pub enum Op {
         action: String,
     },
     /// 在页面上下文里 `fetch()`
+    /// 设备与媒体偏好模拟（0.10.0 Wave 2）：preset + 独立覆盖项
+    Emulate(EmulateArgs),
+    /// 提取页面全部 `<a href>`（去重、绝对 URL；只读）
+    Links {
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        same_origin: bool,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
     Fetch {
         url: String,
         #[serde(default = "default_fetch_method")]
@@ -258,6 +272,32 @@ pub(crate) fn default_fetch_method() -> String {
     "GET".to_string()
 }
 
+/// `reticle emulate` 的参数（preset + 独立覆盖项，字段全可选）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmulateArgs {
+    /// 预设：desktop | mobile | tablet | iphone | android
+    #[serde(default)]
+    pub device: Option<String>,
+    /// `1280x720`
+    #[serde(default)]
+    pub viewport: Option<String>,
+    /// 0.5..=4.0
+    #[serde(default)]
+    pub dpr: Option<f64>,
+    /// dark | light | no-preference
+    #[serde(default)]
+    pub color_scheme: Option<String>,
+    /// reduce | no-preference
+    #[serde(default)]
+    pub reduced_motion: Option<String>,
+    #[serde(default)]
+    pub ua: Option<String>,
+    #[serde(default)]
+    pub touch: bool,
+    #[serde(default)]
+    pub reset: bool,
+}
+
 impl Op {
     /// 命令名（日志/路由用）。
     pub fn name(&self) -> &'static str {
@@ -293,6 +333,8 @@ impl Op {
             Op::Dialog { .. } => "dialog",
             Op::Fetch { .. } => "fetch",
             Op::Script { .. } => "script",
+            Op::Emulate(_) => "emulate",
+            Op::Links { .. } => "links",
         }
     }
 
@@ -315,6 +357,7 @@ impl Op {
             | Op::Upload { .. }
             | Op::Dialog { .. }
             | Op::Fetch { .. }
+            | Op::Emulate(_)
             | Op::Tab { .. } => true,
             // script 里只要有一条带副作用就算：重放整段可能把动作再做一遍。
             Op::Script { ops } => ops.iter().any(Op::has_side_effect),
@@ -331,6 +374,7 @@ impl Op {
             | Op::AssertSelector { .. }
             | Op::Pdf { .. }
             | Op::Read { .. }
+            | Op::Links { .. }
             | Op::CdpRaw { .. } => false,
         }
     }
@@ -348,6 +392,7 @@ impl Op {
                 | Op::Select { .. }
                 | Op::Upload { .. }
                 | Op::Read { .. }
+                | Op::Links { .. }
         )
     }
 }

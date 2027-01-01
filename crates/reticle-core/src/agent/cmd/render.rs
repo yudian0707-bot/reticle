@@ -51,7 +51,16 @@ pub(crate) fn record_target_of(op: &Op, session: &Session) -> Option<(String, Op
 /// 录制：把 op 变成 flow 步骤（target 类带 targets 降级数组）。
 pub(crate) fn step_from_op(op: &Op, targets: Vec<String>) -> Option<Value> {
     let step = match op {
-        Op::Open { url } => json!({"op": "open", "url": url}),
+        Op::Open {
+            url,
+            block_trackers,
+        } => {
+            if *block_trackers {
+                json!({"op": "open", "url": url, "block_trackers": true})
+            } else {
+                json!({"op": "open", "url": url})
+            }
+        }
         Op::Back => json!({"op": "back"}),
         Op::Forward => json!({"op": "forward"}),
         Op::Reload => json!({"op": "reload"}),
@@ -142,6 +151,21 @@ pub(crate) fn step_from_op(op: &Op, targets: Vec<String>) -> Option<Value> {
             negate,
         } => json!({
             "op": "assert-selector", "target": target, "state": state, "count": count, "negate": negate
+        }),
+        Op::Emulate(em) => {
+            let mut v = serde_json::to_value(em).ok()?;
+            if let Some(obj) = v.as_object_mut() {
+                obj.retain(|_, val| !val.is_null() && *val != json!(false));
+                obj.insert("op".to_string(), json!("emulate"));
+            }
+            v
+        }
+        Op::Links {
+            root,
+            same_origin,
+            limit,
+        } => json!({
+            "op": "links", "root": root, "same_origin": same_origin, "limit": limit
         }),
         _ => return None,
     };

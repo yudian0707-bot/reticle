@@ -142,6 +142,8 @@ pub fn serve(hub: Shared, port: u16, control_dir: std::path::PathBuf) -> reticle
             .route("/api/flow/append", post(routes::api_flow_append))
             .route("/api/pause", post(routes::api_pause))
             .route("/api/ripple", post(routes::api_ripple))
+            .route("/api/capture", post(crate::routes_probe::api_capture))
+            .route("/api/probe", post(crate::routes_probe::api_probe))
             .route(
                 "/api/screencast/restart",
                 post(routes::api_screencast_restart),

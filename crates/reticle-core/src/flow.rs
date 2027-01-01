@@ -224,7 +224,7 @@ pub fn render(value: &Value, vars: &std::collections::BTreeMap<String, String>) 
 
 /// 从 step 构造 `Op`：`target` 为空时用 `targets[0]`；给 `override_target` 时用它（降级重试）。
 pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate::agent::cmd::Op> {
-    use crate::agent::cmd::{AssertMode, Op, SelectorState};
+    use crate::agent::cmd::{AssertMode, EmulateArgs, Op, SelectorState};
     let op = step.get("op").and_then(Value::as_str).unwrap_or("");
     let target = override_target
         .map(str::to_string)
@@ -250,6 +250,10 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
                 .and_then(Value::as_str)
                 .ok_or_else(|| AbError::BadArg("步骤 `open` 缺少 url".to_string()))?
                 .to_string(),
+            block_trackers: step
+                .get("block_trackers")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         },
         "back" => Op::Back,
         "forward" => Op::Forward,
@@ -354,6 +358,36 @@ pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate
                 })
                 .unwrap_or_default(),
             diff,
+        },
+        "emulate" => Op::Emulate(EmulateArgs {
+            device: step
+                .get("device")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            viewport: step
+                .get("viewport")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            dpr: step.get("dpr").and_then(Value::as_f64),
+            color_scheme: step
+                .get("color_scheme")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            reduced_motion: step
+                .get("reduced_motion")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            ua: step.get("ua").and_then(Value::as_str).map(str::to_string),
+            touch: step.get("touch").and_then(Value::as_bool).unwrap_or(false),
+            reset: step.get("reset").and_then(Value::as_bool).unwrap_or(false),
+        }),
+        "links" => Op::Links {
+            root: step.get("root").and_then(Value::as_str).map(str::to_string),
+            same_origin: step
+                .get("same_origin")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            limit: step.get("limit").and_then(Value::as_u64).map(|v| v as u32),
         },
         "evaluate" => Op::Evaluate {
             expression: step

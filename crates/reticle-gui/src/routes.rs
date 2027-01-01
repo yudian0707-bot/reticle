@@ -74,6 +74,7 @@ pub(crate) async fn api_state(State(state): State<AppState>) -> Json<Value> {
                 "pinned": s.pinned,
                 "pid": s.pid,
                 "port": s.port,
+                "engine": s.kernel_kind,
                 "alive": reticle_core::proc::pid_alive(s.pid),
             })
         })
@@ -94,6 +95,12 @@ pub(crate) async fn api_state(State(state): State<AppState>) -> Json<Value> {
         },
     };
     let last = hub.frame_at_ms.load(std::sync::atomic::Ordering::Relaxed);
+    let current_engine = spaces
+        .iter()
+        .find(|v| v.get("name").and_then(Value::as_str) == Some(space.as_str()))
+        .and_then(|v| v.get("engine").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
     Json(json!({
         "ok": true,
         "space": space,
@@ -108,6 +115,7 @@ pub(crate) async fn api_state(State(state): State<AppState>) -> Json<Value> {
         "screencast_starts": hub.screencast_starts.load(std::sync::atomic::Ordering::Relaxed),
         "approval_shown": hub.approval_shown.lock().ok().and_then(|v| v.clone()),
         "viewport": hub.viewport_json(),
+        "engine": current_engine,
         "last_frame_ms": last,
         "frame_age_ms": if last == 0 { Value::Null } else { json!(reticle_core::paths::now_ms().saturating_sub(last)) },
     }))

@@ -119,7 +119,9 @@ async fn run_op_inner(
     let is_obscura = plan == reticle_core::kernel::EngineChoice::Obscura;
     // `--record` 必须在本地直连执行（serve 不认识 flow 文件，远端跑完录不到）。
     if !ctx.direct && ctx.policy.record.is_none() {
-        if is_obscura {
+        // Obscura（每连接独占 isolate）与 emulate（Emulation.* 是会话级状态）都需要
+        // 常驻 serve 的 SessionPool 长连接才能在跨 CLI 进程间生效。
+        if is_obscura || matches!(op, agent::cmd::Op::Emulate(_)) {
             let _ = ensure_serve().await;
         }
         match crate::remote::try_exec(
@@ -130,6 +132,8 @@ async fn run_op_inner(
             want_json,
             ctx.policy.observe,
             &ctx.launch,
+            ctx.policy.block_trackers,
+            ctx.policy.block_private_network,
         )
         .await
         {

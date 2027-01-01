@@ -30,7 +30,7 @@
 - **给 LLM 读的快照。** 一份紧凑的文本树 + 稳定的 `ref` 目标，可 `--diff`，token 紧时 `--scope viewport` 只看视口。
 - **页面看不见。** 快照引擎与动作探针都跑在命名 isolated world 里：`Object.keys(window).filter(k => k.startsWith('__ab'))` 是 `[]`。页面脚本既看不到也污染不了。
 - **用你的浏览器、你的登录态。** `reticle connect 9222` 接管你已经登录的浏览器——而且永不杀它。
-- **为 agent 而生。** MCP `2026-07-28`（stdio / Streamable HTTP）、默认 25 个带注解的工具、危险动作的 MRTR 审批、allowlist 与审批闸门、一份 agent skill。
+- **为 agent 而生。** MCP `2026-07-28`（stdio / Streamable HTTP）、默认 26 个带注解的工具、危险动作的 MRTR 审批、allowlist 与审批闸门、一份 agent skill。
 - **一台机器，多个 Space。** 每个 Space 独立内核进程、独立 profile、独立调试端口；空闲的自动回收。
 
 ## 一次会话
@@ -96,7 +96,7 @@ codex mcp add  reticle -- reticle mcp --space work
 {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}
 ```
 
-- **默认 25 个工具** —— 经典 20 个（`open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script`）之上追加 `tab observe_query webmcp highlight read` —— 每个都带 `annotations` 与 `outputSchema`。`--tools core` 回到经典 20；`--allow-attach` 额外注册 `connect`（26）。
+- **默认 26 个工具** —— 经典 20 个（`open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script`）之上追加 `tab observe_query webmcp highlight read emulate` —— 每个都带 `annotations` 与 `outputSchema`。`--tools core` 回到经典 20；`--allow-attach` 额外注册 `connect`（27）。
 - **MRTR 审批** —— 危险 `click` / `dblclick` 在客户端声明 `elicitation` 时返回 `resultType:"input_required"` + 带签名的 `requestState`；批准后重试才执行，篡改 state 回 `-32602`，未声明能力的客户端仍走 blocked（退出码 5）。
 - **Streamable HTTP** —— `reticle mcp --http --port 8788 --token <t>`，单端点 `POST /mcp`。
 - **Skills over MCP（SEP-2640）** —— `skill://reticle/SKILL.md`，`skills/list` 与 `skills/get`。
@@ -116,6 +116,14 @@ codex mcp add  reticle -- reticle mcp --space work
 - MSYS / PowerShell 中文稳定：`--target-file sel.txt`（或 `@sel.txt`）从 UTF-8 文件读定位符或值，自动去 BOM、去末尾单换行。
 - 退出码：`0` 成功 · `1` 通用错误 · `2` 参数错误 · `3` 内核不可用 · `4` 元素未找到 · `5` 安全闸门。
 - 内核默认无头（headless）；要看得见的窗口加 `--headful`。
+
+## 0.10.0 新增（Wave 2）—— Stealth & Sharp
+
+- **`--block-trackers`**：200+ 条广告/分析/遥测/指纹 URL 规则，`Network.setBlockedURLs` 零 DOM 注入拦截（下次不带 flag 的 open 自动清空）；双引擎生效。
+- **`--block-private-network`**：SSRF 防护（IPv4/IPv6/IPv4-mapped/CGNAT/云元数据/主机名/仅 http(s)/DNS 全地址复核/导航落点复核/fetch 逐跳拦截）；Obscura 启动去掉 `--allow-private-network` 由原生网络栈兜底。
+- **`reticle emulate`**：预设 desktop/mobile/tablet/iphone/android + viewport / dpr / color-scheme / reduced-motion / ua / touch / reset；经 serve 池跨 CLI 持久；也是 MCP 工具（默认档 **26 工具**）。
+- **`reticle links`** 与 **`reticle batch`**：绝对 URL 去重链接抽取；有序并发批量抽取（read/links/text/eval、NDJSON、零残留进程）。
+- **GUI 3.0** 引擎微标（CHROME / EDGE / 微光琥珀 OBSCURA）+ Obscura 无头待机取景窗；**`scoop/reticle.json`** 清单。
 
 ## 0.10.0 新增（Wave 1）—— 双引擎
 

@@ -21,6 +21,7 @@ pub mod flow;
 pub mod kernel;
 pub mod lock;
 pub mod logging;
+pub mod net;
 pub mod observe;
 pub mod paths;
 pub mod pause;

@@ -50,6 +50,8 @@ pub async fn try_exec(
     want_json: bool,
     observe: bool,
     launch: &reticle_core::kernel::LaunchOptions,
+    block_trackers: bool,
+    block_private_network: bool,
 ) -> Result<Option<String>, AbError> {
     let Some(client) = discover() else {
         return Ok(None);
@@ -60,6 +62,8 @@ pub async fn try_exec(
         "approve": approve,
         "json": want_json,
         "observe": observe,
+        "block_trackers": block_trackers,
+        "block_private_network": block_private_network,
         "engine": launch.engine.as_str(),
         "engine_explicit": launch.engine_explicit,
         "obscura": launch.obscura_path.as_ref().map(|p| p.display().to_string()),

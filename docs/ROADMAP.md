@@ -163,4 +163,5 @@
 ## 8. 0.10.0 —— Dual-Engine & Stealth Core（进行中）
 
 - **Wave 1（本波，已交付待审）**：双引擎底座（Chromium + Obscura v0.3.0）、`EngineChoice/EngineCaps`、`--engine`/`--obscura`、Auto-Serve 持久化桥、`--engine auto` 失败回退 Chromium（`fallback_from`）、`reticle engine list|install|remove`、doctor/space list/MCP engine 字段；`tests/obscura.sh` 34 项（含 --chrome-arg 过滤回归）。
-- Wave 2+：待主控下令（`--block-private-network` 默认化、stealth 吸收、更多能力对齐）。
+- **Wave 2（本波，已交付待审）**：`--block-trackers`（200+ 规则）· `--block-private-network` SSRF 全链路（预检/落点复核/fetch 逐跳/Obscura 去 `--allow-private-network`）· `reticle emulate`（+MCP，26 工具）· `reticle links` / `reticle batch` · GUI 引擎微标 + Obscura 待机取景窗 · `scoop/reticle.json` · 展示站与全套文档 v0.10；`tests/v010.sh` 76 项，gate 20/20。
+- 终局：主控视觉总监终审（≥9.0）→ bump 0.10.0 → 双远端发版。

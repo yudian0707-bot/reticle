@@ -30,7 +30,7 @@
 - **A snapshot an LLM can read.** The page becomes a compact text tree with stable `ref` targets — diff-able with `--diff`, scoped to the viewport when tokens are tight.
 - **Invisible to the page.** The snapshot engine and action probes live in a named isolated world: `Object.keys(window).filter(k => k.startsWith('__ab'))` is `[]`. Page scripts can neither see nor poison them.
 - **Your browser, your logins.** `reticle connect 9222` attaches to a browser you are already signed into — and never kills it.
-- **Built for agents.** MCP `2026-07-28` over stdio or Streamable HTTP, 25 annotated tools by default, MRTR approval for dangerous actions, allowlist and approval gates, plus an agent skill.
+- **Built for agents.** MCP `2026-07-28` over stdio or Streamable HTTP, 26 annotated tools by default, MRTR approval for dangerous actions, allowlist and approval gates, plus an agent skill.
 - **Many Spaces, one machine.** Each Space is its own kernel process, profile and debug port. Idle Spaces are reaped automatically.
 
 ## A session
@@ -96,7 +96,7 @@ codex mcp add  reticle -- reticle mcp --space work
 {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}
 ```
 
-- **25 tools by default** — `open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script` plus `tab observe_query webmcp highlight read` — each with `annotations` and `outputSchema`. `--tools core` restores the classic 20; `--allow-attach` adds `connect` (26).
+- **26 tools by default** — `open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script` plus `tab observe_query webmcp highlight read emulate` — each with `annotations` and `outputSchema`. `--tools core` restores the classic 20; `--allow-attach` adds `connect` (27).
 - **MRTR approval** — a dangerous `click` / `dblclick` returns `resultType:"input_required"` with a signed `requestState` when the client declares `elicitation`; approved retries execute, tampered state is rejected (`-32602`), clients without the capability get the classic blocked result (exit code 5).
 - **Streamable HTTP** — `reticle mcp --http --port 8788 --token <t>` serves a single `POST /mcp`.
 - **Skills over MCP (SEP-2640)** — `skill://reticle/SKILL.md` via `skills/list` and `skills/get`.
@@ -116,6 +116,14 @@ Full contract: [`docs/protocol.md`](docs/protocol.md).
 - UTF-8 safe on MSYS / PowerShell: `--target-file sel.txt` (or `@sel.txt`) reads a locator or value from a file, BOM-stripped and one trailing newline trimmed.
 - Exit codes: `0` ok · `1` error · `2` bad arguments · `3` kernel unavailable · `4` element not found · `5` safety gate.
 - Kernels run headless by default; pass `--headful` for a visible window.
+
+## What's new in 0.10.0 (Wave 2) — Stealth & Sharp
+
+- **`--block-trackers`** — 200+ ad / analytics / telemetry / fingerprint URL rules applied via `Network.setBlockedURLs` (zero DOM injection; cleared on the next plain open; works on both engines).
+- **`--block-private-network`** — SSRF guard: IPv4/IPv6/IPv4-mapped/CGNAT/metadata ranges, localhost/metadata/.internal hosts, http(s)-only, DNS all-address review, post-navigation re-check and per-hop `fetch` interception; Obscura launches without `--allow-private-network` for socket-level cover.
+- **`reticle emulate`** — device presets (`desktop/mobile/tablet/iphone/android`) + viewport / DPR / color-scheme / reduced-motion / UA / touch / reset; persistent across CLI calls via the serve pool; also an MCP tool (default tier **26 tools**).
+- **`reticle links`** and **`reticle batch`** — absolute deduped link extraction; ordered concurrent batch extraction (`read/links/text/eval`, NDJSON, zero leaked processes).
+- **GUI 3.0** engine micro-badges (CHROME / EDGE / amber OBSCURA) and the Obscura headless standby viewfinder; **`scoop/reticle.json`** manifest.
 
 ## What's new in 0.10.0 (Wave 1) — Dual-Engine
 

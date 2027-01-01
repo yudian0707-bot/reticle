@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## 0.10.0 — 待发（Wave 1：双引擎底座，未 bump/未 tag）
+## [0.10.0] - Unreleased
 
 ### Added — Dual-Engine & Stealth Core（Wave 1）
 - **第二引擎 Obscura**（纯 Rust 无头 CDP，v0.3.0）：`KernelKind::Obscura`、`EngineChoice {Chromium, Obscura, Auto}`、`EngineCaps`（`true_isolated_world:false`、`system_info_pid:false`、`overlay_supported:true`、`~20ms` 冷启…）。
@@ -13,6 +13,15 @@ All notable changes to this project are documented here.
 - `doctor` 新增「引擎（Obscura）」行；`space list` / `spaces_overview` 增 `engine` 字段（表格 ENGINE 列）；MCP `open` 增 `engine` 参数、`spaces` 返回每 Space `engine`。
 - `injected.js`：`window.__ab` 用 `Object.defineProperty(enumerable:false)` 挂载（Obscura 共享 window 时 `Object.keys(window)` 保持干净）。
 - 新测试套件 `tests/obscura.sh`（34 项，真机 Obscura + 隔离 `RETICLE_HOME`；未装时优雅 skip）。
+
+### Added — Wave 2（吸收 Obscura 精华 + 体验升级）
+
+- **`--block-trackers`**（`RETICLE_BLOCK_TRACKERS=1`）：内置 **200+ 条**广告/分析/遥测/指纹 URL 规则（Google/Meta/TikTok/LinkedIn/百度/CNZZ/Umeng/51la/GrowingIO/Sensors/Hotjar/Clarity/Mixpanel/Segment/Amplitude/Sentry/Datadog/NewRelic/Taboola/Outbrain/Criteo/FingerprintJS 等），`open` 时用 `Network.setBlockedURLs` 零 DOM 注入拦截；同 Space 不带 flag 的下一次 open 显式清空恢复；Chromium 与 Obscura 双引擎生效；`open --json` 仅在开启时附 `block_trackers:true`。
+- **`--block-private-network`**（`RETICLE_BLOCK_PRIVATE_NETWORK=1`）SSRF 防护：IPv4/IPv6/IPv4-mapped/CGNAT/云元数据（169.254.169.254）全域判定 + localhost/metadata/.internal 主机名 + 仅 http/https（放行 about:blank）+ DNS 全地址复核（防 rebinding）；`open` 导航前预检 + 导航落点复核；`fetch` 初始 URL + CDP `Fetch` 域逐跳拦截（重定向到私网的目标请求不会发出）；Obscura 启动不再传 `--allow-private-network`（原生 Rust 网络栈 socket 层兜底）；MCP `open`/`fetch` 支持 per-call `block_trackers` / `block_private_network`。
+- **`reticle emulate`**（+ MCP 工具 `emulate`，默认档 25 → **26**）：预设 `desktop/mobile/tablet/iphone/android` + `--viewport/--dpr/--color-scheme/--reduced-motion/--ua/--touch/--reset`；`Emulation.*` 经 serve 会话池跨 CLI 进程持久；`--record`/flow 2.0 可录可回放；Obscura 上次级 Emulation 域失败记 `warnings` 优雅降级。
+- **`reticle links [--root|--same-origin|--limit]`**：`<a href>` 绝对 URL 去重抽取（text/rel/title/external）；**`reticle batch <url...>|--file`** 并发批量抽取（`--mode read|links|text|eval`、`--expr`、`--concurrency 1..16`、`--timeout-ms`、`--output` NDJSON；严格按输入顺序、stderr 汇总、临时 Space 零残留；继承 `--engine`/网络防护旗标）。
+- **GUI 3.0**：SPACES 卡片与遥测 HUD 增 CHROME/EDGE（冷灰发丝）/OBSCURA（微光琥珀 + 静音点）引擎微标；Obscura Space 花样展示「HEADLESS ENGINE · OBSCURA · STEALTH ACTIVE」待机取景窗（`/api/capture` 一键静帧 + `/api/probe` snapshot/read），screencast 不支持时静默待机不刷错。
+- **分发与文档**：`scoop/reticle.json`（`checkver: github` + autoupdate + extract_dir）；展示站 v0.10 双引擎 Spec 对比板块 + Wave 2 能力矩阵 + 重拍全部截图；README×2 / protocol §10 / ROADMAP / SKILL 同步；`tests/v010.sh` 76 项新真机套件（gate 20/20）。
 
 ## 0.9.0 — 2026-12-30
 

@@ -1,0 +1,25 @@
+{
+    "version": "0.9.0",
+    "description": "reticle — the browser an agent can aim (dual-engine: Chromium + Obscura, MCP 26 tools)",
+    "homepage": "https://github.com/yudian0707-bot/reticle",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/yudian0707-bot/reticle/releases/download/v0.9.0/reticle-win-x64.zip",
+            "hash": "665a3e26a8d8627d4923c63203bc307b87bb8146c77c50fff876b55445e67db9",
+            "extract_dir": "reticle-win-x64"
+        }
+    },
+    "bin": [
+        "reticle.exe",
+        "reticle-gui.exe"
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/yudian0707-bot/reticle/releases/download/v$version/reticle-win-x64.zip"
+            }
+        }
+    }
+}

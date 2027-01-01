@@ -61,6 +61,11 @@ state() { gcurl -s --max-time 5 "http://127.0.0.1:$PORT/api/state"; }
 S="$(state)"
 eq "GUI /api/state ok" "$(printf '%s' "$S" | jq_get "d['ok']")" "True"
 eq "监控的 Space" "$(printf '%s' "$S" | jq_get "d['space']")" "gui1"
+[ "$(printf '%s' "$HTML" | grep -c 'obs-idle')" -ge 1 ] && ok "HTML 含 Obscura 待机取景卡" || bad "HTML 缺 obs-idle"
+[ "$(printf '%s' "$HTML" | grep -c 't-engine')" -ge 1 ] && ok "HTML 含引擎遥测 HUD 微标" || bad "HTML 缺 t-engine"
+[ "$(printf '%s' "$HTML" | grep -c 'badge.engine.obscura')" -ge 1 ] && ok "HTML 含引擎徽标样式（obscura 微光琥珀）" || bad "HTML 缺 badge.engine.obscura"
+eq "state 每 Space 带 engine 字段" "$(state | jq_get "1 if all('engine' in s for s in d['spaces']) else 0")" "1"
+eq "state 顶层 engine 字段=gui1 chrome" "$(state | jq_get "d.get('engine')")" "chrome"
 # ---- 安全：每会话 token / Host 白名单 / Origin 精确匹配 ----
 eq "token 是 64 位 hex" "${#TOKEN}" "64"
 case "$TOKEN" in *[!0-9a-f]*) bad "token 含非 hex 字符";; *) ok "token 仅小写 hex";; esac
@@ -86,6 +91,13 @@ eq "frame.jpg 200" "$CODE" "200"
 SIZE=$(wc -c < "$WORK/f.jpg" | tr -d ' ')
 [ "$SIZE" -gt 1000 ] && ok "帧不是空图（$SIZE B）" || bad "帧太小: $SIZE"
 eq "state.viewport 带 vw/vh（metadata 透传）" "$(state | jq_get "1 if d.get('viewport') and d['viewport'].get('vw',0) > 0 else 0")" "1"
+CAP="$(gcurl -s --max-time 15 -X POST -H 'content-type: application/json' -d '{}' "http://127.0.0.1:$PORT/api/capture")"
+eq "静帧抓取 /api/capture ok" "$(printf '%s' "$CAP" | jq_get "d['ok']")" "True"
+eq "静帧 bytes>1000" "$(printf '%s' "$CAP" | jq_get "1 if d.get('bytes',0)>1000 else 0")" "1"
+PR="$(gcurl -s --max-time 15 -X POST -H 'content-type: application/json' -d '{"kind":"read"}' "http://127.0.0.1:$PORT/api/probe")"
+eq "/api/probe read 返回 markdown" "$(printf '%s' "$PR" | jq_get "1 if d.get('ok') and 'markdown' in d else 0")" "1"
+PR2="$(gcurl -s --max-time 15 -X POST -H 'content-type: application/json' -d '{"kind":"nope"}' "http://127.0.0.1:$PORT/api/probe")"
+eq "/api/probe 未知 kind → 400" "$(printf '%s' "$PR2" | jq_get "d['ok']")" "False"
 
 # 10 秒挂机：startScreencast 不许重复重启
 sleep 10

@@ -116,6 +116,30 @@
   .badge.attached { color:var(--accent); border-color:color-mix(in srgb, var(--accent) 55%, transparent); }
   .badge.pinned { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 55%, transparent); }
   .badge.dead { color:var(--danger); border-color:color-mix(in srgb, var(--danger) 55%, transparent); }
+  .badge.engine { font: 600 8.5px/1 var(--mono); letter-spacing:.1em; color:var(--faint); border-color:var(--line-2); padding:2px 4px; }
+  .badge.engine.obscura { color:var(--accent); border-color:color-mix(in srgb, var(--accent) 60%, transparent);
+    box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent), 0 0 8px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .badge.engine.obscura::before { content:""; display:inline-block; width:4px; height:4px; border-radius:50%; background:var(--accent); margin-right:3px; vertical-align:1px; }
+  #t-engine { font-weight:600; letter-spacing:.1em; }
+  #t-engine.is-obscura { color:var(--accent); }
+  #obs-idle { position:absolute; inset:0; display:none; align-items:center; justify-content:center; padding:24px;
+    background:
+      radial-gradient(ellipse at 50% 38%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 62%),
+      repeating-linear-gradient(0deg, transparent 0 3px, color-mix(in srgb, var(--line) 22%, transparent) 3px 4px),
+      var(--bg); }
+  #obs-idle.show { display:flex; }
+  .obs-card { width:min(430px, 92%); border:1px solid var(--line-2); border-radius:10px; padding:20px 22px 18px;
+    background:color-mix(in srgb, var(--surface) 92%, transparent); box-shadow:0 18px 44px rgba(0,0,0,.28);
+    display:flex; flex-direction:column; gap:9px; }
+  .obs-kicker { font:600 9.5px/1 var(--mono); letter-spacing:.16em; color:var(--accent); display:flex; align-items:center; gap:7px; }
+  .obs-kicker i { width:5px; height:5px; border-radius:50%; background:var(--accent); box-shadow:0 0 8px var(--accent); }
+  .obs-title { font-size:19px; font-weight:650; letter-spacing:-.02em; color:var(--text); }
+  .obs-sub { margin:0; font-size:12px; line-height:1.65; color:var(--muted); }
+  .obs-acts { display:flex; gap:7px; margin-top:6px; }
+  .obs-acts button { flex:1; height:30px; border-radius:6px; border:1px solid var(--line-2); background:var(--slot);
+    color:var(--text); font:600 11px/1 var(--mono); letter-spacing:.06em; cursor:pointer; }
+  .obs-acts button:hover { border-color:var(--accent); color:var(--accent); }
+  .obs-acts button.primary { background:var(--accent); color:#14171A; border-color:var(--accent); }
   .sp-meta { flex:none; border-top:1px solid var(--line); padding:8px 12px 10px; display:grid; grid-template-columns:auto 1fr; gap:3px 10px; font:11px/1.5 var(--mono); color:var(--faint); }
   .sp-meta b { color:var(--muted); font-weight:500; }
   .sp-meta span { text-align:right; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -315,6 +339,18 @@
         <i class="brk tl"></i><i class="brk tr"></i><i class="brk bl"></i><i class="brk br"></i>
       </div>
       <div id="badge"></div>
+      <div id="obs-idle">
+        <div class="obs-card">
+          <div class="obs-kicker"><i></i>HEADLESS ENGINE · OBSCURA · STEALTH ACTIVE</div>
+          <div class="obs-title">Obscura 无头取景窗</div>
+          <p class="obs-sub">该引擎不提供连续 screencast 帧流（screencast_supported=false）。按需抓一帧静态预览，或直接 Snapshot / Read；agent 的 CLI / MCP 会话照常工作。</p>
+          <div class="obs-acts">
+            <button class="primary" id="obs-snap">抓一帧</button>
+            <button id="obs-snapshot">Snapshot</button>
+            <button id="obs-read">Read</button>
+          </div>
+        </div>
+      </div>
       <div id="welcome">
         <svg width="64" height="64" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="2" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="#C9C7C0" stroke-width="1.4" opacity=".55"/><circle cx="48" cy="48" r="3.2" fill="#D7A052"/></svg>
         <h1>reticle</h1>
@@ -344,6 +380,7 @@
       <span class="cell"><span id="t-size">—</span></span>
       <span class="cell"><span id="t-fps">0.0</span><span class="lbl">fps</span></span>
       <span class="cell nobr"><span class="lbl">xy</span><span id="t-xy">(–, –)</span></span>
+      <span class="cell nobr"><span class="lbl">eng</span><span id="t-engine">—</span></span>
       <span class="grow"></span>
       <span class="cell last"><span id="st" class="live"><span class="dot"></span><span id="st-txt">LIVE</span></span></span>
     </div>
@@ -406,7 +443,7 @@
     paused: false, frames: 0, lastFpsAt: performance.now(), fps: 0,
     scale: { x: 1, y: 1 }, frameW: 0, frameH: 0,
     ripples: [], events: [], filter: 'all',
-    tabs: [], spaces: [], space: '',
+    tabs: [], spaces: [], space: '', engine: '', obsFrame: false,
     aim: false, aimPinned: false, aimInfo: null,
     mouse: { x: 0, y: 0, inside: false },
     history: { can_back: false, can_forward: false },
@@ -478,6 +515,7 @@
   };
   const setStatus = () => {
     const el = $('st'), txt = $('st-txt');
+    if (S.engine === 'obscura' && S.connected && !S.paused) { el.className = 'live'; txt.textContent = 'HEADLESS'; return; }
     const stale = S.frameAge === null || S.frameAge > 20000;
     if (!S.connected || stale) { el.className = 'offline'; txt.textContent = 'OFFLINE'; }
     else if (S.paused) { el.className = 'paused'; txt.textContent = 'PAUSED'; }
@@ -939,7 +977,7 @@
   let spacesSig = '';
   const renderSpaces = () => {
     // 1s 轮询不该重建 DOM：否则按压中途节点被换掉，click 会落到容器上。
-    const sig = JSON.stringify(S.spaces.map((s) => [s.name, s.alive, s.attached, s.pinned])) + '|' + S.space;
+    const sig = JSON.stringify(S.spaces.map((s) => [s.name, s.alive, s.attached, s.pinned, s.engine || s.kernel || ''])) + '|' + S.space;
     if (sig === spacesSig) return;
     spacesSig = sig;
     spacesEl.innerHTML = '';
@@ -949,6 +987,13 @@
       row.className = 'space' + (s.name === S.space ? ' active' : '') + (s.alive ? '' : ' dead');
       const dot = document.createElement('span'); dot.className = 'sdot'; row.appendChild(dot);
       const name = document.createElement('span'); name.className = 'name'; name.textContent = s.name; row.appendChild(name);
+      const eng = String(s.engine || s.kernel || '').toLowerCase();
+      if (eng) {
+        const eb = document.createElement('span');
+        eb.className = 'badge engine' + (eng === 'obscura' ? ' obscura' : '');
+        eb.textContent = eng === 'obscura' ? 'OBSCURA' : (eng === 'edge' ? 'EDGE' : 'CHROME');
+        row.appendChild(eb);
+      }
       if (s.attached) { const mode = document.createElement('span'); mode.className = 'badge attached'; mode.textContent = 'attach'; row.appendChild(mode); }
       if (s.pinned) { const pin = document.createElement('span'); pin.className = 'badge pinned'; pin.textContent = 'pin'; row.appendChild(pin); }
       if (!s.alive) { const dead = document.createElement('span'); dead.className = 'badge dead'; dead.textContent = 'dead'; row.appendChild(dead); }
@@ -1119,6 +1164,18 @@
     setTimeout(pollApprovals, 600);
   };
 
+  $('obs-snap').addEventListener('click', async () => {
+    const r = await post('/api/capture', {});
+    if (r.ok) toast(`已抓一帧（${r.bytes} B）`);
+  });
+  $('obs-snapshot').addEventListener('click', async () => {
+    const r = await post('/api/probe', { kind: 'snapshot' });
+    if (r.ok) { addEvent({ kind: 'log', text: `SNAPSHOT ${r.chars} 字符` }); toast(`Snapshot ${r.chars} 字符`); }
+  });
+  $('obs-read').addEventListener('click', async () => {
+    const r = await post('/api/probe', { kind: 'read' });
+    if (r.ok) { addEvent({ kind: 'log', text: `READ ${r.chars} 字符 · ${r.url || ''}` }); toast(`Read ${r.chars} 字符`); }
+  });
   $('help-btn').addEventListener('click', () => helpBox.classList.add('show'));
   $('help-close').addEventListener('click', () => helpBox.classList.remove('show'));
   helpBox.addEventListener('click', (ev) => { if (ev.target === helpBox) helpBox.classList.remove('show'); });
@@ -1128,8 +1185,13 @@
     try {
       const resp = await apiFetch('/api/state');
       const d = await resp.json();
+      const prevSpace = S.space;
       S.space = d.space || S.space;
+      const newEng = d.engine || '';
+      if (prevSpace !== S.space || newEng !== S.engine) { S.engine = newEng; S.obsFrame = false; }
       $('space-name').textContent = d.space || '—';
+      $('t-engine').textContent = (S.engine || '').toUpperCase() || '—';
+      $('t-engine').classList.toggle('is-obscura', S.engine === 'obscura');
       setPausedUi(!!d.paused);
       S.frameAge = d.frame_age_ms === undefined ? null : d.frame_age_ms;
       if (S.frameAge !== null && S.frameAge > 20000) {
@@ -1137,7 +1199,8 @@
         badge.classList.add('show');
       } else badge.classList.remove('show');
       const blank = !d.url || d.url === 'about:blank';
-      $('welcome').classList.toggle('hide', !blank);
+      $('welcome').classList.toggle('hide', !blank || S.engine === 'obscura');
+      $('obs-idle').classList.toggle('show', S.engine === 'obscura' && !S.obsFrame);
       setAddress(d.url || '');
       const prevOrigin = S.pageOrigin;
       try { S.pageOrigin = d.url ? new URL(d.url).origin : ''; } catch (e) { S.pageOrigin = ''; }
@@ -1165,6 +1228,7 @@
       if (msg.type === 'frame') {
         if (msg.vw && msg.vh) S.vp = { w: msg.vw, h: msg.vh };
         drawFrame(`data:image/${msg.format};base64,${msg.data}`);
+        if (S.engine === 'obscura') { S.obsFrame = true; $('obs-idle').classList.remove('show'); }
         if (AUTO_AIM && !AUTO_AIM.done && S.frameW > 0) {
           AUTO_AIM.done = true;
           setTimeout(() => { setAim(true); inspectAt(AUTO_AIM.x, AUTO_AIM.y, true); }, 400);

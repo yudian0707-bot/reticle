@@ -29,6 +29,10 @@ pub async fn run(cli: Cli) -> Result<u8> {
         ..LaunchOptions::default()
     };
     apply_engine_opts(&mut launch, &cli.engine_opts)?;
+    let block_trackers_flag = cli.net_opts.block_trackers || env_flag("RETICLE_BLOCK_TRACKERS");
+    let block_private_flag =
+        cli.net_opts.block_private_network || env_flag("RETICLE_BLOCK_PRIVATE_NETWORK");
+    launch.block_private_network = block_private_flag;
     // auto 规则：--headful 需要真窗口浏览器 → 直接 Chromium（Obscura 无头）。
     if launch.engine == reticle_core::kernel::EngineChoice::Auto && !launch.headless {
         launch.engine = reticle_core::kernel::EngineChoice::Chromium;
@@ -64,6 +68,8 @@ pub async fn run(cli: Cli) -> Result<u8> {
                 .with_observe(cli.observe)
                 .with_webmcp(cli.chrome_args.iter().any(|a| a.contains("WebMCP")));
             policy.record = cli.record.clone();
+            policy.block_trackers = block_trackers_flag;
+            policy.block_private_network = block_private_flag;
             policy
         },
         approve: action::Approval::from_flag(cli.approve.as_deref().unwrap_or(""))?,
@@ -93,6 +99,55 @@ pub async fn run(cli: Cli) -> Result<u8> {
     match cli.cmd {
         Command::Serve { port, token } => serve(&ctx, port, token).await,
         Command::Engine { action } => engine_cmd(&ctx, action).await,
+        Command::Emulate {
+            device,
+            viewport,
+            dpr,
+            color_scheme,
+            reduced_motion,
+            ua,
+            touch,
+            reset,
+        } => {
+            emulate_cmd(
+                &ctx,
+                device,
+                viewport,
+                dpr,
+                color_scheme,
+                reduced_motion,
+                ua,
+                touch,
+                reset,
+            )
+            .await
+        }
+        Command::Links {
+            root,
+            same_origin,
+            limit,
+        } => links_cmd(&ctx, root, same_origin, limit).await,
+        Command::Batch {
+            urls,
+            file,
+            concurrency,
+            mode,
+            expr,
+            timeout_ms,
+            output,
+        } => {
+            batch_cmd(
+                &ctx,
+                urls,
+                file,
+                concurrency,
+                mode,
+                expr,
+                timeout_ms,
+                output,
+            )
+            .await
+        }
         Command::Doctor => doctor(&ctx).await,
         Command::Connect {
             target,

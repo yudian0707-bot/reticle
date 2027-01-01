@@ -153,6 +153,16 @@ async fn screencast(hub: Arc<Hub>) {
     use std::sync::atomic::Ordering;
     loop {
         let (generation, mut gen_rx) = hub.gen_watch();
+        // Obscura 无头引擎不支持 screencast：静默待机（不刷错误日志），等切 Space/resize。
+        let is_obscura = reticle_core::space::SpaceState::load(&hub.space())
+            .map(|s| s.kernel_kind == "obscura")
+            .unwrap_or(false);
+        if is_obscura {
+            tokio::select! {
+                _ = gen_rx.changed() => continue,
+                _ = tokio::time::sleep(Duration::from_secs(5)) => continue,
+            }
+        }
         let client = hub.client();
         let mut rx = client.subscribe();
         match client

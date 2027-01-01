@@ -17,7 +17,7 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "open",
             "description": "打开 URL（支持裸域名；域名受 allowlist 限制）",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"url": {{"type": "string", "description": "目标 URL / 域名 / 本地文件路径"}}, "engine": {{"type": "string", "enum": ["chromium", "obscura", "auto"], "description": "引擎选择（仅新建 Space 生效；默认 chromium）"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"url": {{"type": "string", "description": "目标 URL / 域名 / 本地文件路径"}}, "engine": {{"type": "string", "enum": ["chromium", "obscura", "auto"], "description": "引擎选择（仅新建 Space 生效；默认 chromium）"}}, "block_trackers": {{"type": "boolean", "default": false, "description": "拦截广告/追踪/指纹域（Network.setBlockedURLs）"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
             )),
         }),
         json!({
@@ -141,7 +141,7 @@ pub(crate) fn raw_tools() -> Vec<Value> {
             "name": "fetch",
             "description": "在页面上下文里用 fetch() 发请求（带 cookie），返回 status + 文本/JSON",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"url": {{"type": "string"}}, "method": {{"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], "default": "GET"}}, "body": {{"type": "string"}}, "headers": {{"description": "\"Key: Value\" 字符串数组，或 {{Key: Value}} 对象"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
+                r#""type": "object", "properties": {{"url": {{"type": "string"}}, "method": {{"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], "default": "GET"}}, "body": {{"type": "string"}}, "headers": {{"description": "\"Key: Value\" 字符串数组，或 {{Key: Value}} 对象"}}, "block_private_network": {{"type": "boolean", "default": false, "description": "SSRF 防护：拒绝内网/保留地址与本地协议，逐跳复核重定向"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
             )),
         }),
         json!({

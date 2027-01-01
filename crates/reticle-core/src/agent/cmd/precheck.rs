@@ -10,7 +10,7 @@ use crate::snapshot::Scope;
 /// （否则内核恰好起不来时，退出码会从 2/5 变成 3）。
 pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
     match op {
-        Op::Open { url } => {
+        Op::Open { url, .. } => {
             let target = crate::url::normalise(url);
             policy.check_url(&target)?;
         }

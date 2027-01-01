@@ -32,7 +32,14 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
         );
     }
     let space = arg_str(&args, "space").unwrap_or(&st.space).to_string();
-    let policy = st.policy.clone();
+    let mut policy = st.policy.clone();
+    // per-call 网络防护开关（open.block_trackers / fetch.block_private_network 等参数）
+    if arg_bool(&args, "block_trackers") {
+        policy.block_trackers = true;
+    }
+    if arg_bool(&args, "block_private_network") {
+        policy.block_private_network = true;
+    }
     let approval = approval_of(&args);
     let since = reticle_core::events::now_ms();
     let want_observe = arg_bool(&args, "observe");
@@ -131,7 +138,14 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
 
 /// 档位闸门：`--tools core` 时拒绝 full 档才有的 4 个工具；未 `--allow-attach` 时拒绝 `connect`。
 fn tool_tier_allows(st: &McpState, name: &str) -> bool {
-    const FULL_ONLY: [&str; 5] = ["tab", "observe_query", "webmcp", "highlight", "read"];
+    const FULL_ONLY: [&str; 6] = [
+        "tab",
+        "observe_query",
+        "webmcp",
+        "highlight",
+        "read",
+        "emulate",
+    ];
     if FULL_ONLY.contains(&name) && st.opts.tools == ToolsTier::Core {
         return false;
     }

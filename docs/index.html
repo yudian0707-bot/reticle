@@ -147,6 +147,19 @@
     .install code { white-space: normal; overflow-wrap: break-word; font-size: 10.5px; line-height: 1.6; padding: 11px 12px; }
     .install button { border-left: 0; border-top: 1px solid var(--line); min-height: 38px; width: 100%; font-size: 10.5px; }
   }
+  /* ── Dual-Engine spec (v0.10 Wave 2) ── */
+  .spec-wrap { overflow-x:auto; margin-top:18px; border:1px solid var(--line); border-radius:12px; }
+  table.spec { width:100%; border-collapse:collapse; font-size:13px; }
+  table.spec th, table.spec td { padding:11px 14px; text-align:left; border-bottom:1px solid var(--line); }
+  table.spec th { font:600 10.5px/1.4 var(--mono); letter-spacing:.09em; color:var(--muted); }
+  table.spec tr:last-child td { border-bottom:0; }
+  table.spec td:first-child { color:var(--muted); font-family:var(--mono); font-size:11.5px; white-space:nowrap; }
+  table.spec .ob { color:var(--amber, #D7A052); font-weight:600; }
+  .w2grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin-top:22px; }
+  .w2card { border:1px solid var(--line); border-radius:12px; padding:16px 16px 14px; }
+  .w2card .k { font:600 9.5px/1 var(--mono); letter-spacing:.14em; color:var(--amber, #D7A052); }
+  .w2card h3 { margin:8px 0 6px; font-size:15px; letter-spacing:-.01em; }
+  .w2card p { margin:0; font-size:12.5px; line-height:1.65; color:var(--muted); }
 </style>
 </head>
 <body>
@@ -154,7 +167,7 @@
   <div class="wrap topbar">
     <a class="brand" href="#top" aria-label="reticle home">
       <svg width="22" height="22" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="4.5" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="#C9C7C0" stroke-width="2.4" opacity=".55"/><circle cx="48" cy="48" r="3.6" fill="#D7A052"/></svg>
-      <b>reticle</b><span class="ver">v0.9</span>
+      <b>reticle</b><span class="ver">v0.10</span>
     </a>
     <nav class="main">
       <a href="#gui">GUI 3.0</a>
@@ -180,9 +193,9 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <div class="eyebrow">RETICLE · v0.9 ROCK-SOLID &amp; TOKEN-SHARP</div>
+        <div class="eyebrow">RETICLE · v0.10 DUAL-ENGINE &amp; STEALTH CORE</div>
         <h1>The browser<br>an agent can <em>aim</em>.</h1>
-        <p class="sub">Real Chrome / Edge over CDP. A compact, stable snapshot with <code>ref</code> targets. Invisible to the page, gated for dangerous clicks, isolated per Space.</p>
+        <p class="sub">Real Chrome / Edge — or the pure-Rust <b>Obscura</b> engine (~21 ms cold start) — over one CDP contract. Compact, stable snapshots with <code>ref</code> targets; invisible to the page, gated for dangerous clicks, isolated per Space.</p>
         <div class="install">
           <code id="install-cmd">powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">install.ps1</span> | iex"</code>
           <button id="copy-btn" aria-label="Copy install command">COPY</button>
@@ -193,7 +206,7 @@
         <div class="kpi"><b>0.1 ms</b><span>MCP POOL p50</span></div>
         <div class="kpi"><b>0</b><span>MAIN-WORLD LEAK</span></div>
         <div class="kpi"><b>58/58</b><span>ANTI-BOT CHECKS</span></div>
-        <div class="kpi"><b>18</b><span>GATE SUITES</span></div>
+        <div class="kpi"><b>20</b><span>GATE SUITES</span></div>
       </div>
     </div>
   </section>
@@ -219,6 +232,37 @@
       </div>
     </div>
   </section>
+  <section id="dual">
+    <div class="wrap">
+      <div class="eyebrow">DUAL-ENGINE · CHROMIUM + OBSCURA</div>
+      <h2>Two engines. One contract.</h2>
+      <p class="lede">Chromium stays the default, 100% compatible. Obscura — a pure-Rust headless CDP engine — joins on demand: <code>reticle engine install obscura</code>, then <code>--engine obscura</code> or <code>--engine auto</code>.</p>
+      <div class="spec-wrap">
+        <table class="spec">
+          <thead><tr><th></th><th>CHROMIUM (CHROME / EDGE)</th><th class="ob">OBSCURA · STEALTH</th></tr></thead>
+          <tbody>
+            <tr><td>cold start</td><td>~0.5–1 s (full browser)</td><td class="ob">~21 ms</td></tr>
+            <tr><td>isolated world</td><td>true V8 isolation</td><td>shared window (window.__ab mounted non-enumerably)</td></tr>
+            <tr><td>process id</td><td>SystemInfo.getProcessInfo</td><td>spawn pid (no SystemInfo domain)</td></tr>
+            <tr><td>attach / connect</td><td>yes — your signed-in browser</td><td>—</td></tr>
+            <tr><td>screencast</td><td>continuous frames (GUI viewfinder)</td><td>— (GUI shows the headless standby card + on-demand frame / snapshot / read)</td></tr>
+            <tr><td>overlay / record</td><td>yes</td><td>yes</td></tr>
+            <tr><td>persistence</td><td>target-level</td><td>per CDP connection — reticle keeps a serve session pool alive (auto-serve bridge)</td></tr>
+            <tr><td>routing</td><td>default · <code>--engine chromium</code></td><td><code>--engine obscura</code> · <code>--engine auto</code> (falls back to Chromium, reports <code>fallback_from:&quot;obscura&quot;</code>)</td></tr>
+            <tr><td>distribution</td><td>installer · lite · portable · scoop</td><td class="ob">on-demand — zero installer bloat</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="w2grid">
+        <div class="w2card"><div class="k">WAVE 2 · NETWORK</div><h3>--block-trackers</h3><p>200+ ad / analytics / telemetry / fingerprint URL rules via <code>Network.setBlockedURLs</code> — zero DOM injection; clears on the next plain open.</p></div>
+        <div class="w2card"><div class="k">WAVE 2 · SSRF</div><h3>--block-private-network</h3><p>IPv4 / IPv6 / IPv4-mapped / CGNAT / metadata ranges, hostname &amp; scheme pre-checks, DNS all-address review, post-navigation re-check and per-hop fetch interception; on Obscura the launch drops <code>--allow-private-network</code> for socket-level cover.</p></div>
+        <div class="w2card"><div class="k">WAVE 2 · DEVICE</div><h3>reticle emulate</h3><p>Presets <code>iphone</code> / <code>android</code> / <code>mobile</code> / <code>tablet</code> / <code>desktop</code> + viewport, DPR, color-scheme, reduced-motion, UA, touch and reset — session-persistent via the serve pool, also an MCP tool.</p></div>
+        <div class="w2card"><div class="k">WAVE 2 · EXTRACTION</div><h3>reticle links · reticle batch</h3><p>Absolute deduped <code>&lt;a href&gt;</code> extraction (root / same-origin / limit) and ordered concurrent batch extraction over read / links / text / eval with zero leaked processes.</p></div>
+        <div class="w2card"><div class="k">WAVE 2 · DISTRIBUTION</div><h3>scoop install reticle</h3><p>A standard Scoop manifest ships in <code>scoop/reticle.json</code> — <code>checkver: github</code>, autoupdate, both binaries on PATH.</p></div>
+        <div class="w2card"><div class="k">WAVE 2 · GUI 3.0</div><h3>Engine micro-badges</h3><p>CHROME / EDGE hairline chips and an amber <b>OBSCURA</b> chip in SPACES + telemetry HUD; Obscura spaces open the headless standby viewfinder with one-tap frame / Snapshot / Read instead of a dead screen.</p></div>
+      </div>
+    </div>
+  </section>
   <section id="capabilities">
     <div class="wrap">
       <div class="eyebrow">CAPABILITIES</div>
@@ -228,7 +272,7 @@
         <button class="on" data-tab="snap" role="tab" aria-selected="true">Snapshot (−31%)</button>
         <button data-tab="flow" role="tab" aria-selected="false">Flow 2.0</button>
         <button data-tab="attach" role="tab" aria-selected="false">Attach &amp; Spaces</button>
-        <button data-tab="mcp" role="tab" aria-selected="false">MCP 25 Tools</button>
+        <button data-tab="mcp" role="tab" aria-selected="false">MCP 26 Tools</button>
       </div>
       <div class="panels">
         <div class="panel on" id="panel-snap" role="tabpanel">
@@ -289,19 +333,19 @@ default   cdp        -  9222     1       -</pre></div>
         </div>
         <div class="panel" id="panel-mcp" role="tabpanel">
           <div>
-            <h3>25 tools by default.</h3>
-            <p>MCP 2026-07-28 over stdio or Streamable HTTP, with MRTR approval for dangerous actions. Tiers keep the surface honest: classic 20, default 25, attach 26.</p>
+            <h3>26 tools by default.</h3>
+            <p>MCP 2026-07-28 over stdio or Streamable HTTP, with MRTR approval for dangerous actions. Tiers keep the surface honest: classic 20, default 26, attach 27.</p>
             <ul>
               <li><code>--tools core</code> · classic 20</li>
-              <li><code>--allow-attach</code> · adds <code>connect</code> (26)</li>
+              <li><code>--allow-attach</code> · adds <code>connect</code> (27)</li>
               <li><code>--http --port 8788 --token</code></li>
             </ul>
           </div>
-          <div class="codeblock"><div class="cap">MCP · DEFAULT 25</div><pre>open snapshot click type press scroll
+          <div class="codeblock"><div class="cap">MCP · DEFAULT 26</div><pre>open snapshot click type press scroll
 wait_for screenshot evaluate tabs spaces cdp_raw
 hover dblclick drag select upload dialog
 fetch script tab observe_query webmcp highlight
-read</pre></div>
+read emulate</pre></div>
         </div>
       </div>
     </div>
@@ -349,7 +393,7 @@ read</pre></div>
 
 <footer>
   <div class="wrap">
-    <span>reticle v0.9 · Rock-Solid &amp; Token-Sharp · MIT</span>
+    <span>reticle v0.10 · Dual-Engine &amp; Stealth Core · MIT</span>
     <span>Bundled Chromium kernel is BSD-3-Clause (Chromium Authors).</span>
   </div>
 </footer>

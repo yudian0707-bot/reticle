@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mcp-tools.sh — 0.9.0 MCP 工具面：三档（core 20 / full 25 / +attach 26）+ 新工具
+# mcp-tools.sh — 0.9.0 MCP 工具面：三档（core 20 / full 26 / +attach 27）+ 新工具
 #
 #   bash tests/mcp-tools.sh
 set -u
@@ -30,13 +30,13 @@ sleep 1.2
 U="http://127.0.0.1:$PORT/mt.html"
 
 # ---- 三档工具表（静态） ----
-eq "默认 full = 25 工具" "$("$BIN" mcp --list 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "25"
+eq "默认 full = 26 工具" "$("$BIN" mcp --list 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "26"
 eq "--tools core = 20 工具" "$("$BIN" mcp --list --tools core 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "20"
-eq "--tools full --allow-attach = 26 工具" "$("$BIN" mcp --list --tools full --allow-attach 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "26"
+eq "--tools full --allow-attach = 27 工具" "$("$BIN" mcp --list --tools full --allow-attach 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "27"
 if "$BIN" mcp --list --tools core 2>/dev/null | grep -q '^  connect'; then bad "core 档不应有 connect"; else ok "core 档没有 connect（安全边界）"; fi
 if "$BIN" mcp --list 2>/dev/null | grep -q '^  connect'; then bad "默认不应有 connect"; else ok "默认档没有 connect（需 --allow-attach）"; fi
 V="$("$BIN" mcp --validate 2>&1)"
-eq "--validate 全过（26 个）" "$(printf '%s' "$V" | tail -1)" "结果: 26/26 工具 schema 通过 jsonschema 校验"
+eq "--validate 全过（27 个）" "$(printf '%s' "$V" | tail -1)" "结果: 27/27 工具 schema 通过 jsonschema 校验"
 
 # ---- stdio：新工具能不能真跑 ----
 python - "$BIN" "$U" "$WORK" <<'PY'
@@ -126,10 +126,10 @@ try:
     lst = m.wait(10)
     tools_list = lst["result"]["tools"]
     names = [t["name"] for t in tools_list]
-    if len(names) == 25 and "tab" in names and "observe_query" in names and "webmcp" in names and "highlight" in names and "read" in names:
-        ok("stdio tools/list = 25（含 tab/observe_query/webmcp/highlight/read）", str(len(names)))
+    if len(names) == 26 and "emulate" in names and "tab" in names and "observe_query" in names and "webmcp" in names and "highlight" in names and "read" in names:
+        ok("stdio tools/list = 26（含 tab/observe_query/webmcp/highlight/read/emulate）", str(len(names)))
     else:
-        bad("stdio tools/list 25", f"len={len(names)}")
+        bad("stdio tools/list 26", f"len={len(names)}")
     byname = {t["name"]: t for t in tools_list}
     if byname["webmcp"]["annotations"]["readOnlyHint"] is False and byname["observe_query"]["annotations"]["readOnlyHint"] is False:
         ok("webmcp/observe_query readOnlyHint=false")

@@ -11,6 +11,7 @@ mod app;
 mod hub;
 mod input;
 mod routes;
+mod routes_probe;
 mod server;
 mod ws;
 

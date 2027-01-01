@@ -15,7 +15,10 @@ pub(crate) async fn exec_op(
     op: Op,
 ) -> Result<Reply> {
     match op {
-        Op::Open { url } => exec_open(session, space, policy, &url).await,
+        Op::Open {
+            url,
+            block_trackers,
+        } => exec_open(session, space, policy, &url, block_trackers).await,
         Op::Title => {
             let value = session.client.current_title().await?;
             session.touch()?;
@@ -484,16 +487,35 @@ pub(crate) async fn exec_op(
                 url.clone()
             };
             policy.check_url(&resolved)?;
-            let outcome = action::fetch(
-                &session.client,
-                &resolved,
-                &method,
-                body.as_deref(),
-                &headers,
-                policy.is_enabled(),
-            )
-            .await?;
+            let private_on = policy.block_private_network;
+            if private_on {
+                crate::net::ssrf::check_url(&resolved).await?;
+            }
+            let outcome = if private_on && !policy.is_enabled() {
+                // 逐跳防护：CDP Fetch 域拦截每一次请求（含每跳重定向落点）先过 ssrf 再放行。
+                guarded_fetch(
+                    &session.client,
+                    &resolved,
+                    &method,
+                    body.as_deref(),
+                    &headers,
+                )
+                .await?
+            } else {
+                action::fetch(
+                    &session.client,
+                    &resolved,
+                    &method,
+                    body.as_deref(),
+                    &headers,
+                    policy.is_enabled(),
+                )
+                .await?
+            };
             policy.check_url(&outcome.url)?;
+            if private_on {
+                crate::net::ssrf::check_url(&outcome.url).await?;
+            }
             session.touch()?;
             let human = format!(
                 "fetch {method} {url} → {}（{}）{}，正文 {} 字符{}",
@@ -529,6 +551,12 @@ pub(crate) async fn exec_op(
                 raw: None,
             })
         }
+        Op::Emulate(args) => exec_emulate(session, space, args).await,
+        Op::Links {
+            root,
+            same_origin,
+            limit,
+        } => exec_links(session, space, root.as_deref(), same_origin, limit).await,
         Op::Script { ops } => exec_script(session, space, policy, approve, ops).await,
         Op::CdpRaw {
             method,

@@ -29,6 +29,12 @@ pub struct Policy {
     /// `--record <file>`：把这次命令录进 flow 文件（只有 CLI 会设；serve/MCP 不设）。
     #[serde(default)]
     pub record: Option<std::path::PathBuf>,
+    /// `--block-trackers`（0.10.0 Wave 2）：open 时用 `Network.setBlockedURLs` 拦广告/追踪域。
+    #[serde(default)]
+    pub block_trackers: bool,
+    /// `--block-private-network`（0.10.0 Wave 2）：SSRF 防护（内网/云元数据/本地协议）。
+    #[serde(default)]
+    pub block_private_network: bool,
 }
 
 impl Policy {
@@ -55,6 +61,8 @@ impl Policy {
             observe: false,
             webmcp: false,
             record: None,
+            block_trackers: false,
+            block_private_network: false,
         }
     }
 

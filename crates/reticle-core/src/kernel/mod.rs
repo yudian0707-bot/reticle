@@ -56,6 +56,8 @@ pub struct LaunchOptions {
     pub engine_explicit: bool,
     /// 显式指定 obscura.exe（`--obscura`）
     pub obscura_path: Option<PathBuf>,
+    /// `--block-private-network`（0.10.0 Wave 2）：Obscura 启动时不再传 --allow-private-network
+    pub block_private_network: bool,
 }
 
 impl Default for LaunchOptions {
@@ -68,6 +70,7 @@ impl Default for LaunchOptions {
             engine: EngineChoice::Chromium,
             engine_explicit: false,
             obscura_path: None,
+            block_private_network: false,
         }
     }
 }

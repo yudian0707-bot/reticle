@@ -11,9 +11,39 @@ pub(crate) async fn exec_open(
     space: &str,
     policy: &Policy,
     raw_url: &str,
+    op_trackers: bool,
 ) -> Result<Reply> {
     let target = crate::url::normalise(raw_url);
     policy.check_url(&target)?;
+    let private_on = policy.block_private_network;
+    if private_on {
+        // 导航前预检：scheme（仅 http/https + about:blank）+ 字面 IP / 主机黑名单 + DNS 全地址复核。
+        crate::net::ssrf::check_url(&target).await?;
+    }
+    let trackers_on = policy.block_trackers || op_trackers;
+    // 拦截列表：开启 → 灌入规则；关闭 → 显式清空（同 Space 上次开启的残留不污染本次）。
+    let _ = session
+        .client
+        .page_call("Network.enable", Value::Null)
+        .await;
+    let urls = if trackers_on {
+        crate::net::trackers::rules_json()
+    } else {
+        json!([])
+    };
+    if trackers_on {
+        // 开启时失败必须报错（不能吞掉后仍宣称 block_trackers:true）。
+        session
+            .client
+            .page_call("Network.setBlockedURLs", json!({ "urls": urls }))
+            .await
+            .map_err(|e| AbError::Cdp(format!("Network.setBlockedURLs 失败: {e}")))?;
+    } else {
+        let _ = session
+            .client
+            .page_call("Network.setBlockedURLs", json!({ "urls": urls }))
+            .await;
+    }
     let before = page_ids(&session.client).await;
     session.client.navigate(&target).await?;
     let settle = stability::wait(&session.client, stability::SettleOptions::open()).await;
@@ -22,6 +52,12 @@ pub(crate) async fn exec_open(
         .unwrap_or_default();
     let title = session.client.current_title().await.unwrap_or_default();
     let final_url = session.client.current_url().await.unwrap_or_default();
+    if private_on {
+        // 导航后复核：外网 302 跳进 127.0.0.1 / 169.254.169.254 一律按策略错误拒绝。
+        crate::net::ssrf::check_url(&final_url)
+            .await
+            .map_err(|e| AbError::Policy(format!("{e}（导航落点复核）")))?;
+    }
     session.touch()?;
 
     let kernel = json!({
@@ -52,18 +88,26 @@ pub(crate) async fn exec_open(
     if ready_timed_out {
         human.push_str("\n注意: 页面 readyState 等待超时（ready_timed_out），内容可能仍在加载");
     }
+    let mut value = json!({
+        "ok": true,
+        "space": space,
+        "url": final_url,
+        "title": title,
+        "kernel": kernel,
+        "settle": settle.to_json(),
+        "notices": notices.to_json(),
+        "ready_timed_out": ready_timed_out,
+        "new_tabs": new_tabs,
+    });
+    if trackers_on {
+        // 仅在开启时附加（默认输出 100% 不变）。
+        value["block_trackers"] = json!(true);
+    }
+    if private_on {
+        value["block_private_network"] = json!(true);
+    }
     Ok(Reply {
-        json: json!({
-            "ok": true,
-            "space": space,
-            "url": final_url,
-            "title": title,
-            "kernel": kernel,
-            "settle": settle.to_json(),
-            "notices": notices.to_json(),
-            "ready_timed_out": ready_timed_out,
-            "new_tabs": new_tabs,
-        }),
+        json: value,
         human,
         raw: None,
     })
