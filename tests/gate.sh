@@ -8,12 +8,23 @@
 # 规则：开头断言 $RETICLE_BIN --version == Cargo.toml 的 version（防跑旧 exe）；
 #       全部脚本指向同一个 $RETICLE_BIN；任何一套失败 → 退出码非 0。
 set -u
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 BIN="${RETICLE_BIN:-$ROOT/target/release/reticle.exe}"
 FAST=0
 [ "${1:-}" = "--fast" ] && FAST=1
+
+# 0.11.0：默认 release 二进制不含 conformance 夹具/测试工具（≤600 行与瘦身铁律）。
+# 门禁自建测试构建：reticle-cli 带 mcp-conformance + test-tools；GUI 单独构建（无 SQLite）。
+if [ -z "${RETICLE_BIN:-}" ] && [ "${GATE_NO_BUILD:-0}" != "1" ]; then
+  echo "gate: building release (cli + features, gui standalone) ..."
+  ( cd "$ROOT" && cargo build --release -p reticle-cli --features mcp-conformance,test-tools && cargo build --release -p reticle-gui ) || {
+    echo "GATE FAIL: cargo build 失败"
+    exit 2
+  }
+fi
 
 if [ ! -x "$BIN" ]; then
   echo "GATE FAIL: 找不到可执行文件 $BIN"

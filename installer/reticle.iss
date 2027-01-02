@@ -1,11 +1,11 @@
 ; Inno Setup 6 script for reticle (Windows x64)
 ;
-; Full installer (bundles the Chromium kernel, ~400 MB):
+; Lite installer (default since 0.11.0, uses system Chrome/Edge or `reticle engine install`):
 ;   ISCC.exe installer\reticle.iss
-; Lite installer (reticle.exe only, uses system Chrome/Edge):
-;   ISCC.exe /DLITE installer\reticle.iss
+; Optional full installer (bundles Chromium kernel):
+;   ISCC.exe /DBUNDLE_KERNEL=1 installer\reticle.iss
 ;
-; Or simply: powershell -File installer\build.ps1 [-Lite]
+; Or simply: powershell -File installer\build.ps1 [-BundleKernel <dir>]
 
 #define AppName "reticle"
 #define AppVersion "0.10.0"
@@ -26,8 +26,10 @@ DefaultDirName={localappdata}\Programs\reticle
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist
-#ifdef LITE
-OutputBaseFilename=reticle-setup-{#AppVersion}-lite
+; 0.11.0 Lite-first：默认输出 reticle-setup-<ver>.exe（纯 Lite，不带 kernel/docs/assets）；
+; 传 /DBUNDLE_KERNEL=1 时输出 -full（旧式带内核包）。
+#ifdef BUNDLE_KERNEL
+OutputBaseFilename=reticle-setup-{#AppVersion}-full
 #else
 OutputBaseFilename=reticle-setup-{#AppVersion}
 #endif
@@ -52,21 +54,22 @@ Name: "addtopath"; Description: "Add reticle to the user PATH"; Flags: checkedon
 Name: "startmenu"; Description: "Create a Start Menu shortcut for the reticle GUI"; Flags: checkedonce
 
 [Files]
-#ifdef LITE
+#ifdef BUNDLE_KERNEL
+Source: "..\dist\stage\reticle-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "..\dist\stage\reticle-win-x64\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\stage\reticle-win-x64\reticle-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\stage\reticle-win-x64\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\stage\reticle-win-x64\README.zh-CN.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\stage\reticle-win-x64\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\stage\reticle-win-x64\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\stage\reticle-win-x64\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\stage\reticle-win-x64\SKILL.md"; DestDir: "{app}"; Flags: ignoreversion
-#else
-Source: "..\dist\stage\reticle-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
 [Registry]
 ; PATH is added/removed in [Code] below (exact ';' segment match: no leading ';' and never ';;').
-#ifndef LITE
+#ifdef BUNDLE_KERNEL
 Root: HKCU; Subkey: "Environment"; ValueType: string; ValueName: "RETICLE_KERNEL"; ValueData: "{app}\kernel\chrome.exe"; Flags: uninsdeletevalue
 #endif
 
@@ -80,7 +83,7 @@ Name: "{userprograms}\reticle GUI"; Filename: "{app}\reticle-gui.exe"; Comment: 
 [Run]
 ; Chromium's sandbox needs read+execute access for "ALL RESTRICTED APPLICATION PACKAGES" (S-1-15-2-1).
 ; Without this the bundled chrome.exe fails with "Sandbox cannot access executable".
-#ifndef LITE
+#ifdef BUNDLE_KERNEL
 Filename: "icacls.exe"; Parameters: """{app}\kernel"" /grant *S-1-15-2-1:(OI)(CI)(RX) /T /Q"; Flags: runhidden; StatusMsg: "Configuring kernel permissions..."
 #endif
 Filename: "{app}\reticle-gui.exe"; Description: "Launch reticle GUI"; Flags: nowait postinstall skipifsilent

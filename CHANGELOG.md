@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented here.
 
+## 0.11.0 — Unreleased（Wave 1：去糟粕、Lite-First）
+
+### Changed — 二进制与依赖瘦身
+- Release profile：`lto="thin"` + `codegen-units=1` + `panic="abort"` + `strip=true`（PE FileVersion 资源保留）。
+- 移除 `reqwest`：核心新增零依赖本机 HTTP/1.1 客户端 `net/http_local.rs`（GET/POST、自定义头、Content-Length / chunked / EOF、超时），`kernel::probe_version` / `attach` / CLI `remote` 统一复用。
+- `jsonschema` 移入 dev-dependencies：生产 `mcp --validate` 改轻量结构校验（完整 Draft 2020-12 仅在 `cargo test` 中跑）。
+- `cookies` 变 feature（`default=["cookies"]`）；`reticle-gui` 以 `default-features=false` 依赖 core → 彻底脱钩 SQLite。
+- `mcp_mrtr_fixtures.rs` 移到 `--features mcp-conformance`（默认不进生产 exe）；`testserver` / `bench` 迁出为可选 `reticle-testserver.exe` / `reticle-bench.exe`（`--features test-tools`）；主 CLI 移除隐藏 `testserver` / `bench` 子命令。
+
+### Fixed
+- 删除 API 遗留路由 `/open` `/title` `/url`（空 Policy 绕过 allowlist/SSRF）→ 统一 `/cmd/{op}`。
+- MCP 注解修正（删除不存在的 `title`/`url`，`observe_query`/`highlight` 标 `readOnlyHint`）；四处工具数漂移注释对齐 26/27；MCP `observe_query failed_only` 与 CLI 统一（`canceled:true` 不算失败）+ 回归单测。
+- GUI：三个 Tokio Runtime 合并为共享 `multi_thread` 单 Runtime；监控/切换复用 Session 单条 CDP 连接（不再二次 WS attach）；Obscura Space 的 `/api/capture` 与 `/api/probe` 在 `serve.json` 存活时经 serve 池执行（与 Agent 看到同一 isolate）；`/api/probe snapshot` 冷页先 `snapshot::ensure` 注入。
+- 去重：`cli/win_shield.rs` 删除（复用 `reticle_core::kernel::HandleShield`）；CLI `space_list` 改用 core `spaces_overview()`；`reticle tabs` 非 `--json` 也走 `run_op`（Obscura auto-serve 桥修复）。
+- 仓库清仓：删除 S1–S8 等 29 个旧验收/`.22` 脚本；海报 PNG 引用改 `web/*.jpg` 后删除 10 张重复全尺寸海报（docs + 根 assets 各 5）；删除未引用的 docs 截图副本 5 张；清空未跟踪 `scratch/`。
+
+### Added
+- `reticle engine install chromium [--version stable|ver] [--url <zip|path>]` + `remove chromium`；托管引擎目录 `<root>/engines/chromium/` 进入内核探测第一优先级（`version.txt` 读版本）；`engine list`/`doctor` 同步。
+- **Lite-First 打包**：`build-portable-zip.ps1` / `installer/build.ps1` / `reticle.iss` 默认出 Lite（无 kernel/docs/assets，~10 MB 级）；`-BundleKernel <dir>` 保留旧 full 路径；`install.ps1` `-Full` 适配 Lite zip；`scoop/reticle.json` 增 Lite 说明。
+- `tests/v011.sh`（engine chromium stub 端到端、旧 API 404、tabs 回归）；`tests/gui.sh` 冷页 snapshot 回归；`tests/obscura.sh` 非 JSON tabs 桥回归；`tests/gate.sh` 自动构建测试二进制。
+
 ## 0.10.0 — 2027-01-02
 
 ### Added — Dual-Engine & Stealth Core（Wave 1）

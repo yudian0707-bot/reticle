@@ -81,50 +81,9 @@ pub(crate) async fn space_new(ctx: &Ctx, name: &str, copy_from: Option<&str>) ->
 }
 
 pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
-    let states = SpaceState::list_all();
-    let now = paths::now_ms();
-    let mut rows = Vec::new();
-    for state in states {
-        let alive = if state.ws_url.is_empty() {
-            state.pid != 0 && reticle_core::proc::pid_alive(state.pid)
-        } else {
-            reticle_core::kernel::is_alive(state.port, &state.ws_url).await
-        };
-        let tabs = if alive && !state.ws_url.is_empty() {
-            let probe = async {
-                let client =
-                    reticle_core::attach::probe_client(&state, Duration::from_secs(3)).await?;
-                client.page_count().await.ok()
-            };
-            tokio::time::timeout(Duration::from_secs(5), probe)
-                .await
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-        let uptime_ms = now.saturating_sub(state.created_at_ms);
-        let idle = reticle_core::reaper::idle_ms(&state, now);
-        rows.push(json!({
-            "name": state.name,
-            "mode": state.mode,
-            "attached": state.is_attached(),
-            "pinned": state.pinned,
-            "pid": state.pid,
-            "port": state.port,
-            "alive": alive,
-            "tabs": tabs,
-            "uptime_ms": uptime_ms,
-            "uptime": human_uptime(uptime_ms),
-            "idle_ms": idle,
-            "idle": human_uptime(idle),
-            "kernel": state.kernel_kind.clone(),
-            "engine": state.kernel_kind,
-            "version": state.kernel_version,
-            "profile": state.user_data_dir,
-        }));
-    }
-
+    // 0.11.0：行数据统一由 core `spaces_overview()` 产出（删除 CLI 侧 ~55 行重复拷贝）。
+    let overview = reticle_core::space::spaces_overview().await;
+    let rows: Vec<serde_json::Value> = overview["spaces"].as_array().cloned().unwrap_or_default();
     if ctx.json {
         ctx.emit_json(&json!({"ok": true, "count": rows.len(), "spaces": rows}));
         return Ok(0);

@@ -153,7 +153,7 @@ pub(crate) fn extra_tools() -> Vec<Value> {
     ]
 }
 
-/// `--allow-attach` 时才注册的第 25 个工具。
+/// `--allow-attach` 时才注册的第 27 个工具（26 + connect）。
 pub(crate) fn attach_tool() -> Value {
     json!({
         "name": ATTACH_TOOL_NAME,

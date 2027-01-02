@@ -1,6 +1,6 @@
 {
     "version": "0.10.0",
-    "description": "reticle — the browser an agent can aim (dual-engine: Chromium + Obscura, MCP 26 tools)",
+    "description": "reticle — the browser an agent can aim (dual-engine: Chromium + Obscura, MCP 26 tools; Lite bundle)",
     "homepage": "https://github.com/yudian0707-bot/reticle",
     "license": "MIT",
     "architecture": {
@@ -14,6 +14,7 @@
         "reticle.exe",
         "reticle-gui.exe"
     ],
+    "notes": "Lite bundle: ships reticle.exe + reticle-gui.exe and drives your system Chrome/Edge. Fetch engines on demand: reticle engine install chromium | obscura.",
     "checkver": "github",
     "autoupdate": {
         "architecture": {

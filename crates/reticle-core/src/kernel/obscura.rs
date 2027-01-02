@@ -193,7 +193,7 @@ pub fn spawn(
         cmd
     };
     #[cfg(windows)]
-    let _shield = super::win_inherit::HandleShield::new();
+    let _shield = super::HandleShield::new();
     let spawn_one = |breakaway: bool| -> std::io::Result<std::process::Child> {
         let mut cmd = build();
         #[cfg(windows)]

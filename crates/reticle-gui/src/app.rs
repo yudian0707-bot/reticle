@@ -27,6 +27,10 @@ pub fn run(runtime: tokio::runtime::Runtime, config: GuiConfig) -> Result<()> {
 
     // 先拿到会话（会按需拉起内核），失败就直接报错，不弹一个空窗口。
     let (session, client) = runtime.block_on(open_monitor(&space, &launch))?;
+    let initial_pid = session.state.pid;
+    let initial_port = session.state.port;
+    // 立刻释放初始 Session，仅由 Hub 持有唯一 CdpClient（切走 Space 后不再泄漏首条 WS）。
+    drop(session);
 
     let (frame_tx, _frame_rx) = tokio::sync::watch::channel(None);
     let (events, _) = tokio::sync::broadcast::channel(128);
@@ -40,37 +44,21 @@ pub fn run(runtime: tokio::runtime::Runtime, config: GuiConfig) -> Result<()> {
         token,
     );
     hub.log(format!(
-        "已连接 Space `{space}`（内核 pid={} port={}）",
-        session.state.pid, session.state.port
+        "已连接 Space `{space}`（内核 pid={initial_pid} port={initial_port}）"
     ));
 
-    let port = match config.port {
-        Some(port) => port,
-        None => pick_port()?,
-    };
+    // 先绑定 TcpListener 再交给共享运行时，消除 pick_port→bind 窗口竞态与多余 OS 线程。
+    let (listener, port) = runtime.block_on(bind_listener(config.port))?;
     let hub_for_server = hub.clone();
     let control_for_server = config.control_dir.clone();
-    std::thread::Builder::new()
-        .name("reticle-gui-http".to_string())
-        .spawn(move || {
-            if let Err(e) = server::serve(hub_for_server, port, control_for_server) {
-                tracing::error!("GUI 服务退出: {e}");
-            }
-        })
-        .map_err(|e| AbError::other(format!("启动 GUI 服务线程失败: {e}")))?;
+    runtime.spawn(async move {
+        if let Err(e) = server::serve(listener, hub_for_server, port, control_for_server).await {
+            tracing::error!("GUI 服务退出: {e}");
+        }
+    });
 
-    // 推流线程（独立运行时，避免和 HTTP 服务抢一个 executor）
-    let hub_for_stream = hub.clone();
-    let stream_runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| AbError::other(format!("推流运行时失败: {e}")))?;
-    std::thread::Builder::new()
-        .name("reticle-gui-stream".to_string())
-        .spawn(move || {
-            stream_runtime.block_on(screencast(hub_for_stream));
-        })
-        .map_err(|e| AbError::other(format!("启动推流线程失败: {e}")))?;
+    // 推流直接 spawn 到共享运行时（不再另建 current_thread 运行时）。
+    runtime.spawn(screencast(hub.clone()));
 
     let url = format!("http://127.0.0.1:{port}/");
     tracing::info!(url = %url, "打开 GUI 窗口");
@@ -109,18 +97,25 @@ async fn open_monitor(
     space: &str,
     launch: &reticle_core::kernel::LaunchOptions,
 ) -> Result<(Session, CdpClient)> {
+    // 0.11.0：复用 Session 自带的单条 CDP 连接（CdpClient 是 Arc 句柄），不再另开第二条 WS；
+    // 对 Obscura 尤其关键（每条 WS = 独立 isolate，二次 attach 只会看到空白页）。
     let session = Session::open(space, launch).await?;
-    let client = CdpClient::connect_page(session.client.ws_url(), Some(session.client.target_id()))
-        .await
-        .map_err(|e| AbError::cdp(format!("GUI 二次 attach 失败: {e}")))?;
+    let client = session.client.clone();
     Ok((session, client))
 }
 
-fn pick_port() -> Result<u16> {
+async fn bind_listener(preferred: Option<u16>) -> Result<(tokio::net::TcpListener, u16)> {
+    if let Some(port) = preferred {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .map_err(|e| AbError::other(format!("GUI 绑定 127.0.0.1:{port} 失败: {e}")))?;
+        let actual = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+        return Ok((listener, actual));
+    }
     for offset in 0..10u16 {
         let port = GUI_PORT_BASE + offset;
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return Ok(port);
+        if let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            return Ok((listener, port));
         }
     }
     Err(AbError::other(format!(

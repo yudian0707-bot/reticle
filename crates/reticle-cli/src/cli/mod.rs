@@ -58,19 +58,18 @@ mod dispatch;
 pub use dispatch::*;
 mod commands;
 mod commands2;
+mod engine;
+mod engine_chromium;
 mod script_cmd;
 mod serve;
-pub(crate) use script_cmd::*;
-mod bench;
-mod engine;
 pub(crate) use engine::{apply_engine_opts, engine_cmd};
 mod engine_bridge;
+mod engine_io;
 mod misc_opts;
 mod net_opts;
 pub(crate) use net_opts::env_flag;
 mod batch;
 pub(crate) use batch::batch_cmd;
-mod win_shield;
 pub(crate) use engine_bridge::*;
 mod mcp_cmd;
 mod space_extra;
@@ -78,16 +77,9 @@ pub(crate) use space_extra::*;
 mod cookies_cmd;
 pub(crate) use cookies_cmd::*;
 
-/// `network --failed` 的判定：被取消的请求（`canceled:true`）不算失败，
-/// 哪怕记录里还带着 `error`（导航 / window.stop() / AbortController 都会取消）。
+/// `network --failed` 的判定：复用 `reticle_core::events::is_network_failed`（CLI/MCP/GUI 统一口径）。
 pub(crate) fn network_is_failed(e: &Value) -> bool {
-    if e.get("canceled").and_then(Value::as_bool) == Some(true) {
-        return false;
-    }
-    e.get("error").is_some()
-        || e.get("status")
-            .and_then(Value::as_u64)
-            .is_some_and(|s| s >= 400)
+    reticle_core::events::is_network_failed(e)
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ ansi_count() { PYTHONIOENCODING=utf-8 python -c "import sys;print(sys.stdin.buff
 eq "ANSI: --json 零转义" "$(printf '%s' "$("$BIN" --json doctor 2>&1)" | ansi_count)" "0"
 eq "ANSI: 非 TTY 管道零转义" "$(printf '%s' "$("$BIN" doctor 2>&1 | cat)" | ansi_count)" "0"
 eq "ANSI: NO_COLOR 压过 FORCE_COLOR" "$(printf '%s' "$(RETICLE_FORCE_COLOR=1 NO_COLOR=1 "$BIN" doctor 2>&1)" | ansi_count)" "0"
-FORCED="$(RETICLE_FORCE_COLOR=1 "$BIN" doctor 2>&1)"
+FORCED="$(env -u NO_COLOR TERM=xterm-256color RETICLE_FORCE_COLOR=1 "$BIN" doctor 2>&1)"
 if [ "$(printf '%s' "$FORCED" | ansi_count)" -gt 0 ]; then ok "ANSI: FORCE_COLOR 下 TTY 配色生效"; else bad "ANSI: FORCE_COLOR 没上色"; fi
 has "ANSI: 精密体检表头" "$FORCED" "内核"
 SPACES_FORCED="$(RETICLE_FORCE_COLOR=1 "$BIN" spaces 2>&1)"

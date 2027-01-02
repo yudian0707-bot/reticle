@@ -61,25 +61,6 @@ pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn human_uptime(ms: u64) -> String {
-    let secs = ms / 1000;
-    let (d, h, m, s) = (
-        secs / 86_400,
-        (secs % 86_400) / 3600,
-        (secs % 3600) / 60,
-        secs % 60,
-    );
-    if d > 0 {
-        format!("{d}d{h}h{m}m")
-    } else if h > 0 {
-        format!("{h}h{m}m")
-    } else if m > 0 {
-        format!("{m}m{s}s")
-    } else {
-        format!("{s}s")
-    }
-}
-
 // ---------------------------------------------------------------------------
 // S3：Cookie 读取 / 导入 / 导出
 // ---------------------------------------------------------------------------

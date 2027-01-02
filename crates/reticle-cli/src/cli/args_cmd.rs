@@ -411,25 +411,12 @@ pub enum Command {
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
     },
-    /// 性能打点：动作往返 / snapshot 的 P50/P95（S6）
-    #[command(hide = true)]
-    Bench {
-        /// 每类操作重复次数
-        #[arg(long, default_value_t = 30)]
-        iterations: usize,
-        /// 页面 URL（默认本地 18095 测试站点）
-        #[arg(long)]
-        url: Option<String>,
-        /// 用来打点 click/type 的元素选择器
-        #[arg(long, default_value = "input#username")]
-        target: String,
-    },
     /// MCP server（stdio JSON-RPC，S4）
     Mcp {
-        /// 只列出工具定义（默认 24 个；--tools core 时 20 个）
+        /// 只列出工具定义（默认 26 个；--tools core 时 20 个）
         #[arg(long)]
         list: bool,
-        /// 用 jsonschema 校验全部工具 schema
+        /// 校验全部工具 schema（结构校验；完整 Draft 2020-12 在 cargo test）
         #[arg(long)]
         validate: bool,
         /// 用 Streamable HTTP 提供 MCP（POST /mcp），默认 stdio
@@ -441,10 +428,10 @@ pub enum Command {
         /// HTTP Bearer token（缺失/错误返回 401）
         #[arg(long)]
         token: Option<String>,
-        /// 工具档位：core（经典 20）| full（默认 24：+ tab/observe_query/webmcp/highlight）
+        /// 工具档位：core（经典 20）| full（默认 26：+ tab/observe_query/webmcp/highlight/read/emulate）
         #[arg(long, default_value = "full")]
         tools: String,
-        /// 额外注册 connect 工具（接管已在运行的浏览器；第 25 个）
+        /// 额外注册 connect 工具（接管已在运行的浏览器；第 27 个）
         #[arg(long)]
         allow_attach: bool,
     },
@@ -471,13 +458,6 @@ pub enum Command {
     Cookies {
         #[command(subcommand)]
         action: CookiesAction,
-    },
-    /// 本地确定性测试站点（S3 验收用，隐藏命令）
-    #[command(name = "testserver", hide = true)]
-    TestServer {
-        /// 监听端口
-        #[arg(long, default_value_t = 8899)]
-        port: u16,
     },
     /// 设备与媒体偏好模拟（preset + 覆盖项；0.10.0 Wave 2）
     Emulate {

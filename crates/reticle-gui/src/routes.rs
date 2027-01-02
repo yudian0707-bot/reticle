@@ -160,13 +160,8 @@ pub(crate) async fn api_switch(State(state): State<AppState>, Json(body): Json<V
         Ok(session) => session,
         Err(e) => return runtime_error(e),
     };
-    let client =
-        match CdpClient::connect_page(session.client.ws_url(), Some(session.client.target_id()))
-            .await
-        {
-            Ok(client) => client,
-            Err(e) => return runtime_error(e),
-        };
+    // 0.11.0：复用 Session 自己的连接（克隆 Arc 句柄），不再为监控另开第二条 WS。
+    let client = session.client.clone();
     hub.set_space(space.clone());
     hub.set_client(client);
     hub.restart_screencast("切换 Space");

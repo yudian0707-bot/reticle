@@ -165,54 +165,9 @@ pub(crate) async fn wait_for_cmd(
 }
 
 pub(crate) async fn tabs_cmd(ctx: &Ctx) -> Result<u8> {
-    if ctx.json {
-        return run_op(ctx, agent::cmd::Op::Tabs).await;
-    }
-    let mut session = ctx.session().await?;
-    let reply = agent::cmd::exec(
-        &mut session,
-        &ctx.space,
-        &ctx.policy,
-        ctx.approve,
-        agent::cmd::Op::Tabs,
-    )
-    .await?;
-    let st = Style::detect();
-    let tabs = reply
-        .json
-        .get("tabs")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    println!(
-        "{}  {}",
-        st.bold(&st.accent("TABS")),
-        st.muted(&format!("{} · {} 个标签页", ctx.space, tabs.len()))
-    );
-    println!("{}", st.hr(78));
-    for (i, tab) in tabs.iter().enumerate() {
-        let current = tab["current"].as_bool().unwrap_or(false);
-        let mark = if current {
-            st.accent("▸")
-        } else {
-            st.muted(" ")
-        };
-        let title = st.trunc(tab["title"].as_str().unwrap_or("(无标题)"), 34);
-        let title = st.pad(&title, 34);
-        let title = if current {
-            st.bold(&title)
-        } else {
-            st.muted(&title)
-        };
-        println!(
-            "{} {} {} {}",
-            mark,
-            st.muted(&format!("{:>2}", i + 1)),
-            title,
-            st.muted(tab["url"].as_str().unwrap_or(""))
-        );
-    }
-    Ok(0)
+    // 0.11.0：--json 与非 --json 统一走 run_op（经 serve 桥）——
+    // 以前非 --json 直连另开会话，Obscura 下会绕过 auto-serve 桥看到空白 isolate。
+    run_op(ctx, agent::cmd::Op::Tabs).await
 }
 
 // ---------------------------------------------------------------------------

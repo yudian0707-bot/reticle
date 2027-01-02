@@ -99,6 +99,12 @@ eq "/api/probe read 返回 markdown" "$(printf '%s' "$PR" | jq_get "1 if d.get('
 PR2="$(gcurl -s --max-time 15 -X POST -H 'content-type: application/json' -d '{"kind":"nope"}' "http://127.0.0.1:$PORT/api/probe")"
 eq "/api/probe 未知 kind → 400" "$(printf '%s' "$PR2" | jq_get "d['ok']")" "False"
 
+# 0.11.0 回归：冷页 /api/probe snapshot 先 snapshot::ensure 注入，首拍非空
+gcurl -s --max-time 10 -X POST -H 'content-type: application/json' -d '{"action":"goto","url":"data:text/html,<h1>ColdSnap</h1><button id=b>ColdBtn</button>"}' "http://127.0.0.1:$PORT/api/navigate" >/dev/null
+PS="$(gcurl -s --max-time 15 -X POST -H 'content-type: application/json' -d '{"kind":"snapshot"}' "http://127.0.0.1:$PORT/api/probe")"
+eq "/api/probe snapshot 冷页自动注入（首拍非空且含 ColdBtn）" "$(printf '%s' "$PS" | jq_get "1 if d.get('ok') and d.get('chars',0)>0 and 'ColdBtn' in d.get('text','') else 0")" "1"
+gcurl -s --max-time 10 -X POST -H 'content-type: application/json' -d '{"action":"goto","url":"about:blank"}' "http://127.0.0.1:$PORT/api/navigate" >/dev/null
+
 # 10 秒挂机：startScreencast 不许重复重启
 sleep 10
 STARTS1="$(state | jq_get "d['screencast_starts']")"

@@ -163,3 +163,18 @@ CONF_PORT=8900 bash scripts/conformance.sh
 RETICLE_MCP_TEST_FIXTURES=1 reticle mcp --http --port 8899 &
 npx -y @modelcontextprotocol/conformance@0.2.0 server   --url http://127.0.0.1:8899/mcp --spec-version 2026-07-28 --force
 ```
+
+## 12. 0.11.0 Lite-First 构建与引擎按需安装
+
+- **引擎按需装**（Lite 安装包不再内置 403 MB 内核）：
+  - `reticle engine install chromium [--version stable|140.x] [--url <zip|path>]` → `<root>/engines/chromium/`（Chrome for Testing 官方 zip；icacls 授 AppContainer `*S-1-15-2-1:(OI)(CI)(RX)`；写 `version.txt`；暂存 `--version` 验收 → 原子替换）；`reticle engine remove chromium --yes` 只卸自装引擎、永不碰系统 Chrome/Edge。
+  - 探测优先级：`<root>/engines/chromium/chrome.exe`（及 `chrome-win64/chrome.exe`）→ 系统 Chrome → Edge。
+  - `reticle engine install|remove obscura` 原样保留。
+- **构建顺序（GUI 必须单独构建，否则 workspace 特性合并会把 SQLite 拉回 GUI）**：
+  1. `cargo build --release -p reticle-cli`（生产 CLI；默认 features，无 conformance 夹具、无 test-tools 二进制）
+  2. `cargo build --release -p reticle-gui`（`reticle-core` default-features=false → 0 rusqlite / 0 C SQLite）
+  3. `powershell -File scripts/build-portable-zip.ps1` → 默认 **Lite zip（~10 MB）**：reticle.exe + reticle-gui.exe + SKILL.md + 文本 README/LICENSE/CHANGELOG；`-BundleKernel <dir>` 才出旧式 full（带 kernel/docs/assets）。
+  4. `powershell -File installer/build.ps1` → 默认 **Lite 安装包** `dist\reticle-setup-<ver>.exe`；`-BundleKernel <dir>` → `-full`（`/DBUNDLE_KERNEL=1`）。
+- **门禁**：`bash tests/gate.sh` 现在自动构建**测试用** release 二进制：`cargo build --release -p reticle-cli --features mcp-conformance,test-tools`（= 带 conformance 夹具的 `reticle.exe` + `reticle-testserver.exe` + `reticle-bench.exe`）与 `cargo build --release -p reticle-gui`；`GATE_NO_BUILD=1` 可跳过构建。**发版二进制绝不能用带 features 的构建产物**（按上面第 1 步单独编）。
+- **Feature 矩阵**：默认 / `reticle-core --no-default-features`（无 cookies）/ `reticle-cli --features mcp-conformance,test-tools`；`cargo tree -p reticle-gui | grep rusqlite` 必须为空，`cargo tree | grep reqwest` 必须为空。
+- **旧 API 已删**：`/open`、`/title`、`/url`（S0 遗留，空 Policy 会绕过 allowlist/SSRF）——一律走 `/cmd/{op}`。

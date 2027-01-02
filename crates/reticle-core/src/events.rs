@@ -164,6 +164,18 @@ pub fn clear_at(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// 统一的网络失败判定（CLI `network --failed` / MCP `observe_query` & `observe_summary` / GUI 事件流共用）：
+/// 被取消的请求（`canceled:true`）不算失败，哪怕记录里还带着 `error`。
+pub fn is_network_failed(e: &Value) -> bool {
+    if e.get("canceled").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    e.get("error").is_some()
+        || e.get("status")
+            .and_then(Value::as_u64)
+            .is_some_and(|s| s >= 400)
+}
+
 /// 把 network 事件转成 HAR 1.2（只带必要字段，能被 Chrome DevTools 导入）。
 pub fn to_har(events: &[Value]) -> Value {
     let entries: Vec<Value> = events
@@ -320,5 +332,17 @@ mod tests {
     fn iso8601_known_epoch() {
         assert_eq!(iso8601(0), "1970-01-01T00:00:00.000Z");
         assert_eq!(iso8601(1_700_000_000_000), "2023-11-14T22:13:20.000Z");
+    }
+
+    #[test]
+    fn network_failed_excludes_canceled() {
+        assert!(!is_network_failed(
+            &json!({"kind":"network","error":"net::ERR_ABORTED","canceled":true})
+        ));
+        assert!(is_network_failed(
+            &json!({"kind":"network","error":"net::ERR_NAME_NOT_RESOLVED"})
+        ));
+        assert!(is_network_failed(&json!({"kind":"network","status":500})));
+        assert!(!is_network_failed(&json!({"kind":"network","status":200})));
     }
 }

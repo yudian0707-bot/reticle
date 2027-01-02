@@ -221,30 +221,39 @@ fn parse_ws_host_port(ws_url: &str) -> Result<(String, u16)> {
 }
 
 async fn probe_http_version(base: &str) -> Result<VersionInfo> {
-    let client = reqwest::Client::builder()
-        .timeout(PROBE_TIMEOUT)
-        // CDP 端点永远在 loopback / 局域网直连，绕开环境代理（同 kernel::probe_version）。
-        .no_proxy()
-        .build()
-        .map_err(|e| AbError::kernel(format!("构造 HTTP 客户端失败: {e}")))?;
+    // 0.11.0：reqwest → 零依赖本机 HTTP（直连，不读代理环境变量）。
     let url = if base.ends_with("/json/version") {
         base.to_string()
     } else {
         format!("{}/json/version", base.trim_end_matches('/'))
     };
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| AbError::kernel(format!("{url} 不可达: {e}")))?;
-    if !resp.status().is_success() {
+    let parsed =
+        url::Url::parse(&url).map_err(|e| AbError::kernel(format!("{url} 不是合法 URL: {e}")))?;
+    if parsed.scheme() != "http" {
         return Err(AbError::kernel(format!(
-            "{url} 返回 HTTP {}（不是 Chrome 的调试端口？）",
-            resp.status().as_u16()
+            "CDP HTTP 探测只支持 http://，收到 {}（若连 WSS 请直接传 ws:// / wss://）",
+            parsed.scheme()
         )));
     }
-    resp.json::<VersionInfo>()
+    let host = parsed
+        .host_str()
+        .map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string())
+        .ok_or_else(|| AbError::kernel(format!("{url} 缺少主机名")))?;
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    let path = match parsed.query() {
+        Some(q) => format!("{}?{}", parsed.path(), q),
+        None => parsed.path().to_string(),
+    };
+    let resp = crate::net::http_local::request(&host, port, "GET", &path, &[], None, PROBE_TIMEOUT)
         .await
+        .map_err(|e| AbError::kernel(format!("{url} 不可达: {e}")))?;
+    if !(200..300).contains(&resp.status) {
+        return Err(AbError::kernel(format!(
+            "{url} 返回 HTTP {}（不是 Chrome 的调试端口？）",
+            resp.status
+        )));
+    }
+    serde_json::from_slice::<VersionInfo>(&resp.body)
         .map_err(|e| AbError::kernel(format!("{url} 返回非预期 JSON: {e}")))
 }
 

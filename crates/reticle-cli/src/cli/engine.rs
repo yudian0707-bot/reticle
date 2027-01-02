@@ -1,4 +1,4 @@
-//! `reticle engine`：引擎管理（list / install obscura / remove obscura）与全局引擎参数（0.10.0）。
+//! `reticle engine`：引擎管理（list / install|remove obscura|chromium）与全局引擎参数（0.10.0；chromium 0.11.0）。
 
 use clap::{Args, Subcommand};
 use reticle_core::error::{AbError, Result};
@@ -10,7 +10,11 @@ use reticle_core::space::SpaceState;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+pub(crate) use super::engine_io::{
+    copy_dir_all, curl_download, safe_expand_zip, wait_pid_exit, TmpGuard,
+};
 use super::*;
 
 /// 全局引擎参数（`--engine` / `--obscura`）。
@@ -29,23 +33,23 @@ pub struct EngineOpts {
 pub enum EngineAction {
     /// 列出本机可用引擎（Chromium / Edge / Obscura）与能力摘要
     List,
-    /// 安装引擎（目前支持 obscura）
+    /// 安装引擎（obscura | chromium）
     Install {
-        /// 引擎名（obscura）
+        /// 引擎名（obscura | chromium）
         name: String,
-        /// 版本 tag（默认 v0.3.0）
-        #[arg(long, default_value = "v0.3.0")]
-        version: String,
-        /// 变体：stealth | standard | no-render-stealth
+        /// 版本：obscura 默认 v0.3.0；chromium 默认 stable（Chrome for Testing）或具体版本号
+        #[arg(long)]
+        version: Option<String>,
+        /// 变体（仅 obscura）：stealth | standard | no-render-stealth
         #[arg(long, default_value = "stealth")]
         variant: String,
         /// 自定义 zip 包（http(s) URL 或本地路径；离线 / 测试用）
         #[arg(long, value_name = "URL|PATH")]
         url: Option<String>,
     },
-    /// 卸载引擎（先停掉运行中的对应 Space）
+    /// 卸载引擎（先停掉运行中的对应 Space；chromium 只卸自装引擎，不碰系统 Chrome/Edge）
     Remove {
-        /// 引擎名（obscura）
+        /// 引擎名（obscura | chromium）
         name: String,
         /// 直接删除，不再确认
         #[arg(long)]
@@ -87,8 +91,43 @@ pub(crate) async fn engine_cmd(ctx: &Ctx, action: EngineAction) -> Result<u8> {
             version,
             variant,
             url,
-        } => engine_install(ctx, &name, &version, &variant, url.as_deref()).await,
-        EngineAction::Remove { name, yes } => engine_remove(ctx, &name, yes).await,
+        } => {
+            if name.eq_ignore_ascii_case("chromium") || name.eq_ignore_ascii_case("chrome") {
+                if variant != "stealth" {
+                    return Err(AbError::BadArg("--variant 只适用于 obscura".to_string()));
+                }
+                super::engine_chromium::install(
+                    ctx,
+                    version.as_deref().unwrap_or("stable"),
+                    url.as_deref(),
+                )
+                .await
+            } else if name.eq_ignore_ascii_case("obscura") {
+                engine_install(
+                    ctx,
+                    &name,
+                    version.as_deref().unwrap_or("v0.3.0"),
+                    &variant,
+                    url.as_deref(),
+                )
+                .await
+            } else {
+                Err(AbError::BadArg(format!(
+                    "暂不支持安装引擎 `{name}`（可选：obscura | chromium）"
+                )))
+            }
+        }
+        EngineAction::Remove { name, yes } => {
+            if name.eq_ignore_ascii_case("chromium") || name.eq_ignore_ascii_case("chrome") {
+                super::engine_chromium::remove(ctx, yes).await
+            } else if name.eq_ignore_ascii_case("obscura") {
+                engine_remove(ctx, &name, yes).await
+            } else {
+                Err(AbError::BadArg(format!(
+                    "暂不支持卸载引擎 `{name}`（可选：obscura | chromium）"
+                )))
+            }
+        }
     }
 }
 
@@ -145,10 +184,19 @@ fn engine_list(ctx: &Ctx) -> Result<u8> {
             if version.is_empty() { "-" } else { version },
             path.as_ref()
                 .map(|p| p.display().to_string())
-                .unwrap_or_else(|| format!(
-                    "(cold start {}, install: reticle engine install obscura)",
-                    caps.cold_start_tier
-                ))
+                .unwrap_or_else(|| {
+                    if *name == "obscura" {
+                        format!(
+                            "(cold start {}, install: reticle engine install obscura)",
+                            caps.cold_start_tier
+                        )
+                    } else if *name == "chrome" {
+                        "(system Chrome not found; install: reticle engine install chromium)"
+                            .to_string()
+                    } else {
+                        "(system Edge not found)".to_string()
+                    }
+                })
         );
         if *name == "obscura" {
             println!(
@@ -167,31 +215,6 @@ fn sha256_file(path: &Path) -> Result<String> {
     std::io::copy(&mut f, &mut h)
         .map_err(|e| AbError::Other(format!("读 {} 失败: {e}", path.display())))?;
     Ok(format!("{:x}", h.finalize()))
-}
-
-fn curl_download(url: &str, dest: &Path) -> Result<()> {
-    let st = std::process::Command::new("curl.exe")
-        .args([
-            "-L",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--retry",
-            "2",
-            "-o",
-        ])
-        .arg(dest)
-        .arg(url)
-        .output()
-        .map_err(|e| AbError::Other(format!("调用 curl 失败: {e}")))?;
-    if !st.status.success() {
-        let err = String::from_utf8_lossy(&st.stderr);
-        return Err(AbError::Other(format!(
-            "下载失败 {url}: {}",
-            err.trim().chars().take(200).collect::<String>()
-        )));
-    }
-    Ok(())
 }
 
 /// 从 SHA256SUMS 文本里找 `zip_name` 的 64-hex 哈希。
@@ -237,33 +260,6 @@ fn find_obscura_exe(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
-    std::fs::create_dir_all(dst).map_err(|e| AbError::Other(format!("创建目录失败: {e}")))?;
-    for e in std::fs::read_dir(src)
-        .map_err(|e| AbError::Other(format!("读目录失败: {e}")))?
-        .flatten()
-    {
-        let p = e.path();
-        let t = dst.join(e.file_name());
-        if p.is_dir() {
-            copy_dir_all(&p, &t)?;
-        } else {
-            std::fs::copy(&p, &t)
-                .map_err(|e| AbError::Other(format!("复制 {} 失败: {e}", p.display())))?;
-        }
-    }
-    Ok(())
-}
-
-/// 临时目录守卫：任何提前返回（curl/解压/验收失败）都自动清掉 `.tmp-install-*`。
-struct TmpGuard(PathBuf);
-
-impl Drop for TmpGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 async fn engine_install(
     ctx: &Ctx,
     name: &str,
@@ -276,15 +272,29 @@ async fn engine_install(
             "暂不支持安装引擎 `{name}`（目前只支持 obscura）"
         )));
     }
+    if !matches!(variant, "stealth" | "standard" | "no-render-stealth") {
+        return Err(AbError::BadArg(format!(
+            "--variant 只支持 stealth | standard | no-render-stealth，收到: {variant}"
+        )));
+    }
+    let ver_trimmed = version.trim();
+    if ver_trimmed.is_empty()
+        || ver_trimmed.len() > 32
+        || !ver_trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')
+    {
+        return Err(AbError::BadArg(format!(
+            "非法的 Obscura 版本号: {version:?}"
+        )));
+    }
     let dir = obscura::engine_dir();
-    let tmp_root = reticle_core::paths::root_dir()
-        .join("engines")
-        .join(format!(".tmp-install-{}", std::process::id()));
+    let engines_root = reticle_core::paths::root_dir().join("engines");
+    let tmp_root = engines_root.join(format!(".tmp-install-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp_root);
-    let _tmp_guard = TmpGuard(tmp_root.clone());
+    let _tmp_guard = TmpGuard::new(tmp_root.clone());
     std::fs::create_dir_all(&tmp_root)
         .map_err(|e| AbError::Other(format!("创建临时目录失败: {e}")))?;
-    // 官方资产命名：stealth / no-render-stealth 带后缀；standard 无后缀（obscura-x86_64-windows.zip）。
     let zip_name = if variant == "standard" {
         "obscura-x86_64-windows.zip".to_string()
     } else {
@@ -320,7 +330,6 @@ async fn engine_install(
             })?;
             let got = sha256_file(&zip_path)?;
             if got != want {
-                let _ = std::fs::remove_dir_all(&tmp_root);
                 return Err(AbError::Other(format!(
                     "SHA-256 校验失败（拒绝落盘）：got {got} want {want}"
                 )));
@@ -330,36 +339,18 @@ async fn engine_install(
     };
     let bytes = std::fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0);
     let extract = tmp_root.join("x");
-    let ps = format!(
-        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-        zip_path.display(),
-        extract.display()
-    );
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-        .output()
-        .map_err(|e| AbError::Other(format!("调用 Expand-Archive 失败: {e}")))?;
-    if !out.status.success() {
-        let _ = std::fs::remove_dir_all(&tmp_root);
-        return Err(AbError::Other(format!(
-            "解压失败: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
-    }
+    safe_expand_zip(&zip_path, &extract)?;
     let exe = find_obscura_exe(&extract)
         .ok_or_else(|| AbError::Other("解压包里找不到 obscura.exe".to_string()))?;
     let src_dir = exe.parent().unwrap_or(&extract).to_path_buf();
     let clean_ver = version.trim_start_matches('v');
-    // 先落到暂存目录并验收（--version），成功才替换正式目录；失败不破坏旧安装。
-    let engines_root = reticle_core::paths::root_dir().join("engines");
     let stage_dir = engines_root.join(format!(".obscura-stage-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&stage_dir);
+    let mut stage_guard = TmpGuard::new(stage_dir.clone());
     copy_dir_all(&src_dir, &stage_dir)?;
-    let vtxt = format!("obscura {clean_ver}");
     std::fs::write(
         stage_dir.join("version.txt"),
-        vtxt + "
-",
+        format!("obscura {clean_ver}\n"),
     )
     .map_err(|e| AbError::Other(format!("写 version.txt 失败: {e}")))?;
     let staged_exe = stage_dir.join("obscura.exe");
@@ -374,7 +365,6 @@ async fn engine_install(
         .trim()
         .to_string();
     if !ver_line.to_lowercase().contains("obscura") {
-        let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(AbError::Other(format!(
             "安装后验收失败（obscura --version 输出异常）: {ver_line}"
         )));
@@ -389,14 +379,13 @@ async fn engine_install(
         if had_old {
             let _ = std::fs::rename(&old_backup, &dir);
         }
-        let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(AbError::Other(format!("替换引擎目录失败: {e}")));
     }
+    stage_guard.disarm();
     if had_old {
         let _ = std::fs::remove_dir_all(&old_backup);
     }
     let installed_exe = dir.join("obscura.exe");
-    let _ = std::fs::remove_dir_all(&tmp_root);
     if ctx.json {
         ctx.emit_json(&json!({
             "ok": true, "engine": "obscura", "version": clean_ver,
@@ -439,6 +428,7 @@ async fn engine_remove(ctx: &Ctx, name: &str, yes: bool) -> Result<u8> {
     for s in &running {
         crate::remote::space_close(&s.name).await;
         reticle_core::kernel::kill_pid(s.pid);
+        wait_pid_exit(s.pid, Duration::from_secs(3));
         let _ = std::fs::remove_file(SpaceState::path_for(&s.name));
     }
     let dir = obscura::engine_dir();
@@ -447,7 +437,6 @@ async fn engine_remove(ctx: &Ctx, name: &str, yes: bool) -> Result<u8> {
         std::fs::remove_dir_all(&dir)
             .map_err(|e| AbError::Other(format!("删除 {} 失败: {e}", dir.display())))?;
     }
-    // 引擎目录之外（Programs reticle 或 PATH）的副本删不掉：如实报路径，不谎报「未安装」。
     let external = if removed {
         None
     } else {

@@ -1,6 +1,6 @@
 # reticle one-command installer (Windows)
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/install.ps1 | iex"
+#   powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/reticle-install.ps1 | iex"
 #
 # What it does:
 #   1. downloads reticle.exe + reticle-gui.exe from the latest GitHub Release
@@ -13,7 +13,7 @@
 #   6. installs the agent skill to %USERPROFILE%\.agents\skills\reticle\SKILL.md
 #
 # Options:
-#   -Full          also download the portable zip with the bundled Chromium kernel (~430 MB)
+#   -Full          also download the portable zip (Lite ~10 MB; no bundled kernel since 0.11.0)
 #   -NoSkill       skip the skill file
 #   -NoShortcut    do not create the Start Menu shortcut
 #   -Dir PATH      install directory (default %LOCALAPPDATA%\Programs\reticle)
@@ -132,7 +132,7 @@ try {
 if ($Full) {
   $zip = Join-Path $env:TEMP 'reticle-win-x64.zip'
   $tmp = Join-Path $env:TEMP 'reticle-full'
-  Write-Host '  downloading reticle-win-x64.zip (~430 MB, bundled Chromium kernel + both binaries)...'
+  Write-Host '  downloading reticle-win-x64.zip (Lite portable bundle, ~10 MB)...'
   Invoke-WebRequest -Uri "$base/reticle-win-x64.zip" -OutFile $zip -UseBasicParsing
   if ($sums -and $sums.ContainsKey('reticle-win-x64.zip')) {
     $got = Get-Sha256 $zip
@@ -146,14 +146,19 @@ if ($Full) {
   Copy-Item (Join-Path $tmp 'reticle-win-x64\*') $Dir -Recurse -Force
   Remove-Item $zip -Force -ErrorAction SilentlyContinue
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-  $permScript = Join-Path $Dir 'kernel-permissions.cmd'
-  if (Test-Path $permScript) {
-    & cmd.exe /c "`"$permScript`"" | Out-Null
+  $kdir = Join-Path $Dir 'kernel'
+  if (Test-Path (Join-Path $kdir 'chrome.exe')) {
+    $permScript = Join-Path $Dir 'kernel-permissions.cmd'
+    if (Test-Path $permScript) {
+      & cmd.exe /c "`"$permScript`"" | Out-Null
+    } else {
+      & icacls.exe $kdir '/grant' '*S-1-15-2-1:(OI)(CI)(RX)' '/T' '/Q' | Out-Null
+    }
+    [Environment]::SetEnvironmentVariable('RETICLE_KERNEL', (Join-Path $kdir 'chrome.exe'), 'User')
+    Write-Host "  installed full bundle (kernel: $(Join-Path $kdir 'chrome.exe'))"
   } else {
-    & icacls.exe (Join-Path $Dir 'kernel') '/grant' '*S-1-15-2-1:(OI)(CI)(RX)' '/T' '/Q' | Out-Null
+    Write-Host '  installed Lite portable bundle (no bundled kernel; uses system Chrome/Edge - or run: reticle engine install chromium)'
   }
-  [Environment]::SetEnvironmentVariable('RETICLE_KERNEL', (Join-Path $Dir 'kernel\chrome.exe'), 'User')
-  Write-Host "  installed full bundle (kernel: $(Join-Path $Dir 'kernel\chrome.exe'))"
 } else {
   Write-Host '  downloading reticle.exe...'
   $r1 = Install-FromRelease 'reticle.exe' $targetExe $sums

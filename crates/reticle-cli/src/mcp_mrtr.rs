@@ -20,9 +20,34 @@ use sha2::{Digest, Sha256};
 
 use crate::mcp::tool_error;
 
+// 0.11.0：官方 conformance 夹具默认**编出生产二进制**（`--features mcp-conformance` 才带）。
+#[cfg(feature = "mcp-conformance")]
 #[path = "mcp_mrtr_fixtures.rs"]
 mod fixtures;
+#[cfg(feature = "mcp-conformance")]
 pub use fixtures::*;
+
+#[cfg(not(feature = "mcp-conformance"))]
+mod fixtures_off {
+    use serde_json::Value;
+    pub fn fixtures_enabled() -> bool {
+        false
+    }
+    pub fn fixture_tools() -> Vec<Value> {
+        Vec::new()
+    }
+    pub fn fixture_prompts() -> Vec<Value> {
+        Vec::new()
+    }
+    pub fn fixture_prompt_get(_p: &Value, _id: &Value) -> Option<Value> {
+        None
+    }
+    pub fn fixture_call(_name: &str, _params: &Value, _id: &Value) -> Option<Value> {
+        None
+    }
+}
+#[cfg(not(feature = "mcp-conformance"))]
+pub use fixtures_off::*;
 
 pub fn client_capabilities(params: &Value) -> Value {
     params
@@ -44,6 +69,7 @@ pub fn has_capability(caps: &Value, name: &str) -> bool {
 const APPROVAL_TTL_MS: u64 = 120_000;
 
 /// 拼一个最小 InputRequiredResult（不带 requestState）。
+#[cfg(feature = "mcp-conformance")]
 pub fn input_required(input_requests: &Value) -> Value {
     json!({
         "resultType": "input_required",
@@ -172,12 +198,14 @@ pub fn verify_click_state(
 }
 
 /// 夹具用：按用途派生一个签名 state（保证 tampered 场景能被识别）。
+#[cfg(feature = "mcp-conformance")]
 pub(crate) fn fixture_state(purpose: &str) -> String {
     let payload =
         json!({"v": 1, "fixture": purpose, "exp": now_ms().saturating_add(APPROVAL_TTL_MS)});
     sign_state(&payload).unwrap_or_default()
 }
 
+#[cfg(feature = "mcp-conformance")]
 pub(crate) fn verify_fixture_state(state: &str, purpose: &str) -> bool {
     match verify_state(state) {
         Ok(payload) => payload.get("fixture").and_then(Value::as_str) == Some(purpose),

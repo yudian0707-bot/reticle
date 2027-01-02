@@ -5,10 +5,28 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "reticle 命令行"
+default-run = "reticle"
+
+[features]
+default = []
+# 官方 MCP conformance 夹具（8 个 test_input_required_result_* 工具 + prompt）；默认不进生产二进制。
+mcp-conformance = []
+# 辅助测试工具二进制（reticle-testserver / reticle-bench）；默认不构建。
+test-tools = []
 
 [[bin]]
 name = "reticle"
 path = "src/main.rs"
+
+[[bin]]
+name = "reticle-testserver"
+path = "src/bin/reticle-testserver.rs"
+required-features = ["test-tools"]
+
+[[bin]]
+name = "reticle-bench"
+path = "src/bin/reticle-bench.rs"
+required-features = ["test-tools"]
 
 [build-dependencies]
 embed-resource = "3"
@@ -20,9 +38,12 @@ axum.workspace = true
 base64.workspace = true
 clap.workspace = true
 getrandom = "0.3"
-jsonschema.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
+
+[dev-dependencies]
+# 仅测试：完整 Draft 2020-12 校验（生产 mcp --validate 走轻量结构校验）。
+jsonschema.workspace = true

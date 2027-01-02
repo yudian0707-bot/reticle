@@ -165,3 +165,8 @@
 - **Wave 1（本波，已交付待审）**：双引擎底座（Chromium + Obscura v0.3.0）、`EngineChoice/EngineCaps`、`--engine`/`--obscura`、Auto-Serve 持久化桥、`--engine auto` 失败回退 Chromium（`fallback_from`）、`reticle engine list|install|remove`、doctor/space list/MCP engine 字段；`tests/obscura.sh` 34 项（含 --chrome-arg 过滤回归）。
 - **Wave 2（本波，已交付待审）**：`--block-trackers`（200+ 规则）· `--block-private-network` SSRF 全链路（预检/落点复核/fetch 逐跳/Obscura 去 `--allow-private-network`）· `reticle emulate`（+MCP，26 工具）· `reticle links` / `reticle batch` · GUI 引擎微标 + Obscura 待机取景窗 · `scoop/reticle.json` · 展示站与全套文档 v0.10；`tests/v010.sh` 76 项，gate 20/20。
 - 终局：主控复核 + 独立视觉总监终审 8/8 APPROVE（≥9.1）→ **v0.10.0 已 bump、双远端正式发版（2027-01-02）**。
+
+## 9. 0.11.0 —— Razor & Craft（进行中）
+
+- **Wave 1（本波，已交付待审）**：二进制瘦身（release profile + 去 reqwest/jsonschema-in-prod/cookies feature-gate/夹具与测试工具出主 exe）· 6 个缺陷修复（API 旧路由、MCP 注解与过滤统一、GUI 单 Runtime + 单连接 + Obscura serve 代理取景、win_shield/space_overview 去重、tabs 桥、仓库清仓）· Lite-First 分发（默认 zip/安装包 ~10 MB 级）+ `reticle engine install chromium`。
+- Wave 2/3：待主控下令。

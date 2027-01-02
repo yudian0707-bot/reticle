@@ -1,7 +1,7 @@
 use super::*;
 use reticle_core::agent::{self};
 use reticle_core::error::{AbError, Result};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::Path;
 use std::time::Instant;
 
@@ -206,33 +206,4 @@ pub(crate) fn log_route(op: &agent::cmd::Op, route: &str, started: Instant) {
         elapsed_ms = started.elapsed().as_millis() as u64,
         "命令完成"
     );
-}
-
-/// 百分位（线性插值；样本少时就是最近的两个）。
-pub(crate) fn percentile(sorted: &[u128], p: f64) -> u128 {
-    if sorted.is_empty() {
-        return 0;
-    }
-    if sorted.len() == 1 {
-        return sorted[0];
-    }
-    let rank = (p / 100.0) * (sorted.len() - 1) as f64;
-    let lo = rank.floor() as usize;
-    let hi = rank.ceil() as usize;
-    if lo == hi {
-        sorted[lo]
-    } else {
-        let w = rank - lo as f64;
-        (sorted[lo] as f64 * (1.0 - w) + sorted[hi] as f64 * w).round() as u128
-    }
-}
-
-pub(crate) fn summarise(mut samples: Vec<u128>) -> Value {
-    samples.sort_unstable();
-    json!({
-        "n": samples.len(),
-        "p50_ms": percentile(&samples, 50.0),
-        "p95_ms": percentile(&samples, 95.0),
-        "max_ms": samples.last().copied().unwrap_or(0),
-    })
 }

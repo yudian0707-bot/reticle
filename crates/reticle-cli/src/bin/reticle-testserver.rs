@@ -298,3 +298,25 @@ pub async fn serve(port: u16) -> reticle_core::Result<u8> {
         .map_err(|e| reticle_core::AbError::other(format!("测试站点退出: {e}")))?;
     Ok(0)
 }
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    let mut port: u16 = 8899;
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        if a == "--port" {
+            if let Some(v) = it.next() {
+                port = v.parse().unwrap_or(8899);
+            }
+        } else if let Ok(p) = a.parse::<u16>() {
+            port = p;
+        }
+    }
+    match serve(port).await {
+        Ok(_) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::ExitCode::from(1)
+        }
+    }
+}

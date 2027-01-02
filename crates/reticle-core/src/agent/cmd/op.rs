@@ -129,7 +129,9 @@ pub enum Op {
     },
     CdpRaw {
         method: String,
+        #[serde(default)]
         params: Value,
+        #[serde(default)]
         browser: bool,
     },
     /// 把鼠标移到元素中心（不点击）

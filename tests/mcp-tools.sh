@@ -36,7 +36,7 @@ eq "--tools full --allow-attach = 27 工具" "$("$BIN" mcp --list --tools full -
 if "$BIN" mcp --list --tools core 2>/dev/null | grep -q '^  connect'; then bad "core 档不应有 connect"; else ok "core 档没有 connect（安全边界）"; fi
 if "$BIN" mcp --list 2>/dev/null | grep -q '^  connect'; then bad "默认不应有 connect"; else ok "默认档没有 connect（需 --allow-attach）"; fi
 V="$("$BIN" mcp --validate 2>&1)"
-eq "--validate 全过（27 个）" "$(printf '%s' "$V" | tail -1)" "结果: 27/27 工具 schema 通过 jsonschema 校验"
+eq "--validate 全过（27 个）" "$(printf '%s' "$V" | tail -1)" "结果: 27/27 工具 schema 通过结构校验"
 
 # ---- stdio：新工具能不能真跑 ----
 python - "$BIN" "$U" "$WORK" <<'PY'
@@ -131,10 +131,18 @@ try:
     else:
         bad("stdio tools/list 26", f"len={len(names)}")
     byname = {t["name"]: t for t in tools_list}
-    if byname["webmcp"]["annotations"]["readOnlyHint"] is False and byname["observe_query"]["annotations"]["readOnlyHint"] is False:
-        ok("webmcp/observe_query readOnlyHint=false")
+    if (
+        byname["webmcp"]["annotations"]["readOnlyHint"] is False
+        and byname["observe_query"]["annotations"]["readOnlyHint"] is True
+        and byname["observe_query"]["annotations"]["destructiveHint"] is False
+        and byname["highlight"]["annotations"]["readOnlyHint"] is True
+    ):
+        ok("webmcp(readOnly=false) / observe_query & highlight(readOnly=true)")
     else:
-        bad("webmcp/observe_query readOnlyHint", str(byname["webmcp"]["annotations"]))
+        bad(
+            "webmcp/observe_query/highlight annotations",
+            f"webmcp={byname['webmcp']['annotations']} obs={byname['observe_query']['annotations']} hl={byname['highlight']['annotations']}",
+        )
     sp = byname["snapshot"]["inputSchema"]["properties"]
     if all(k in sp for k in ("raw_clickable", "root", "no_closed_shadow")):
         ok("snapshot schema 含 raw_clickable/root/no_closed_shadow")

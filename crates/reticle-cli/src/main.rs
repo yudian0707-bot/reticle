@@ -6,7 +6,6 @@ mod cli;
 mod mcp;
 mod mcp_mrtr;
 mod remote;
-mod testserver;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -21,7 +20,6 @@ fn main() -> ExitCode {
         parsed.cmd,
         cli::Command::Gui { .. }
             | cli::Command::Serve { .. }
-            | cli::Command::TestServer { .. }
             | cli::Command::Mcp { .. }
             | cli::Command::Space {
                 action: cli::SpaceAction::Reap { .. },
@@ -50,7 +48,6 @@ fn main() -> ExitCode {
         parsed.cmd,
         cli::Command::Gui { .. }
             | cli::Command::Serve { .. }
-            | cli::Command::TestServer { .. }
             | cli::Command::Mcp { .. }
             | cli::Command::Space {
                 action: cli::SpaceAction::Reap { .. },

@@ -1,4 +1,3 @@
-use super::bench::*;
 use super::commands::*;
 use super::commands2::*;
 use super::connect::*;
@@ -90,7 +89,6 @@ pub async fn run(cli: Cli) -> Result<u8> {
             | Command::Engine { .. }
             | Command::Mcp { .. }
             | Command::Gui { .. }
-            | Command::TestServer { .. }
     );
     if !skip_pre_attach && (cdp_flag.is_some() || auto_connect_flag) {
         ensure_attached_from_flags(&ctx, cdp_flag.clone(), auto_connect_flag).await?;
@@ -414,11 +412,6 @@ pub async fn run(cli: Cli) -> Result<u8> {
             negate,
         } => assert_selector_cmd(&ctx, target, &state, count, negate).await,
         Command::Script { file } => script_cmd(&ctx, file.as_deref()).await,
-        Command::Bench {
-            iterations,
-            url,
-            target,
-        } => bench_cmd(&ctx, iterations, url.as_deref(), &target).await,
         Command::Mcp {
             list,
             validate,
@@ -441,6 +434,5 @@ pub async fn run(cli: Cli) -> Result<u8> {
             .await
         }
         Command::Gui { port, no_window } => gui_cmd(&ctx, port, no_window).await,
-        Command::TestServer { port } => crate::testserver::serve(port).await,
     }
 }

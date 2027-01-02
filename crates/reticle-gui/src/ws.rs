@@ -154,9 +154,7 @@ fn event_message(space: &str, event: &Value) -> Value {
     let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
     let text = summarize_event(kind, event);
     let level = event.get("level").and_then(Value::as_str).unwrap_or("");
-    let status = event.get("status").and_then(Value::as_u64);
-    let bad = (kind == "network"
-        && (event.get("error").is_some() || status.map(|s| s >= 400).unwrap_or(false)))
+    let bad = (kind == "network" && reticle_core::events::is_network_failed(event))
         || (kind == "console" && level == "error")
         || kind == "error";
     let mut msg = json!({

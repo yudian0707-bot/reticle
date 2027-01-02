@@ -6,15 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 description = "reticle 内核层：CDP 客户端、内核探测、Space、snapshot、动作"
 
+[features]
+default = ["cookies"]
+# 0.11.0：浏览器 Cookie 读写（cookies 命令需要 rusqlite + aes-gcm + sha2 + windows-sys DPAPI）。
+# reticle-gui 用 default-features = false 构建 → 彻底脱钩 C SQLite3。
+cookies = ["dep:aes-gcm", "dep:rusqlite", "dep:sha2", "dep:windows-sys"]
+
 [dependencies]
-aes-gcm.workspace = true
+aes-gcm = { workspace = true, optional = true }
 base64.workspace = true
 futures-util.workspace = true
-reqwest.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
+sha2 = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
@@ -25,4 +30,4 @@ tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, optional = true }

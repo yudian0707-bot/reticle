@@ -22,7 +22,7 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
             return response;
         }
     }
-    // 档位闸门：--tools core 时 full 档才有的 4 个工具真的不能调用。
+    // 档位闸门：--tools core 时 full 档才有的 6 个工具真的不能调用。
     if !tool_tier_allows(st, name) {
         return rpc_ok(
             id,
@@ -140,7 +140,7 @@ pub(crate) async fn call_tool(st: &McpState, params: Option<&Value>, id: Value) 
     }
 }
 
-/// 档位闸门：`--tools core` 时拒绝 full 档才有的 4 个工具；未 `--allow-attach` 时拒绝 `connect`。
+/// 档位闸门：`--tools core` 时拒绝 full 档才有的 6 个工具；未 `--allow-attach` 时拒绝 `connect`。
 fn tool_tier_allows(st: &McpState, name: &str) -> bool {
     const FULL_ONLY: [&str; 6] = [
         "tab",

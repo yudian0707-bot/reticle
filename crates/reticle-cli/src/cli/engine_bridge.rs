@@ -110,7 +110,7 @@ pub(crate) async fn ensure_serve() -> bool {
         cmd.creation_flags(0x0000_0200 | 0x0000_0008 | 0x0100_0000);
     }
     #[cfg(windows)]
-    let _shield = super::win_shield::StdHandleShield::new();
+    let _shield = reticle_core::kernel::HandleShield::new();
     if cmd.spawn().is_err() {
         return false;
     }

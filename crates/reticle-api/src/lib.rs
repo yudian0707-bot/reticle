@@ -1,10 +1,9 @@
 //! 本地 HTTP 底座（axum）。只绑 `127.0.0.1`。
 //!
-//! 两个角色：
-//! - S0/S1 起就有的 `open / title / url / health`（给外部 HTTP 消费端）；
-//! - **常驻 serve 快速通道**（`/cmd/<op>`）：每个 Space 在进程内持有一条 CDP 长连接，
-//!   CLI 命中时只做一次本机 HTTP 往返，省掉「冷启动 + 连接 + 等稳定」。
-//!   命令实现与 CLI 直连共用 [`reticle_core::agent::cmd`]，输出字节由结构保证一致。
+//! 端点：`/health`、`/space/close`、以及 **常驻 serve 快速通道**（`/cmd/<op>`）：
+//! 每个 Space 在进程内持有一条 CDP 长连接，CLI / GUI 命中时只做一次本机 HTTP 往返，
+//! 省掉「冷启动 + 连接 + 等稳定」；命令实现与 CLI 直连共用 [`reticle_core::agent::cmd`]，
+//! 全部经由统一的 `Policy` + SSRF 预检。
 //!
 //! 发现文件：`<RETICLE_HOME>/serve.json`，CLI 读它拿端口 / token / pid。
 
@@ -131,9 +130,8 @@ pub async fn serve(cfg: ServeConfig) -> reticle_core::Result<()> {
 fn router(state: ApiState) -> Router {
     Router::new()
         .route("/health", get(health))
-        .route("/open", post(open))
-        .route("/title", get(title))
-        .route("/url", get(url))
+        // 0.11.0：S0 遗留 /open、/title、/url 已移除（遗留 /open 用空 Policy 绕过 allowlist/SSRF）——
+        // 一律收敛到 /cmd/{op}。
         .route("/cmd/{op}", post(cmd_route))
         .route("/space/close", post(space_close))
         .with_state(state.clone())
@@ -195,19 +193,6 @@ async fn health(State(state): State<ApiState>) -> Json<Value> {
         "cached_spaces": cached,
         "pid": std::process::id(),
     }))
-}
-
-#[derive(Debug, Deserialize)]
-struct SpaceQuery {
-    #[serde(default)]
-    space: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OpenRequest {
-    url: String,
-    #[serde(default)]
-    space: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -393,64 +378,6 @@ async fn space_close(State(state): State<ApiState>, Json(body): Json<CloseReques
     state.pool.invalidate(&body.space);
     tracing::info!(target: "ab.serve", evt = "space_close", space = %body.space, "已释放缓存会话");
     Json(json!({"ok": true, "space": body.space})).into_response()
-}
-
-async fn open(State(state): State<ApiState>, Json(body): Json<OpenRequest>) -> Response {
-    let space = space_of(body.space);
-    match open_impl(&state, &space, &body.url).await {
-        Ok(value) => Json(value).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-async fn open_impl(state: &ApiState, space: &str, url: &str) -> reticle_core::Result<Value> {
-    // 也走缓存池：与 `/cmd/open` 共用同一条 CDP 连接，不再另开一条。
-    let policy = Policy::new(Vec::<String>::new());
-    let reply = state
-        .pool
-        .exec(
-            space,
-            &policy,
-            Approval::Deny,
-            Op::Open {
-                url: reticle_core::url::normalise(url),
-                block_trackers: false,
-            },
-        )
-        .await?;
-    Ok(reply.json)
-}
-
-async fn title(State(state): State<ApiState>, Query(q): Query<SpaceQuery>) -> Response {
-    let space = space_of(q.space);
-    match query_page(&state, &space, true).await {
-        Ok(value) => Json(value).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-async fn url(State(state): State<ApiState>, Query(q): Query<SpaceQuery>) -> Response {
-    let space = space_of(q.space);
-    match query_page(&state, &space, false).await {
-        Ok(value) => Json(value).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-async fn query_page(
-    state: &ApiState,
-    space: &str,
-    want_title: bool,
-) -> reticle_core::Result<Value> {
-    let policy = Policy::new(Vec::<String>::new());
-    let op = if want_title { Op::Title } else { Op::Url };
-    let reply = state.pool.exec(space, &policy, Approval::Deny, op).await?;
-    Ok(reply.json)
-}
-
-/// 与 CLI 保持一致的最小 URL 归一化：补协议、把本地路径变成 file URL。
-pub fn normalise_url(raw: &str) -> String {
-    reticle_core::url::normalise(raw)
 }
 
 #[cfg(test)]

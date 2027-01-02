@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 use reticle_core::error::Result;
 mod schema;
 pub(crate) use schema::*;
+mod validate;
+pub(crate) use validate::*;
 
 mod tools;
 pub(crate) use tools::*;
@@ -95,6 +97,16 @@ mod protocol_tests {
         };
         assert_eq!(get("snapshot")["annotations"]["readOnlyHint"], json!(true));
         assert_eq!(get("spaces")["annotations"]["readOnlyHint"], json!(true));
+        assert_eq!(get("read")["annotations"]["readOnlyHint"], json!(true));
+        assert_eq!(
+            get("observe_query")["annotations"]["readOnlyHint"],
+            json!(true)
+        );
+        assert_eq!(
+            get("observe_query")["annotations"]["destructiveHint"],
+            json!(false)
+        );
+        assert_eq!(get("highlight")["annotations"]["readOnlyHint"], json!(true));
         assert_eq!(get("click")["annotations"]["readOnlyHint"], json!(false));
         assert_eq!(get("click")["annotations"]["destructiveHint"], json!(true));
         assert_eq!(get("open")["annotations"]["openWorldHint"], json!(true));

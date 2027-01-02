@@ -14,6 +14,7 @@ pub mod agent;
 pub mod attach;
 pub mod cdp;
 pub mod control;
+#[cfg(feature = "cookies")]
 pub mod cookie;
 pub mod error;
 pub mod events;

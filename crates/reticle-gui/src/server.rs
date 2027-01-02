@@ -107,13 +107,13 @@ async fn guard(State(state): State<AppState>, req: axum::extract::Request, next:
     next.run(req).await
 }
 
-/// 阻塞在本地 HTTP 服务上；返回时表示服务退出。
-pub fn serve(hub: Shared, port: u16, control_dir: std::path::PathBuf) -> reticle_core::Result<()> {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| reticle_core::AbError::other(format!("GUI HTTP 运行时启动失败: {e}")))?;
-
+/// 本地 HTTP 服务（0.11.0：不再自建运行时，直接复用预绑定的 TcpListener 跑在共享 multi_thread 运行时上）。
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    hub: Shared,
+    port: u16,
+    control_dir: std::path::PathBuf,
+) -> reticle_core::Result<()> {
     // token 文件：`--no-window` 验收脚本从这里读 token（不打印到日志）。
     let token_path = control_dir.join("gui.token");
     let _ = std::fs::create_dir_all(&control_dir);
@@ -126,7 +126,7 @@ pub fn serve(hub: Shared, port: u16, control_dir: std::path::PathBuf) -> reticle
         control_dir: control_dir.clone(),
         port,
     };
-    rt.block_on(async move {
+    {
         let app = Router::new()
             .route("/", get(routes::ui))
             .route("/api/state", get(routes::api_state))
@@ -158,11 +158,6 @@ pub fn serve(hub: Shared, port: u16, control_dir: std::path::PathBuf) -> reticle
             .layer(middleware::from_fn_with_state(state.clone(), guard))
             .with_state(state.clone());
 
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
-            .await
-            .map_err(|e| {
-                reticle_core::AbError::other(format!("GUI 绑定 127.0.0.1:{port} 失败: {e}"))
-            })?;
         hub.log(format!(
             "GUI 服务: http://127.0.0.1:{port}  (Space: {})",
             hub.space()
@@ -187,7 +182,7 @@ pub fn serve(hub: Shared, port: u16, control_dir: std::path::PathBuf) -> reticle
             .await
             .map_err(|e| reticle_core::AbError::other(format!("GUI 服务退出: {e}")))?;
         Ok(())
-    })
+    }
 }
 
 /// token 文件权限收紧：Windows 下用 icacls 去掉继承、只给当前用户；失败则忽略（文件在用户目录内）。

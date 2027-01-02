@@ -9,7 +9,9 @@
 pub mod detect;
 pub mod engine;
 pub mod obscura;
+pub mod shield;
 pub use engine::{EngineCaps, EngineChoice};
+pub use shield::HandleShield;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -107,28 +109,26 @@ pub struct RunningKernel {
 
 /// 探测单个端口的 devtools 服务（一次尝试）。
 pub async fn probe_version(port: u16) -> Result<VersionInfo> {
-    // 探测客户端只建一次（0.6.0）：`probe_version` 在冷启动轮询（每 250ms 一次）
-    // 与 `doctor` 每个 Space 都会调用，每次 new 一个 reqwest::Client 是白付 TLS/连接池初始化。
-    static PROBE_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    let client = PROBE_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(PROBE_TIMEOUT)
-            // CDP 端点永远在 loopback 上，必须绕开任何环境代理：
-            // reqwest 默认会读 HTTP_PROXY / ALL_PROXY，机器上开着 Clash 之类时
-            // `http://127.0.0.1:9222/json/version` 会被代理吞掉（表现为探测一直失败或吊住）。
-            .no_proxy()
-            .build()
-            .expect("reqwest 客户端构造失败")
-    });
+    // 零依赖本机 HTTP（0.11.0：移除 reqwest）：直连 127.0.0.1，不读任何代理环境变量。
     let url = format!("http://127.0.0.1:{port}/json/version");
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| AbError::kernel(format!("{url} 不可达: {e}")))?;
-    let info: VersionInfo = resp
-        .json()
-        .await
+    let resp = crate::net::http_local::request(
+        "127.0.0.1",
+        port,
+        "GET",
+        "/json/version",
+        &[],
+        None,
+        PROBE_TIMEOUT,
+    )
+    .await
+    .map_err(|e| AbError::kernel(format!("{url} 不可达: {e}")))?;
+    if !(200..300).contains(&resp.status) {
+        return Err(AbError::kernel(format!(
+            "{url} 返回 HTTP {}（不是 Chrome 的调试端口？）",
+            resp.status
+        )));
+    }
+    let info: VersionInfo = serde_json::from_slice(&resp.body)
         .map_err(|e| AbError::kernel(format!("{url} 返回非预期 JSON: {e}")))?;
     Ok(info)
 }
@@ -272,72 +272,6 @@ fn build_kernel_command(
     cmd
 }
 
-/// Windows：spawn 期间临时清掉当前进程 std 句柄的「可继承」标志。
-///
-/// 为什么需要它：Rust 的 `Command` 在 Windows 上始终以 `bInheritHandles=TRUE` 启动子进程，
-/// 于是**所有**可继承句柄都会漏给 Chrome——即使我们已经把子进程 stdio 设成 NUL。
-/// 后果是 Chrome 一直持有调用方 stdout/stderr 管道的写端，`reticle open | cat`
-/// 这类管道永远等不到 EOF（命令实际上早就成功了，却看起来像卡死）。实测踩过。
-#[cfg(windows)]
-mod win_inherit {
-    use std::ffi::c_void;
-
-    const HANDLE_FLAG_INHERIT: u32 = 1;
-    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
-    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
-    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
-    const INVALID_HANDLE_VALUE: isize = -1;
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetStdHandle(which: u32) -> *mut c_void;
-        fn GetHandleInformation(handle: *mut c_void, flags: *mut u32) -> i32;
-        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
-    }
-
-    /// 作用域结束后自动恢复原状态。
-    pub struct HandleShield {
-        saved: Vec<(*mut c_void, u32)>,
-    }
-
-    impl HandleShield {
-        pub fn new() -> Self {
-            let mut saved = Vec::new();
-            for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-                // SAFETY: 只调用 kernel32 的句柄查询/设置接口，参数均为当前进程 std 句柄。
-                unsafe {
-                    let handle = GetStdHandle(which);
-                    if handle.is_null() || handle as isize == INVALID_HANDLE_VALUE {
-                        continue;
-                    }
-                    let mut flags: u32 = 0;
-                    if GetHandleInformation(handle, &mut flags) == 0 {
-                        continue;
-                    }
-                    if flags & HANDLE_FLAG_INHERIT == 0 {
-                        continue;
-                    }
-                    if SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) != 0 {
-                        saved.push((handle, flags));
-                    }
-                }
-            }
-            Self { saved }
-        }
-    }
-
-    impl Drop for HandleShield {
-        fn drop(&mut self) {
-            for (handle, flags) in self.saved.drain(..) {
-                // SAFETY: 句柄来自本结构体创建时的查询，仍属于当前进程。
-                unsafe {
-                    SetHandleInformation(handle, HANDLE_FLAG_INHERIT, flags & HANDLE_FLAG_INHERIT);
-                }
-            }
-        }
-    }
-}
-
 /// 以「脱离父进程」的方式启动内核，返回 pid。
 ///
 /// 关键点：`DETACHED_PROCESS` + `CREATE_NEW_PROCESS_GROUP` 让浏览器不受 CLI 生命周期影响；
@@ -372,7 +306,7 @@ fn spawn_detached(
 
     // 句柄屏蔽只在 spawn 这一瞬间生效，避免 Chrome 继承调用方的 std 管道。
     #[cfg(windows)]
-    let _inherit_shield = win_inherit::HandleShield::new();
+    let _inherit_shield = HandleShield::new();
 
     let child = match spawn_with(true) {
         Ok(child) => child,

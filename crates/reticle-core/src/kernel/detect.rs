@@ -50,8 +50,21 @@ pub struct KernelSpec {
 ///
 /// 与 `docs/spec-s0-s1.md` 一致：`%ProgramFiles%\Google\Chrome\...` 优先，
 /// 缺失时回退 `%ProgramFiles(x86)%\Microsoft\Edge\...`。
+/// `reticle engine install chromium` 的托管引擎目录（`<root>/engines/chromium/`）。
+pub fn chromium_engine_dir() -> PathBuf {
+    crate::paths::root_dir().join("engines").join("chromium")
+}
+
 pub fn candidates() -> Vec<(KernelKind, PathBuf)> {
     let mut out: Vec<(KernelKind, PathBuf)> = Vec::new();
+
+    // 0.11.0：托管引擎优先（reticle engine install chromium 装到 <root>/engines/chromium）。
+    let managed = chromium_engine_dir();
+    out.push((KernelKind::Chrome, managed.join("chrome.exe")));
+    out.push((
+        KernelKind::Chrome,
+        managed.join("chrome-win64").join("chrome.exe"),
+    ));
 
     let bases = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"];
     for var in bases {
@@ -186,6 +199,19 @@ pub fn read_version(path: &Path) -> String {
         }
         if let Some(best) = highest_version_dir(parent) {
             return best;
+        }
+        // 0.11.0：托管引擎目录带 version.txt（"chromium 140.0.7339.80"）。
+        for dir in [Some(parent), parent.parent()].into_iter().flatten() {
+            if let Ok(txt) = std::fs::read_to_string(dir.join("version.txt")) {
+                if let Some(v) = txt
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().last())
+                    .filter(|v| looks_like_version(v))
+                {
+                    return v.to_string();
+                }
+            }
         }
     }
     tracing::debug!(path = %path.display(), "目录布局里推断不出内核版本，按 unknown 处理");

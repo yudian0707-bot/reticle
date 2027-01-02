@@ -49,10 +49,8 @@ pub(crate) fn observe_query_tool(space: &str, args: &Value) -> Result<Value> {
         .into_iter()
         .filter(|e| {
             if failed_only && kind == "network" {
-                e.get("error").is_some()
-                    || e.get("status")
-                        .and_then(Value::as_u64)
-                        .is_some_and(|s| s >= 400)
+                // 与 CLI `network --failed` 同一判定：canceled:true 不算失败（0.11.0 收口）。
+                crate::cli::network_is_failed(e)
             } else {
                 true
             }
@@ -145,11 +143,7 @@ pub(crate) fn observe_summary(space: &str, since_ms: u64) -> Value {
         }
         match e.get("kind").and_then(Value::as_str).unwrap_or("") {
             "network" => {
-                if e.get("error").is_some()
-                    || e.get("status")
-                        .and_then(Value::as_u64)
-                        .is_some_and(|s| s >= 400)
-                {
+                if reticle_core::events::is_network_failed(e) {
                     network_failed += 1;
                 }
             }
@@ -320,4 +314,25 @@ pub(crate) fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
         _ => return Ok(None),
     };
     Ok(Some(op))
+}
+
+#[cfg(test)]
+mod failed_filter_tests {
+    use serde_json::json;
+
+    /// 回归：MCP observe_query 的 failed_only 过滤与 CLI `network --failed` 同源，
+    /// canceled:true 的请求即使带 error 也不算失败。
+    #[test]
+    fn mcp_failed_filter_matches_cli_predicate() {
+        let canceled =
+            json!({"url": "http://x/slow", "error": "net::ERR_ABORTED", "canceled": true});
+        assert!(!crate::cli::network_is_failed(&canceled));
+        assert!(crate::cli::network_is_failed(
+            &json!({"error": "net::ERR_FAILED"})
+        ));
+        assert!(crate::cli::network_is_failed(&json!({"status": 503})));
+        assert!(!crate::cli::network_is_failed(
+            &json!({"canceled": false, "status": 200})
+        ));
+    }
 }

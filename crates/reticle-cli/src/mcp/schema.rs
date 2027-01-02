@@ -198,7 +198,8 @@ pub fn capabilities() -> Value {
 
 /// 给单个工具补 2026-07-28 的 `annotations` 与 `outputSchema`。
 ///
-/// 只读口径：不动页面状态（snapshot / title / url / tabs / spaces / wait_for / screenshot）。
+/// 只读口径：不动页面业务状态（snapshot / tabs / spaces / wait_for / screenshot / read / observe_query / highlight；
+/// 注：`observe_query` 的 `clear:true` 仅清本地事件缓存，不改变页面状态）。
 /// `openWorldHint`：会接触外部网络。`destructiveHint`：可能改页面或产生副作用。
 pub(crate) fn annotate(mut tool: Value) -> Value {
     let name = tool
@@ -206,9 +207,17 @@ pub(crate) fn annotate(mut tool: Value) -> Value {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    // 0.11.0：删掉不存在的 title/url；补上真正只读的 observe_query / highlight。
     let read_only = matches!(
         name.as_str(),
-        "snapshot" | "title" | "url" | "tabs" | "spaces" | "wait_for" | "screenshot" | "read"
+        "snapshot"
+            | "tabs"
+            | "spaces"
+            | "wait_for"
+            | "screenshot"
+            | "read"
+            | "observe_query"
+            | "highlight"
     );
     let open_world = matches!(
         name.as_str(),
@@ -236,8 +245,8 @@ pub(crate) fn annotate(mut tool: Value) -> Value {
 
 /// 全部工具定义（带 2026-07-28 注解）。
 ///
-/// 档位：`core` = 经典 20；`full`（默认）= 25（+ tab/observe_query/webmcp/highlight/read）；
-/// `--allow-attach` 再加 `connect`（26）。夹具开关再追加 conformance 工具。
+/// 档位：`core` = 经典 20；`full`（默认）= 26（+ tab/observe_query/webmcp/highlight/read/emulate）；
+/// `--allow-attach` 再加 `connect`（27）。夹具开关再追加 conformance 工具。
 pub fn tools(opts: &McpOptions) -> Vec<Value> {
     let mut raw = raw_tools();
     if opts.tools == ToolsTier::Full {
@@ -451,75 +460,4 @@ pub fn print_tools(opts: &McpOptions, json_out: bool) {
     println!();
     println!("接入：在 MCP 客户端里把 command 指向 `reticle mcp`（stdio），或 `reticle mcp --http --port 8788 --token <t>`。");
     println!("档位：`--tools core` 回到 20 工具；`--allow-attach` 额外注册 connect（接管已在运行的浏览器）。");
-}
-
-/// `mcp --validate`：用 jsonschema 校验每个工具的 inputSchema，并核对名字清单。
-pub fn validate_tools() -> Result<u8> {
-    let mut failures = 0usize;
-    // 三档：core 20 / full 24 / full + --allow-attach 25。
-    let tiers = [
-        (ToolsTier::Core, false, TOOL_NAMES.len()),
-        (
-            ToolsTier::Full,
-            false,
-            TOOL_NAMES.len() + FULL_TOOL_NAMES.len(),
-        ),
-        (
-            ToolsTier::Full,
-            true,
-            TOOL_NAMES.len() + FULL_TOOL_NAMES.len() + 1,
-        ),
-    ];
-    for (tier, attach, want) in tiers {
-        let opts = McpOptions {
-            tools: tier,
-            allow_attach: attach,
-        };
-        let names = tool_names(&opts);
-        if names.len() != want {
-            eprintln!(
-                "[FAIL] tools={} allow_attach={attach}: 工具数量 {} != {want}",
-                tier.as_str(),
-                names.len()
-            );
-            failures += 1;
-        } else {
-            println!(
-                "[PASS] tools={} allow_attach={attach}: {want} 个工具",
-                tier.as_str()
-            );
-        }
-    }
-    let tools = tools(&McpOptions {
-        tools: ToolsTier::Full,
-        allow_attach: true,
-    });
-    for expected in TOOL_NAMES {
-        if !tools.iter().any(|t| t["name"] == expected) {
-            eprintln!("缺少工具: {expected}");
-            failures += 1;
-        }
-    }
-    for tool in &tools {
-        let name = tool["name"].as_str().unwrap_or("?");
-        let schema = &tool["inputSchema"];
-        match jsonschema::validator_for(schema) {
-            Ok(_) => println!("[PASS] {name}: schema 合法（draft 2020-12）"),
-            Err(e) => {
-                failures += 1;
-                println!("[FAIL] {name}: {e}");
-            }
-        }
-    }
-    if failures == 0 {
-        println!(
-            "结果: {}/{} 工具 schema 通过 jsonschema 校验",
-            tools.len(),
-            tools.len()
-        );
-        Ok(0)
-    } else {
-        println!("结果: {failures} 处失败");
-        Ok(1)
-    }
 }
