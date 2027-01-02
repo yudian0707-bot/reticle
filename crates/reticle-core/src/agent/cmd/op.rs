@@ -18,7 +18,9 @@ pub enum Op {
     Title,
     Url,
     Snapshot {
+        #[serde(default = "default_snapshot_format")]
         format: String,
+        #[serde(default = "default_snapshot_scope")]
         scope: String,
         #[serde(default)]
         diff: bool,
@@ -63,11 +65,13 @@ pub enum Op {
         delta: bool,
     },
     Scroll {
+        #[serde(default = "default_scroll_direction")]
         direction: String,
         #[serde(default)]
         diff: bool,
     },
     Screenshot {
+        #[serde(default)]
         out: Option<String>,
         /// `--annotate`：Rust 端在 PNG 上画光学编号标注（零 DOM 注入）
         #[serde(default)]
@@ -104,6 +108,7 @@ pub enum Op {
     /// `tab list|new|switch|close`（0.6.0）：多标签页管理。`Tabs` 保留为 `list` 的别名。
     Tab {
         /// list | new | switch | close
+        #[serde(default = "default_tab_action")]
         action: String,
         /// switch/close 的目标：1-based 序号 / targetId（可前缀）/ url 或标题片段
         #[serde(default)]
@@ -175,6 +180,7 @@ pub enum Op {
     /// 给 `<input type=file>` 设文件
     Upload {
         target: String,
+        #[serde(default)]
         files: Vec<String>,
         #[serde(default)]
         diff: bool,
@@ -272,6 +278,22 @@ pub(crate) fn default_highlight_ms() -> u64 {
 /// `fetch` 的缺省方法。
 pub(crate) fn default_fetch_method() -> String {
     "GET".to_string()
+}
+
+fn default_snapshot_format() -> String {
+    "text".to_string()
+}
+
+fn default_snapshot_scope() -> String {
+    "page".to_string()
+}
+
+fn default_scroll_direction() -> String {
+    "down".to_string()
+}
+
+fn default_tab_action() -> String {
+    "list".to_string()
 }
 
 /// `reticle emulate` 的参数（preset + 独立覆盖项，字段全可选）。

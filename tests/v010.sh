@@ -203,7 +203,7 @@ has "flow 录制保留 device=iphone" "$(cat "$FL" 2>/dev/null)" 'iphone'
 PYTHONIOENCODING=utf-8 python - "$BIN" "$U/p1" <<'PY' > "$WORK/mcp_em.txt" 2>&1
 import json, subprocess, sys
 b, url = sys.argv[1], sys.argv[2]
-p = subprocess.Popen([b, "mcp", "--space", "mcpem"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+p = subprocess.Popen([b, "mcp", "--space", "mcpem", "--tools", "full"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
 def call(mid, method, params):
     p.stdin.write(json.dumps({"jsonrpc":"2.0","id":mid,"method":method,"params":params})+"\n"); p.stdin.flush()
     while True:

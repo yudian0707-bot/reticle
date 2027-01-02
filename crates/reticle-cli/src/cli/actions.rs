@@ -90,6 +90,111 @@ pub enum ProfileAction {
     },
 }
 
+/// `observe` 分组子命令（0.11.0：收敛 network / console / errors / har）。
+#[derive(Debug, Subcommand)]
+pub enum ObserveAction {
+    /// 看这个 Space 最近抓到的网络请求
+    Network {
+        /// 只看失败（4xx/5xx / 连接失败）
+        #[arg(long)]
+        failed: bool,
+        /// 只打印条数
+        #[arg(long)]
+        count: bool,
+        /// 清空事件文件
+        #[arg(long)]
+        clear: bool,
+        /// 最多显示多少条
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// 看单条详情（seq）
+        #[arg(long)]
+        id: Option<u64>,
+    },
+    /// 看这个 Space 最近的控制台输出
+    Console {
+        /// 只打印条数
+        #[arg(long)]
+        count: bool,
+        /// 清空事件文件
+        #[arg(long)]
+        clear: bool,
+        /// 最多显示多少条
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// 只看某个级别（log/info/warn/error/debug）
+        #[arg(long)]
+        level: Option<String>,
+    },
+    /// 看这个 Space 最近的页面异常
+    Errors {
+        /// 只打印条数
+        #[arg(long)]
+        count: bool,
+        /// 清空事件文件
+        #[arg(long)]
+        clear: bool,
+        /// 最多显示多少条
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// 把 network 事件导成 HAR（可被 Chrome DevTools 导入）
+    Har {
+        /// 输出 HAR 文件路径
+        #[arg(short = 'o', long)]
+        out: PathBuf,
+        /// 只导出最近 N 条（0 = 全部）
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+    },
+}
+
+/// `assert` 分组子命令（0.11.0：收敛 assert-text / assert-url / assert-selector）。
+#[derive(Debug, Subcommand)]
+pub enum AssertAction {
+    /// 断言：文本包含/等于
+    Text {
+        /// 目标元素（ref 或定位符；省略=整页 body 文本）
+        #[arg(long)]
+        target: Option<String>,
+        /// 期望文本（支持 @file）
+        #[arg(long)]
+        text: String,
+        /// 匹配方式：contains（默认）或 exact
+        #[arg(long, default_value = "contains")]
+        mode: String,
+        /// 取反
+        #[arg(long)]
+        negate: bool,
+    },
+    /// 断言：当前 URL 包含子串或匹配正则
+    Url {
+        /// 期望包含的子串
+        #[arg(long)]
+        contains: Option<String>,
+        /// 期望匹配的正则
+        #[arg(long)]
+        regex: Option<String>,
+        /// 取反
+        #[arg(long)]
+        negate: bool,
+    },
+    /// 断言：选择器 exists / visible / count
+    Selector {
+        /// 目标（ref 或定位符）
+        target: String,
+        /// exists（默认） / visible / count
+        #[arg(long, default_value = "exists")]
+        state: String,
+        /// count 时的期望数量
+        #[arg(long)]
+        count: Option<u64>,
+        /// 取反
+        #[arg(long)]
+        negate: bool,
+    },
+}
+
 /// `cookies` 子命令。
 #[derive(Debug, Subcommand)]
 pub enum CookiesAction {

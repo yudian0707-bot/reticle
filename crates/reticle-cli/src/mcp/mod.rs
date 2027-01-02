@@ -66,9 +66,29 @@ mod protocol_tests {
 
     #[test]
     fn every_tool_has_annotations_and_output_schema() {
-        let list = tools(&McpOptions::default());
-        assert_eq!(list.len(), TOOL_NAMES.len() + FULL_TOOL_NAMES.len());
-        for tool in &list {
+        let slim = tools(&McpOptions::default());
+        assert_eq!(slim.len(), SLIM_TOOL_NAMES.len());
+        let slim_chars = serde_json::to_string(&slim).unwrap().len();
+        assert!(
+            slim_chars < 7_500,
+            "slim tier schema should stay under 7.5k chars (v0.10 was 20,441), got {slim_chars}"
+        );
+        let minimal = tools(&McpOptions {
+            tools: ToolsTier::Minimal,
+            allow_attach: false,
+        });
+        assert_eq!(minimal.len(), MINIMAL_TOOL_NAMES.len());
+        let min_chars = serde_json::to_string(&minimal).unwrap().len();
+        assert!(
+            min_chars < 2_400,
+            "minimal tier schema should stay under 2.4k chars, got {min_chars}"
+        );
+        let full = tools(&McpOptions {
+            tools: ToolsTier::Full,
+            allow_attach: false,
+        });
+        assert_eq!(full.len(), TOOL_NAMES.len() + FULL_TOOL_NAMES.len());
+        for tool in full.iter().chain(minimal.iter()) {
             let name = tool["name"].as_str().unwrap_or("?");
             assert!(
                 tool["annotations"]["readOnlyHint"].is_boolean(),
@@ -83,12 +103,19 @@ mod protocol_tests {
                 tool["inputSchema"].is_object(),
                 "{name} inputSchema 不是对象"
             );
+            assert!(
+                tool["inputSchema"].get("$schema").is_none(),
+                "{name} 不应重复携带 $schema URL"
+            );
         }
     }
 
     #[test]
     fn read_only_flags_match_expectations() {
-        let list = tools(&McpOptions::default());
+        let list = tools(&McpOptions {
+            tools: ToolsTier::Full,
+            allow_attach: false,
+        });
         let get = |n: &str| {
             list.iter()
                 .find(|t| t["name"] == n)
@@ -110,6 +137,13 @@ mod protocol_tests {
         assert_eq!(get("click")["annotations"]["readOnlyHint"], json!(false));
         assert_eq!(get("click")["annotations"]["destructiveHint"], json!(true));
         assert_eq!(get("open")["annotations"]["openWorldHint"], json!(true));
+        // 只读工具不注入 observe 字段
+        assert!(get("snapshot")["inputSchema"]["properties"]
+            .get("observe")
+            .is_none());
+        assert!(get("click")["inputSchema"]["properties"]
+            .get("observe")
+            .is_some());
     }
 
     #[test]

@@ -490,7 +490,7 @@ pub(crate) async fn api_flow_append(
     }
     let path = reticle_core::paths::root_dir().join("flow.json");
     let step = json!({ "op": op, "targets": targets });
-    match reticle_core::flow::append_step(&path, step.clone()) {
+    match reticle_core::flow::append_step_async(&path, step.clone()).await {
         Ok(()) => {
             state
                 .hub

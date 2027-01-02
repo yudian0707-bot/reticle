@@ -48,126 +48,109 @@ pub(crate) fn record_target_of(op: &Op, session: &Session) -> Option<(String, Op
     Some((raw, session.state.snapshot_doc_id.clone()))
 }
 
-/// 录制：把 op 变成 flow 步骤（target 类带 targets 降级数组）。
+/// 录制：把 op 变成 flow 步骤（统一走 `Op` serde + 注入 `targets` 稳定链 + 裁剪默认噪声）。
 pub(crate) fn step_from_op(op: &Op, targets: Vec<String>) -> Option<Value> {
-    let step = match op {
-        Op::Open {
-            url,
-            block_trackers,
-        } => {
-            if *block_trackers {
-                json!({"op": "open", "url": url, "block_trackers": true})
-            } else {
-                json!({"op": "open", "url": url})
-            }
+    let recordable = matches!(
+        op,
+        Op::Open { .. }
+            | Op::Back
+            | Op::Forward
+            | Op::Reload
+            | Op::Click { .. }
+            | Op::DblClick { .. }
+            | Op::Hover { .. }
+            | Op::Type { .. }
+            | Op::Select { .. }
+            | Op::Upload { .. }
+            | Op::Tab { .. }
+            | Op::Press { .. }
+            | Op::Scroll { .. }
+            | Op::WaitFor { .. }
+            | Op::Pdf { .. }
+            | Op::Read { .. }
+            | Op::AssertText { .. }
+            | Op::AssertUrl { .. }
+            | Op::AssertSelector { .. }
+            | Op::Emulate(_)
+            | Op::Links { .. }
+    );
+    if !recordable {
+        return None;
+    }
+    let has_target_chain = matches!(
+        op,
+        Op::Click { .. }
+            | Op::DblClick { .. }
+            | Op::Hover { .. }
+            | Op::Type { .. }
+            | Op::Select { .. }
+            | Op::Upload { .. }
+    );
+    let mut v = serde_json::to_value(op).ok()?;
+    if let Some(obj) = v.as_object_mut() {
+        obj.retain(|_, val| !val.is_null() && *val != json!(false));
+        if has_target_chain {
+            obj.insert("targets".to_string(), json!(targets));
         }
-        Op::Back => json!({"op": "back"}),
-        Op::Forward => json!({"op": "forward"}),
-        Op::Reload => json!({"op": "reload"}),
-        Op::Click { target, diff, .. } => {
-            json!({"op": "click", "target": target, "targets": targets, "diff": diff})
+    }
+    Some(v)
+}
+
+#[cfg(test)]
+mod render_roundtrip_tests {
+    use super::*;
+
+    #[test]
+    fn step_from_op_round_trips_through_flow_op_from_step() {
+        let cases = vec![
+            (
+                Op::Open {
+                    url: "https://example.com".into(),
+                    block_trackers: true,
+                },
+                vec![],
+            ),
+            (
+                Op::Click {
+                    target: "21".into(),
+                    diff: false,
+                    delta: false,
+                },
+                vec!["#save".into(), "text=Save".into()],
+            ),
+            (
+                Op::Type {
+                    target: "#q".into(),
+                    text: "hello".into(),
+                    diff: true,
+                    delta: false,
+                },
+                vec!["#q".into()],
+            ),
+            (
+                Op::WaitFor {
+                    selector: Some("#done".into()),
+                    text: None,
+                    fn_expr: None,
+                    url: None,
+                    timeout_ms: 5000,
+                },
+                vec![],
+            ),
+            (
+                Op::Emulate(EmulateArgs {
+                    device: Some("mobile".into()),
+                    ..Default::default()
+                }),
+                vec![],
+            ),
+        ];
+        for (op, targets) in cases {
+            let expected_name = op.name();
+            let step = step_from_op(&op, targets).expect("recordable op");
+            let parsed = crate::flow::op_from_step(&step, None).expect("roundtrip parse");
+            assert_eq!(parsed.name(), expected_name);
         }
-        Op::DblClick { target, diff, .. } => {
-            json!({"op": "dblclick", "target": target, "targets": targets, "diff": diff})
-        }
-        Op::Hover { target, diff } => {
-            json!({"op": "hover", "target": target, "targets": targets, "diff": diff})
-        }
-        Op::Type {
-            target, text, diff, ..
-        } => {
-            json!({"op": "type", "target": target, "targets": targets, "text": text, "diff": diff})
-        }
-        Op::Select {
-            target,
-            value,
-            diff,
-            ..
-        } => {
-            json!({"op": "select", "target": target, "targets": targets, "value": value, "diff": diff})
-        }
-        Op::Upload {
-            target,
-            files,
-            diff,
-        } => {
-            json!({"op": "upload", "target": target, "targets": targets, "files": files, "diff": diff})
-        }
-        Op::Tab {
-            action,
-            target,
-            url,
-        } => {
-            json!({"op": "tab", "action": action, "target": target, "url": url})
-        }
-        Op::Press { key, diff, .. } => json!({"op": "press", "key": key, "diff": diff}),
-        Op::Scroll { direction, diff } => {
-            json!({"op": "scroll", "direction": direction, "diff": diff})
-        }
-        Op::WaitFor {
-            selector,
-            text,
-            fn_expr,
-            url,
-            timeout_ms,
-        } => json!({
-            "op": "wait_for",
-            "selector": selector,
-            "text": text,
-            "fn": fn_expr,
-            "url": url,
-            "timeout_ms": timeout_ms,
-        }),
-        Op::Pdf {
-            out,
-            landscape,
-            no_background,
-            scale,
-        } => json!({
-            "op": "pdf", "out": out, "landscape": landscape, "no_background": no_background, "scale": scale
-        }),
-        Op::Read { root, max_chars } => json!({
-            "op": "read", "root": root, "max_chars": max_chars
-        }),
-        Op::AssertText {
-            target,
-            text,
-            mode,
-            negate,
-        } => json!({
-            "op": "assert-text", "target": target, "text": text, "mode": mode, "negate": negate
-        }),
-        Op::AssertUrl {
-            contains,
-            regex,
-            negate,
-        } => json!({
-            "op": "assert-url", "contains": contains, "regex": regex, "negate": negate
-        }),
-        Op::AssertSelector {
-            target,
-            state,
-            count,
-            negate,
-        } => json!({
-            "op": "assert-selector", "target": target, "state": state, "count": count, "negate": negate
-        }),
-        Op::Emulate(em) => {
-            let mut v = serde_json::to_value(em).ok()?;
-            if let Some(obj) = v.as_object_mut() {
-                obj.retain(|_, val| !val.is_null() && *val != json!(false));
-                obj.insert("op".to_string(), json!("emulate"));
-            }
-            v
-        }
-        Op::Links {
-            root,
-            same_origin,
-            limit,
-        } => json!({
-            "op": "links", "root": root, "same_origin": same_origin, "limit": limit
-        }),
-        _ => return None,
-    };
-    Some(step)
+        assert!(step_from_op(&Op::Title, vec![]).is_none());
+    }
 }

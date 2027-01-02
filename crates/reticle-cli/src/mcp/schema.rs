@@ -1,154 +1,153 @@
-//! MCP 工具表 / schema / 打印 / 校验（0.7.0 从 mcp.rs 拆出）。
+//! MCP 工具表 / schema / 打印（0.11.0 精简 schema 瘦身，4 档位：minimal/slim/core/full）。
 
 use super::*;
 
-pub(crate) const SPACE_PROP: &str =
-    r#""space": {"type": "string", "description": "覆盖 server 默认的 Space"}"#;
+pub(crate) const SPACE_PROP: &str = r#""space":{"type":"string"}"#;
 
 pub(crate) fn schema(body: &str) -> Value {
-    let text = format!(r#"{{"$schema": "https://json-schema.org/draft/2020-12/schema", {body}}}"#);
+    let text = format!("{{{body}}}");
     serde_json::from_str(&text).expect("内置工具 schema 写错了")
 }
 
-/// 全部工具定义（`tools/list` 的返回体）。
+/// 经典 20 工具定义（精简英文描述 + 零 `$schema` 重复开销）。
 pub(crate) fn raw_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "open",
-            "description": "打开 URL（支持裸域名；域名受 allowlist 限制）",
+            "description": "Open URL (bare host or file path supported; allowlist enforced)",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"url": {{"type": "string", "description": "目标 URL / 域名 / 本地文件路径"}}, "engine": {{"type": "string", "enum": ["chromium", "obscura", "auto"], "description": "引擎选择（仅新建 Space 生效；默认 chromium）"}}, "block_trackers": {{"type": "boolean", "default": false, "description": "拦截广告/追踪/指纹域（Network.setBlockedURLs）"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"url":{{"type":"string"}},"engine":{{"type":"string","enum":["chromium","obscura","auto"]}},"block_trackers":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["url"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "snapshot",
-            "description": "采集页面结构快照（紧凑文本或带 ref 的 JSON）",
+            "description": "Capture structured page snapshot with element refs",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"format": {{"type": "string", "enum": ["text", "json"], "default": "text"}}, "scope": {{"type": "string", "enum": ["page", "viewport"], "default": "page"}}, "diff": {{"type": "boolean", "default": false}}, "raw_clickable": {{"type": "boolean", "default": false, "description": "不折叠无名的 clickable 包装层（回到 0.4.0 字节金标）"}}, "root": {{"type": "string", "description": "只快照某个子树（ref 或 CSS 选择器）"}}, "no_closed_shadow": {{"type": "boolean", "default": false, "description": "跳过 closed shadow root 的整树扫描"}}, "interactive": {{"type": "boolean", "default": false, "description": "只保留可交互节点与标题上下文（极致 token 压缩）"}}, "depth": {{"type": "integer", "minimum": 1, "description": "限制遍历深度"}}, {SPACE_PROP}}}, "additionalProperties": false"#
+                r#""type":"object","properties":{{"format":{{"type":"string","enum":["text","json"],"default":"text"}},"scope":{{"type":"string","enum":["page","viewport"],"default":"page"}},"diff":{{"type":"boolean","default":false}},"raw_clickable":{{"type":"boolean","default":false}},"root":{{"type":"string"}},"no_closed_shadow":{{"type":"boolean","default":false}},"interactive":{{"type":"boolean","default":false}},"depth":{{"type":"integer","minimum":1}},{SPACE_PROP}}},"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "click",
-            "description": "点击元素（ref / CSS / role= / href= / text= / xpath=）。付款、删除、会提交表单的动作需要 approve=true",
+            "description": "Click, dblclick, or hover element (ref/CSS/role=/href=/text=/xpath=); dangerous actions require approve",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, "approve": {{"type": ["boolean", "string"], "enum": [true, false, "gui"], "description": "确认执行危险动作（true 或 \"gui\"）", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"target":{{"type":"string"}},"action":{{"type":"string","enum":["click","dblclick","hover"],"default":"click"}},"diff":{{"type":"boolean","default":false}},"delta":{{"type":"boolean","default":false}},"approve":{{"type":["boolean","string"],"enum":[true,false,"gui"],"default":false}},{SPACE_PROP}}},"required":["target"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "type",
-            "description": "往输入框输入文本",
+            "description": "Type text into an input element",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "text": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, {SPACE_PROP}}}, "required": ["target", "text"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"target":{{"type":"string"}},"text":{{"type":"string"}},"diff":{{"type":"boolean","default":false}},"delta":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["target","text"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "press",
-            "description": "发送按键（Enter/Tab/Escape/Arrow*/F1-F12/单字符）",
+            "description": "Send keyboard key (Enter/Tab/Escape/Arrow*/F1-F12/char)",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"key": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, {SPACE_PROP}}}, "required": ["key"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"key":{{"type":"string"}},"diff":{{"type":"boolean","default":false}},"delta":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["key"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "scroll",
-            "description": "滚动页面（up/down/top/bottom/像素数）",
+            "description": "Scroll page (up/down/top/bottom/pixels)",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"direction": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["direction"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"direction":{{"type":"string"}},"diff":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["direction"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "wait_for",
-            "description": "等条件成立（selector / text / fn / url 四选一）；超时报元素未找到",
+            "description": "Wait for selector, text, JS expression (fn), or URL substring",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"selector": {{"type": "string"}}, "text": {{"type": "string"}}, "fn": {{"type": "string", "description": "JS 表达式：轮询它，为真即返回（waitForFunction）"}}, "url": {{"type": "string", "description": "等 location.href 包含这个串（waitForURL）"}}, "timeout_ms": {{"type": "integer", "minimum": 1, "default": 10000}}, {SPACE_PROP}}}, "oneOf": [{{"required": ["selector"]}}, {{"required": ["text"]}}, {{"required": ["fn"]}}, {{"required": ["url"]}}], "additionalProperties": false"#
+                r#""type":"object","properties":{{"selector":{{"type":"string"}},"text":{{"type":"string"}},"fn":{{"type":"string"}},"url":{{"type":"string"}},"timeout_ms":{{"type":"integer","minimum":1,"default":10000}},{SPACE_PROP}}},"oneOf":[{{"required":["selector"]}},{{"required":["text"]}},{{"required":["fn"]}},{{"required":["url"]}}],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "screenshot",
-            "description": "截图并返回 PNG（路径 + 图片内容）",
+            "description": "Capture PNG screenshot (optional element target or optical annotations)",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"out": {{"type": "string", "description": "输出路径；省略则落到数据目录"}}, "annotate": {{"type": "boolean", "default": false, "description": "在 PNG 上画光学编号标注（Rust 端绘制）"}}, "target": {{"type": "string", "description": "只截某个元素（ref / CSS / text= / role= / xpath=）"}}, {SPACE_PROP}}}, "additionalProperties": false"#
+                r#""type":"object","properties":{{"out":{{"type":"string"}},"annotate":{{"type":"boolean","default":false}},"target":{{"type":"string"}},{SPACE_PROP}}},"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "evaluate",
-            "description": "在页面里执行 JS 表达式并返回结果",
+            "description": "Evaluate JS expression in page context",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"expression": {{"type": "string"}}, {SPACE_PROP}}}, "required": ["expression"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"expression":{{"type":"string"}},{SPACE_PROP}}},"required":["expression"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "tabs",
-            "description": "列出当前 Space 的标签页",
+            "description": "List open tabs in current Space",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{{SPACE_PROP}}}, "additionalProperties": false"#
+                r#""type":"object","properties":{{{SPACE_PROP}}},"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "spaces",
-            "description": "列出本机所有 Space（pid/端口/标签数/存活）",
-            "inputSchema": schema(r#""type": "object", "properties": {}, "additionalProperties": false"#),
+            "description": "List all local Spaces (pid/port/tabs/alive)",
+            "inputSchema": schema(r#""type":"object","properties":{},"additionalProperties":false"#),
         }),
         json!({
             "name": "cdp_raw",
-            "description": "直接转发一条 CDP 命令（session=page 走页面会话，browser 走浏览器级）",
+            "description": "Send raw CDP command (page or browser session)",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"method": {{"type": "string"}}, "params": {{"type": "object", "default": {{}}}}, "session": {{"type": "string", "enum": ["page", "browser"], "default": "page"}}, {SPACE_PROP}}}, "required": ["method"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"method":{{"type":"string"}},"params":{{"type":"object","default":{{}}}},"session":{{"type":"string","enum":["page","browser"],"default":"page"}},{SPACE_PROP}}},"required":["method"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "hover",
-            "description": "把鼠标移到元素中心（不点击）",
+            "description": "Move pointer to element center without clicking",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string", "description": "ref / CSS / role= / href= / text= / xpath="}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"target":{{"type":"string"}},"diff":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["target"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "dblclick",
-            "description": "双击元素；危险动作需要 approve=true",
+            "description": "Double-click element; dangerous actions require approve",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, "approve": {{"type": ["boolean", "string"], "enum": [true, false, "gui"], "description": "确认执行危险动作（true 或 \"gui\"）", "default": false}}, {SPACE_PROP}}}, "required": ["target"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"target":{{"type":"string"}},"diff":{{"type":"boolean","default":false}},"delta":{{"type":"boolean","default":false}},"approve":{{"type":["boolean","string"],"enum":[true,false,"gui"],"default":false}},{SPACE_PROP}}},"required":["target"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "drag",
-            "description": "拖拽：把鼠标从 from 元素按下、拖到 to 元素后松开（dragAndDrop）",
+            "description": "Drag from source element to target element",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"from": {{"type": "string"}}, "to": {{"type": "string"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["from", "to"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"from":{{"type":"string"}},"to":{{"type":"string"}},"diff":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["from","to"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "select",
-            "description": "对 <select> 选中一个 option（按 value 或可见文本匹配，触发 input/change）",
+            "description": "Select <select> option by value or visible label",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "value": {{"type": ["string", "number"], "description": "option 的 value 或可见文本"}}, "diff": {{"type": "boolean", "default": false}}, "delta": {{"type": "boolean", "default": false, "description": "动作后返回增量快照 delta（url/added/removed，有界）"}}, {SPACE_PROP}}}, "required": ["target", "value"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"target":{{"type":"string"}},"value":{{"type":["string","number"]}},"diff":{{"type":"boolean","default":false}},"delta":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["target","value"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "upload",
-            "description": "给 <input type=file> 设文件（setInputFiles，CDP DOM.setFileInputFiles）",
+            "description": "Set files on <input type=file>",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"target": {{"type": "string"}}, "files": {{"type": "array", "items": {{"type": "string"}}, "minItems": 1, "description": "文件路径；目标没 multiple 时只能给一个"}}, "diff": {{"type": "boolean", "default": false}}, {SPACE_PROP}}}, "required": ["target", "files"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"target":{{"type":"string"}},"files":{{"type":"array","items":{{"type":"string"}},"minItems":1}},"diff":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["target","files"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "dialog",
-            "description": "处理 JS 对话框（alert/confirm/prompt）：accept 或 dismiss；没有对话框开着时报错",
+            "description": "Accept or dismiss open JS dialog",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"action": {{"type": "string", "enum": ["accept", "dismiss"]}}, {SPACE_PROP}}}, "required": ["action"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"action":{{"type":"string","enum":["accept","dismiss"]}},{SPACE_PROP}}},"required":["action"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "fetch",
-            "description": "在页面上下文里用 fetch() 发请求（带 cookie），返回 status + 文本/JSON",
+            "description": "Send in-page fetch() with cookies (supports SSRF guard)",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"url": {{"type": "string"}}, "method": {{"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], "default": "GET"}}, "body": {{"type": "string"}}, "headers": {{"description": "\"Key: Value\" 字符串数组，或 {{Key: Value}} 对象"}}, "block_private_network": {{"type": "boolean", "default": false, "description": "SSRF 防护：拒绝内网/保留地址与本地协议，逐跳复核重定向"}}, {SPACE_PROP}}}, "required": ["url"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"url":{{"type":"string"}},"method":{{"type":"string","enum":["GET","POST","PUT","PATCH","DELETE","HEAD"],"default":"GET"}},"body":{{"type":"string"}},"headers":{{}},"block_private_network":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["url"],"additionalProperties":false"#
             )),
         }),
         json!({
             "name": "script",
-            "description": "批量执行：按顺序在同一个 Space 上跑一串 op（与 CLI `script` 同形），返回每条的结果数组；遇到失败即停",
+            "description": "Run a sequence of browser ops in one call; stops on first error",
             "inputSchema": schema(&format!(
-                r#""type": "object", "properties": {{"ops": {{"type": "array", "items": {{"type": "object"}}, "description": "op 对象数组，如 {{\"op\":\"open\",\"url\":\"https://…\"}}"}}, "approve": {{"type": "boolean", "description": "对里面所有 op 放行危险动作", "default": false}}, {SPACE_PROP}}}, "required": ["ops"], "additionalProperties": false"#
+                r#""type":"object","properties":{{"ops":{{"type":"array","items":{{"type":"object"}}}},"approve":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["ops"],"additionalProperties":false"#
             )),
         }),
     ]
@@ -164,13 +163,12 @@ pub const PROTOCOL_LATEST: &str = "2026-07-28";
 pub const SUPPORTED_VERSIONS: [&str; 3] = ["2026-07-28", "2025-11-25", "2024-11-05"];
 /// 暴露给宿主的 skill resource（0.4.0 的旧 URI，继续可读）。
 pub const SKILL_URI: &str = "reticle://skill/SKILL.md";
-/// SEP-2640（Skills over MCP）要求的 manifest URI：`skill://<skill-path>/SKILL.md`。
-/// 最后一段（`reticle`）必须等于 SKILL.md frontmatter 里的 `name`。
+/// SEP-2640（Skills over MCP）要求的 manifest URI。
 pub const SKILL_MANIFEST_URI: &str = "skill://reticle/SKILL.md";
 /// Skills 扩展 id（`capabilities.extensions` 里的键）。
 pub const SKILLS_EXTENSION_ID: &str = "io.modelcontextprotocol/skills";
 
-pub(crate) const INSTRUCTIONS: &str = "reticle 是给 AI agent 用的浏览器外壳：open 打开页面，snapshot 拿带 ref 的紧凑结构，click/type 等动作按 ref 执行；每个 Space 是独立的内核进程与 profile。";
+pub(crate) const INSTRUCTIONS: &str = "reticle browser automation: open URL, snapshot for refs, click/type by ref, read for Markdown. Each Space is an isolated browser process and profile.";
 
 /// skill 正文（编译期嵌入，跟着仓库走）。
 pub(crate) const SKILL_TEXT: &str = include_str!("../../../../skills/reticle/SKILL.md");
@@ -190,24 +188,17 @@ pub fn capabilities() -> Value {
         "tools": {"listChanged": false},
         "resources": {"subscribe": false, "listChanged": false},
         "prompts": {"listChanged": false},
-        // SEP-2640：声明 skills 扩展（值必须是 settings 对象；声明了就必须实现
-        // skills/list + skills/get，且必须同时声明 resources）。
         "extensions": {SKILLS_EXTENSION_ID: {}},
     })
 }
 
-/// 给单个工具补 2026-07-28 的 `annotations` 与 `outputSchema`。
-///
-/// 只读口径：不动页面业务状态（snapshot / tabs / spaces / wait_for / screenshot / read / observe_query / highlight；
-/// 注：`observe_query` 的 `clear:true` 仅清本地事件缓存，不改变页面状态）。
-/// `openWorldHint`：会接触外部网络。`destructiveHint`：可能改页面或产生副作用。
+/// 给单个工具补 2026-07-28 的 `annotations` 与精简 `outputSchema`。
 pub(crate) fn annotate(mut tool: Value) -> Value {
     let name = tool
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    // 0.11.0：删掉不存在的 title/url；补上真正只读的 observe_query / highlight。
     let read_only = matches!(
         name.as_str(),
         "snapshot"
@@ -221,7 +212,7 @@ pub(crate) fn annotate(mut tool: Value) -> Value {
     );
     let open_world = matches!(
         name.as_str(),
-        "open" | "fetch" | "click" | "evaluate" | "cdp_raw" | "script" | "connect"
+        "open" | "fetch" | "click" | "evaluate" | "cdp_raw" | "script" | "connect" | "run"
     );
     if let Some(obj) = tool.as_object_mut() {
         obj.insert(
@@ -234,24 +225,35 @@ pub(crate) fn annotate(mut tool: Value) -> Value {
             }),
         );
         if !obj.contains_key("outputSchema") {
-            obj.insert(
-                "outputSchema".to_string(),
-                json!({"type": "object", "additionalProperties": true}),
-            );
+            obj.insert("outputSchema".to_string(), json!({"type": "object"}));
         }
     }
     tool
 }
 
-/// 全部工具定义（带 2026-07-28 注解）。
+/// 按档位生成工具表（带 2026-07-28 注解）。
 ///
-/// 档位：`core` = 经典 20；`full`（默认）= 26（+ tab/observe_query/webmcp/highlight/read/emulate）；
-/// `--allow-attach` 再加 `connect`（27）。夹具开关再追加 conformance 工具。
+/// 档位：`minimal`=3 | `slim`(默认)=12 | `core`=20 | `full`=26；`--allow-attach` 再加 `connect`。
 pub fn tools(opts: &McpOptions) -> Vec<Value> {
-    let mut raw = raw_tools();
-    if opts.tools == ToolsTier::Full {
-        raw.extend(extra_tools());
-    }
+    let mut pool = raw_tools();
+    pool.extend(extra_tools());
+    let mut raw: Vec<Value> = match opts.tools {
+        ToolsTier::Minimal => {
+            let mut v = vec![run_tool_def()];
+            for want in ["snapshot", "read"] {
+                if let Some(t) = pool.iter().find(|x| x["name"] == want) {
+                    v.push(t.clone());
+                }
+            }
+            v
+        }
+        ToolsTier::Slim => SLIM_TOOL_NAMES
+            .iter()
+            .filter_map(|want| pool.iter().find(|x| x["name"] == *want).cloned())
+            .collect(),
+        ToolsTier::Core => raw_tools(),
+        ToolsTier::Full => pool,
+    };
     if opts.allow_attach {
         raw.push(attach_tool());
     }
@@ -299,12 +301,11 @@ pub fn resources() -> Vec<Value> {
             "size": SKILL_TEXT.len(),
             "annotations": {"audience": ["assistant"], "priority": 0.8},
         }),
-        // 0.4.0 的旧 URI：继续可读（老宿主缓存过它），也不再新增依赖。
         json!({
             "uri": SKILL_URI,
             "name": "reticle skill (legacy)",
             "title": "reticle agent skill",
-            "description": "怎么用 reticle 的 CLI / MCP 工具（与仓库 skills/reticle/SKILL.md 一致）",
+            "description": "reticle CLI / MCP guide (matches skills/reticle/SKILL.md)",
             "mimeType": "text/markdown",
             "size": SKILL_TEXT.len(),
             "annotations": {"audience": ["assistant"], "priority": 0.8},
@@ -329,10 +330,6 @@ pub fn read_resource(uri: &str) -> Option<Value> {
     }))
 }
 
-/// 解析 SKILL.md 的 YAML frontmatter（我们只有一个 skill、字段都是标量）。
-///
-/// 手解析是为了不引入 serde_yaml；解析结果必须与 YAML 逐字一致（conformance 会
-/// 把 `skills/list` 的 frontmatter 与 `resources/read` 拿到的 SKILL.md 解析结果深比较）。
 pub(crate) fn skill_frontmatter() -> Value {
     let mut map = serde_json::Map::new();
     let mut in_front = false;
@@ -362,7 +359,6 @@ pub(crate) fn skill_frontmatter() -> Value {
     Value::Object(map)
 }
 
-/// sha256 的 64 位小写十六进制（SEP-2640 的 digest 格式）。
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(bytes);
@@ -373,7 +369,6 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// 单个 skill 的 manifest：`uri` + `frontmatter` + `resources`（每文件恰好一次）。
 pub(crate) fn skill_entry() -> Value {
     json!({
         "uri": SKILL_MANIFEST_URI,
@@ -386,7 +381,6 @@ pub(crate) fn skill_entry() -> Value {
     })
 }
 
-/// `skills/list`（SEP-2640）：分页 + 可缓存结果。
 pub fn skills_list_result() -> Value {
     json!({
         "skills": [skill_entry()],
@@ -396,7 +390,6 @@ pub fn skills_list_result() -> Value {
     })
 }
 
-/// `skills/get`（SEP-2640）：只认 SKILL.md 的 manifest URI，其它返回 None（调用方回 -32602）。
 pub fn skills_get_result(uri: &str) -> Option<Value> {
     if uri != SKILL_MANIFEST_URI {
         return None;
@@ -409,7 +402,6 @@ pub fn skills_get_result(uri: &str) -> Option<Value> {
     }))
 }
 
-/// `server/discover` 的 result（2026-07-28 新增）。
 pub fn discover_result() -> Value {
     json!({
         "supportedVersions": SUPPORTED_VERSIONS,
@@ -425,7 +417,8 @@ pub fn discover_result() -> Value {
 pub fn print_tools(opts: &McpOptions, json_out: bool) {
     let tools = tools(opts);
     if json_out {
-        let body = json!({"ok": true, "count": tools.len(), "tools": tools});
+        let body =
+            json!({"ok": true, "tier": opts.tools.as_str(), "count": tools.len(), "tools": tools});
         println!("{}", serde_json::to_string(&body).unwrap_or_default());
         return;
     }
@@ -447,7 +440,7 @@ pub fn print_tools(opts: &McpOptions, json_out: bool) {
             })
             .unwrap_or_default();
         println!(
-            "  {:<12} {:<24} {}",
+            "  {:<14} {:<22} {}",
             name,
             if required.is_empty() {
                 "-".to_string()
@@ -459,5 +452,5 @@ pub fn print_tools(opts: &McpOptions, json_out: bool) {
     }
     println!();
     println!("接入：在 MCP 客户端里把 command 指向 `reticle mcp`（stdio），或 `reticle mcp --http --port 8788 --token <t>`。");
-    println!("档位：`--tools core` 回到 20 工具；`--allow-attach` 额外注册 connect（接管已在运行的浏览器）。");
+    println!("档位：`--tools slim`（默认 12）/ `minimal`（3：run/snapshot/read）/ `core`（20）/ `full`（26）；`--allow-attach` 额外注册 connect。");
 }

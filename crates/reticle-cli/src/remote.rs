@@ -1,12 +1,13 @@
 //! 常驻 serve 的客户端：探测 → 转发 → 失败回退。
 //!
-//! 只用本机 TCP + 极简 HTTP/1.1（没有额外的 HTTP 依赖，也不碰 TLS）。
+//! 只用本机 TCP + 极简 HTTP/1.1（`reticle_core::net::http_local`，零额外 HTTP 依赖）。
 //! 任何传输层问题都返回 `Ok(None)`，让调用方走直连，绝不把 CLI 变脆。
 
 use std::time::Duration;
 
 use reticle_core::agent::cmd::Op;
 use reticle_core::error::AbError;
+use reticle_core::kernel::LaunchOptions;
 use reticle_core::paths;
 
 /// 单条命令的上限：wait-for 这种本来就慢的命令也不能被 30s 掐死。
@@ -16,6 +17,19 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(180);
 pub struct ServeClient {
     pub port: u16,
     pub token: Option<String>,
+}
+
+/// 转发给常驻 serve 的统一命令信封（0.11.0 替代 9 参数 `try_exec`）。
+pub struct ExecEnvelope<'a> {
+    pub space: &'a str,
+    pub allow: &'a [String],
+    pub approve: Option<&'a str>,
+    pub op: &'a Op,
+    pub want_json: bool,
+    pub observe: bool,
+    pub launch: &'a LaunchOptions,
+    pub block_trackers: bool,
+    pub block_private_network: bool,
 }
 
 /// 读 `<RETICLE_HOME>/serve.json`。pid 死了 / 数据根不符 → 当作没有 serve。
@@ -41,36 +55,25 @@ pub fn discover() -> Option<ServeClient> {
 /// * `Ok(Some(stdout))`：serve 已完成，stdout 就是 CLI 该原样写出的字节；
 /// * `Ok(None)`：没有 serve / 连不上 / 响应不可解析 —— 调用方回退直连；
 /// * `Err(e)`：serve 明确执行了命令并失败（不重放，避免副作用跑两遍）。
-#[allow(clippy::too_many_arguments)]
-pub async fn try_exec(
-    space: &str,
-    allow: &[String],
-    approve: Option<&str>,
-    op: &Op,
-    want_json: bool,
-    observe: bool,
-    launch: &reticle_core::kernel::LaunchOptions,
-    block_trackers: bool,
-    block_private_network: bool,
-) -> Result<Option<String>, AbError> {
+pub async fn try_exec(env: &ExecEnvelope<'_>) -> Result<Option<String>, AbError> {
     let Some(client) = discover() else {
         return Ok(None);
     };
     let body = serde_json::json!({
-        "space": space,
-        "allow": allow,
-        "approve": approve,
-        "json": want_json,
-        "observe": observe,
-        "block_trackers": block_trackers,
-        "block_private_network": block_private_network,
-        "engine": launch.engine.as_str(),
-        "engine_explicit": launch.engine_explicit,
-        "obscura": launch.obscura_path.as_ref().map(|p| p.display().to_string()),
-        "op": op,
+        "space": env.space,
+        "allow": env.allow,
+        "approve": env.approve,
+        "json": env.want_json,
+        "observe": env.observe,
+        "block_trackers": env.block_trackers,
+        "block_private_network": env.block_private_network,
+        "engine": env.launch.engine.as_str(),
+        "engine_explicit": env.launch.engine_explicit,
+        "obscura": env.launch.obscura_path.as_ref().map(|p| p.display().to_string()),
+        "op": env.op,
     })
     .to_string();
-    let path = format!("/cmd/{}", op.name());
+    let path = format!("/cmd/{}", env.op.name());
 
     let exchange = async {
         let (status, text) = http_post(&client, &path, &body).await?;
@@ -102,7 +105,6 @@ pub async fn try_exec(
         };
         return Ok(Some(stdout.to_string()));
     }
-    // 命令级错误（serve 真的跑了命令）：按 kind 还原，交给统一的错误出口。
     let kind = value["kind"].as_str().unwrap_or("error");
     let message = value["error"].as_str().unwrap_or("serve 执行失败");
     Err(AbError::from_kind(kind, message))
@@ -119,10 +121,6 @@ pub async fn space_close(space: &str) {
     .await;
 }
 
-/// 极简 HTTP/1.1 POST（`Connection: close`），返回 (状态码, 响应体)。
-///
-/// 0.11.0：HTTP 客户端下沉到 `reticle_core::net::http_local`（零依赖，替代 reqwest），
-/// 这里只剩「拼头 + 解 JSON」。
 async fn http_post(client: &ServeClient, path: &str, body: &str) -> std::io::Result<(u16, String)> {
     let mut headers: Vec<(String, String)> =
         vec![("Content-Type".to_string(), "application/json".to_string())];

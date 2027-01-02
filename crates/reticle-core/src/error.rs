@@ -117,6 +117,29 @@ impl AbError {
         }
     }
 
+    /// 稳定机器错误码（0.11.0）：对过期/未知 ref 细分为 `stale_ref`（对标 agent-browser / OpenCLI），
+    /// 其余与 [`kind`] 一致。
+    pub fn code(&self) -> &'static str {
+        match self {
+            AbError::ElementNotFound(msg)
+                if msg.contains("ref-stale")
+                    || msg.contains("ref-unknown")
+                    || msg.contains("stale_ref") =>
+            {
+                "stale_ref"
+            }
+            AbError::Remote { kind, message, .. }
+                if *kind == "element_not_found"
+                    && (message.contains("ref-stale")
+                        || message.contains("ref-unknown")
+                        || message.contains("stale_ref")) =>
+            {
+                "stale_ref"
+            }
+            _ => self.kind(),
+        }
+    }
+
     /// 用户可见的一句话：把嵌套前缀折平（`内核不可用: CDP 错误: …` → `内核不可用: …`）。
     pub fn user_message(&self) -> String {
         const PREFIXES: [&str; 9] = [
@@ -188,5 +211,19 @@ impl AbError {
     /// 快捷构造内核错误。
     pub fn kernel(msg: impl Into<String>) -> Self {
         AbError::Kernel(msg.into())
+    }
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::AbError;
+
+    #[test]
+    fn stale_ref_gets_dedicated_machine_code() {
+        let e = AbError::ElementNotFound("click ref=1 失败: ref-unknown (unknown ref @1)".into());
+        assert_eq!(e.kind(), "element_not_found");
+        assert_eq!(e.code(), "stale_ref");
+        let e2 = AbError::ElementNotFound("找不到 #missing".into());
+        assert_eq!(e2.code(), "element_not_found");
     }
 }

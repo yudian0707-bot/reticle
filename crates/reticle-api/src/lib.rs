@@ -178,6 +178,7 @@ fn error_response(err: AbError) -> Response {
             "ok": false,
             "error": err.to_string(),
             "kind": err.kind(),
+            "code": err.code(),
             "exit_code": err.exit_code(),
         })),
     )

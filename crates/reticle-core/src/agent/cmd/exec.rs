@@ -69,7 +69,7 @@ pub async fn exec(
             if let Some(obj) = step.as_object_mut() {
                 obj.insert("at_ms".to_string(), json!(crate::paths::now_ms()));
             }
-            crate::flow::append_step(path, step)?;
+            crate::flow::append_step_async(path, step).await?;
         }
     }
     guard_landing(policy, session).await?;
@@ -79,18 +79,26 @@ pub async fn exec(
     Ok(reply)
 }
 
-/// allowlist 开启时校验当前落点；越界就把页面拉回 `about:blank` 并返回安全闸门错误。
+/// allowlist 或 `--block-private-network` 开启时校验当前落点；越界就把页面拉回 `about:blank` 并返回安全闸门错误。
 pub(crate) async fn guard_landing(policy: &Policy, session: &mut Session) -> Result<()> {
-    if !policy.is_enabled() {
+    if !policy.is_enabled() && !policy.block_private_network {
         return Ok(());
     }
     let url = session.client.current_url().await.unwrap_or_default();
     if url.is_empty() || url == "about:blank" {
         return Ok(());
     }
-    if let Err(err) = policy.check_url(&url) {
-        let _ = session.client.navigate("about:blank").await;
-        return Err(err);
+    if policy.is_enabled() {
+        if let Err(err) = policy.check_url(&url) {
+            let _ = session.client.navigate("about:blank").await;
+            return Err(err);
+        }
+    }
+    if policy.block_private_network {
+        if let Err(err) = crate::net::ssrf::check_url(&url).await {
+            let _ = session.client.navigate("about:blank").await;
+            return Err(err);
+        }
     }
     Ok(())
 }

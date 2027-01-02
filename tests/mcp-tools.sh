@@ -29,14 +29,16 @@ python -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/site" >/dev/nu
 sleep 1.2
 U="http://127.0.0.1:$PORT/mt.html"
 
-# ---- 三档工具表（静态） ----
-eq "默认 full = 26 工具" "$("$BIN" mcp --list 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "26"
+# ---- 四档工具表（静态） ----
+eq "默认 slim = 12 工具" "$("$BIN" mcp --list 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "12"
+eq "--tools minimal = 3 工具" "$("$BIN" mcp --list --tools minimal 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "3"
 eq "--tools core = 20 工具" "$("$BIN" mcp --list --tools core 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "20"
+eq "--tools full = 26 工具" "$("$BIN" mcp --list --tools full 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "26"
 eq "--tools full --allow-attach = 27 工具" "$("$BIN" mcp --list --tools full --allow-attach 2>/dev/null | sed -n 's/.*（\([0-9]*\) 个.*/\1/p' | head -1)" "27"
 if "$BIN" mcp --list --tools core 2>/dev/null | grep -q '^  connect'; then bad "core 档不应有 connect"; else ok "core 档没有 connect（安全边界）"; fi
 if "$BIN" mcp --list 2>/dev/null | grep -q '^  connect'; then bad "默认不应有 connect"; else ok "默认档没有 connect（需 --allow-attach）"; fi
 V="$("$BIN" mcp --validate 2>&1)"
-eq "--validate 全过（27 个）" "$(printf '%s' "$V" | tail -1)" "结果: 27/27 工具 schema 通过结构校验"
+eq "--validate 全过（28 个）" "$(printf '%s' "$V" | tail -1)" "结果: 28/28 工具 schema 通过结构校验"
 
 # ---- stdio：新工具能不能真跑 ----
 python - "$BIN" "$U" "$WORK" <<'PY'
@@ -117,7 +119,7 @@ def body(resp):
     except Exception:
         return {}
 
-m = Mcp()
+m = Mcp(["--tools", "full"])
 try:
     m.send({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}})
     m.wait(0)
@@ -238,8 +240,78 @@ try:
     else:
         bad("click delta", json.dumps(b, ensure_ascii=False)[:160])
 
+    r = m.call("click", {"target": "#b", "action": "hover"})
+    b = body(r)
+    if b.get("ok"):
+        ok("click(action=hover) 正常工作")
+    else:
+        bad("click(action=hover)", json.dumps(b, ensure_ascii=False)[:160])
+
+    r = m.call("click", {"target": "#b", "action": "dblclick"})
+    b = body(r)
+    if b.get("ok"):
+        ok("click(action=dblclick) 正常工作")
+    else:
+        bad("click(action=dblclick)", json.dumps(b, ensure_ascii=False)[:160])
+
 finally:
     m.close()
+
+slim = Mcp()
+try:
+    slim.send({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}})
+    slim.wait(0)
+    slim.n = 5
+    slim.send({"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
+    lst = slim.wait(5)
+    tools_list = lst["result"]["tools"]
+    names = [t["name"] for t in tools_list]
+    chars = len(json.dumps(tools_list, ensure_ascii=False))
+    if len(names) == 12 and chars < 7500:
+        ok("默认 slim 档 12 工具且 schema 瘦身达标", f"chars={chars}")
+    else:
+        bad("slim 档校验", f"len={len(names)} chars={chars}")
+    r = slim.call("observe_query", {"kind": "network"})
+    if r.get("result", {}).get("isError"):
+        ok("slim 档拒绝调用 observe_query")
+    else:
+        bad("slim 档应拒绝 observe_query", json.dumps(r, ensure_ascii=False)[:160])
+finally:
+    slim.close()
+
+mini = Mcp(["--tools", "minimal"])
+try:
+    mini.send({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}})
+    mini.wait(0)
+    mini.n = 5
+    mini.send({"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
+    lst = mini.wait(5)
+    tools_list = lst["result"]["tools"]
+    names = [t["name"] for t in tools_list]
+    chars = len(json.dumps(tools_list, ensure_ascii=False))
+    if names == ["run", "snapshot", "read"] and chars < 2400:
+        ok("minimal 档 3 工具（run/snapshot/read）且极低 token 税", f"chars={chars}")
+    else:
+        bad("minimal 档校验", f"names={names} chars={chars}")
+    r = mini.call("run", {"op": "evaluate", "expression": "6*7"})
+    b = body(r)
+    if b.get("ok") and b.get("value") == 42:
+        ok("minimal run 单 op 执行成功")
+    else:
+        bad("minimal run 单 op", json.dumps(b, ensure_ascii=False)[:160])
+    r = mini.call("run", {"ops": [{"op": "evaluate", "expression": "2+3"}]})
+    b = body(r)
+    if b.get("ok") and b.get("count") == 1:
+        ok("minimal run 批量 ops 执行成功")
+    else:
+        bad("minimal run 批量 ops", json.dumps(b, ensure_ascii=False)[:160])
+    r = mini.call("click", {"target": "#b"})
+    if r.get("result", {}).get("isError"):
+        ok("minimal 档拒绝直接调用 click")
+    else:
+        bad("minimal 档应拒绝 click", json.dumps(r, ensure_ascii=False)[:160])
+finally:
+    mini.close()
 
 core = Mcp(["--tools", "core"])
 try:

@@ -134,8 +134,11 @@ pub(crate) async fn exec_tab(
             // `reticle tab new https://…` 的位置参数会落到 `target`（action/target/url 三连），
             // 以及 MCP/script 里的 `tab new` 也可能只给 target —— 统一兜底。
             let want = url.or(target).map(crate::url::normalise);
-            if let Some(target) = want.as_deref() {
+            if let Some(target) = want.as_deref().filter(|u| *u != "about:blank") {
                 policy.check_url(target)?;
+                if policy.block_private_network {
+                    crate::net::ssrf::check_url(target).await?;
+                }
             }
             let id = session
                 .client
@@ -148,6 +151,19 @@ pub(crate) async fn exec_tab(
                 let current = session.client.current_url().await.unwrap_or_default();
                 if current != target {
                     session.client.navigate(target).await?;
+                }
+                let landed = session.client.current_url().await.unwrap_or_default();
+                if !landed.is_empty() && landed != "about:blank" {
+                    if let Err(err) = policy.check_url(&landed) {
+                        let _ = session.client.navigate("about:blank").await;
+                        return Err(err);
+                    }
+                    if policy.block_private_network {
+                        if let Err(err) = crate::net::ssrf::check_url(&landed).await {
+                            let _ = session.client.navigate("about:blank").await;
+                            return Err(err);
+                        }
+                    }
                 }
             }
             tab_reply(session, space, "new", Some(id)).await

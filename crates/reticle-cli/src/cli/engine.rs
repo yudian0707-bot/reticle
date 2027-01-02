@@ -24,7 +24,12 @@ pub struct EngineOpts {
     #[arg(long, global = true, value_name = "ENGINE", help_heading = "全局参数")]
     pub engine: Option<String>,
     /// 显式指定 obscura.exe 路径
-    #[arg(long, global = true, value_name = "PATH", help_heading = "全局参数")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help_heading = "高级/内核参数"
+    )]
     pub obscura: Option<PathBuf>,
 }
 

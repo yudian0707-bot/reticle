@@ -14,7 +14,12 @@ use std::time::Duration;
 use clap::Parser;
 
 fn main() -> ExitCode {
-    let parsed = cli::Cli::parse_from(normalize_argv());
+    let argv = normalize_argv();
+    if let Some(code) = cli::maybe_emit_help_json(&argv) {
+        let _ = std::io::stdout().flush();
+        return ExitCode::from(code);
+    }
+    let parsed = cli::Cli::parse_from(argv);
     // 常驻服务 / 显式要求才写文件日志；短命令只打控制台（0.6.0）。
     let resident = matches!(
         parsed.cmd,
@@ -109,6 +114,7 @@ fn main() -> ExitCode {
                     "ok": false,
                     "error": message,
                     "kind": err.kind(),
+                    "code": err.code(),
                     "exit_code": err.exit_code(),
                 });
                 if let Some(advice) = err.advice() {

@@ -6,14 +6,14 @@ use clap::Args;
 #[derive(Debug, Clone, Default, Args)]
 pub struct NetOpts {
     /// 拦截广告 / 分析 / 遥测 / 指纹域（open 时 Network.setBlockedURLs，零 DOM 注入）
-    #[arg(long = "block-trackers", global = true, help_heading = "全局参数")]
+    #[arg(long = "block-trackers", global = true, help_heading = "高级/内核参数")]
     pub block_trackers: bool,
 
     /// SSRF 防护：拒绝内网 / 保留地址 / 云元数据 / 本地协议，逐跳复核重定向
     #[arg(
         long = "block-private-network",
         global = true,
-        help_heading = "全局参数"
+        help_heading = "高级/内核参数"
     )]
     pub block_private_network: bool,
 }

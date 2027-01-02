@@ -90,10 +90,46 @@ eq "/cmd/{op} 仍可用（cmd/url ok）" "$(printf '%s' "$CMDU" | jget "d['ok']"
 stop_serve_18897
 
 # ---- 3) tabs 非 --json 收口 run_op（Chromium 上正常返回） ----
-P="data:text/html,<title>TabsFix</title><h1>TF</h1>"
+P="data:text/html,<title>TabsFix</title><h1>TF</h1><button id='go'>Go</button>"
 "$BIN" --space v11 --headless open "$P" >/dev/null 2>&1
 T="$("$BIN" --space v11 tabs 2>/dev/null)"
 has "tabs 非 --json 输出含标签页标题/URL" "$T" "TabsFix"
+
+# ---- 4) Wave 2 契约回归：--help-json / 分组命令 / flow run - / stale_ref / slim MCP ----
+HJ="$("$BIN" --help-json 2>/dev/null)"
+eq "--help-json ok" "$(printf '%s' "$HJ" | jget "d['ok']")" "True"
+eq "--help-json root name" "$(printf '%s' "$HJ" | jget "d['command']['name']")" "reticle"
+eq "--help-json 含分组 observe & assert" "$(printf '%s' "$HJ" | jget "1 if {'observe','assert'}.issubset({c['name'] for c in d['command']['subcommands']}) else 0")" "1"
+eq "--help-json 隐藏旧别名 spaces/network/assert-text/script/profile" "$(printf '%s' "$HJ" | jget "1 if {'spaces','network','assert-text','script','profile'}.isdisjoint({c['name'] for c in d['command']['subcommands']}) else 0")" "1"
+SHJ="$("$BIN" snapshot --help-json 2>/dev/null)"
+eq "子命令 --help-json 返回 snapshot" "$(printf '%s' "$SHJ" | jget "d['command']['name']")" "snapshot"
+SHJ2="$("$BIN" --space v11 snapshot --help-json 2>/dev/null)"
+eq "带 --space 前缀的 --help-json 仍返回 snapshot" "$(printf '%s' "$SHJ2" | jget "d['command']['name']")" "snapshot"
+"$BIN" bogus-subcmd --help-json >/dev/null 2>&1; eq "未知子命令 --help-json → rc2" "$?" "2"
+
+# SSRF 防护：tab new 私网 URL 同样被 --block-private-network 拦截（退出码 5）
+"$BIN" --space v11 --block-private-network tab new "http://127.0.0.1:9/" >/dev/null 2>&1
+eq "tab new 私网 URL 被 --block-private-network 拦截 (rc5)" "$?" "5"
+
+# 分组命令：observe & assert
+OBS="$("$BIN" --space v11 --json observe network 2>/dev/null)"
+eq "observe network --json ok" "$(printf '%s' "$OBS" | jget "d['ok']")" "True"
+"$BIN" --space v11 assert text --text TF >/dev/null 2>&1; eq "assert text 分组命令 rc0" "$?" "0"
+"$BIN" --space v11 assert url --contains TabsFix >/dev/null 2>&1; eq "assert url 分组命令 rc0" "$?" "0"
+"$BIN" --space v11 assert selector h1 --state visible >/dev/null 2>&1; eq "assert selector 分组命令 rc0" "$?" "0"
+
+# flow run - 直接跑 stdin 裸 op 数组
+FR="$(printf '[{"op":"evaluate","expression":"6*7"}]' | "$BIN" --space v11 --json flow run - 2>/dev/null)"
+eq "flow run - 裸 op 数组 ok" "$(printf '%s' "$FR" | jget "d['ok']")" "True"
+eq "flow run - passed=1" "$(printf '%s' "$FR" | jget "d['passed']")" "1"
+
+# stale_ref 机器错误码
+REF="$("$BIN" --space v11 --json snapshot 2>/dev/null | jget "[n['ref'] for n in d['nodes'] if n.get('name')=='Go'][0]")"
+"$BIN" --space v11 open "data:text/html,<title>Page2</title><h1>P2</h1>" >/dev/null 2>&1
+STALE="$("$BIN" --space v11 --json click "$REF" 2>/dev/null)"; SRC=$?
+eq "stale ref 退出码 4" "$SRC" "4"
+eq "stale ref 机器码 code=stale_ref" "$(printf '%s' "$STALE" | jget "d.get('code')")" "stale_ref"
+
 "$BIN" --space v11 space close v11 >/dev/null 2>&1 || true
 
 echo ""

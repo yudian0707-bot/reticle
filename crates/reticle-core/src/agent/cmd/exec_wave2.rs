@@ -141,6 +141,18 @@ pub async fn precheck_ssrf(policy: &Policy, op: &Op) -> Result<()> {
             let target = crate::url::normalise(url);
             ssrf::check_url(&target).await?;
         }
+        Op::Tab {
+            action,
+            target,
+            url,
+        } if action.trim().eq_ignore_ascii_case("new") => {
+            if let Some(raw) = url.as_deref().or(target.as_deref()) {
+                let norm = crate::url::normalise(raw);
+                if norm != "about:blank" {
+                    ssrf::check_url(&norm).await?;
+                }
+            }
+        }
         Op::Fetch { url, .. } => {
             let t = url.trim();
             if t.starts_with("http://") || t.starts_with("https://") {

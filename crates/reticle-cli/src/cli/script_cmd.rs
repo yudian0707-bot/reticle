@@ -126,19 +126,18 @@ async fn run_op_inner(
         if is_obscura || matches!(op, agent::cmd::Op::Emulate(_)) {
             let _ = ensure_serve().await;
         }
-        match crate::remote::try_exec(
-            &ctx.space,
-            &ctx.policy.allow,
-            ctx.approve_flag(),
+        let env = crate::remote::ExecEnvelope {
+            space: &ctx.space,
+            allow: &ctx.policy.allow,
+            approve: ctx.approve_flag(),
             op,
             want_json,
-            ctx.policy.observe,
-            &ctx.launch,
-            ctx.policy.block_trackers,
-            ctx.policy.block_private_network,
-        )
-        .await
-        {
+            observe: ctx.policy.observe,
+            launch: &ctx.launch,
+            block_trackers: ctx.policy.block_trackers,
+            block_private_network: ctx.policy.block_private_network,
+        };
+        match crate::remote::try_exec(&env).await {
             Ok(Some(stdout)) => {
                 log_route(op, "server_hit", started);
                 let text = if want_json && annotate {

@@ -84,6 +84,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
         Command::Connect { .. }
             | Command::Space { .. }
             | Command::Spaces
+            | Command::Observe { .. }
             | Command::Doctor
             | Command::Serve { .. }
             | Command::Engine { .. }
@@ -153,18 +154,42 @@ pub async fn run(cli: Cli) -> Result<u8> {
             pin_tab,
             consent_timeout,
             on_timeout,
+            launch_profile,
+            port,
+            url,
         } => {
-            connect_cmd(
-                &ctx,
-                target,
-                user_data_dir,
-                pin_tab,
-                consent_timeout,
-                &on_timeout,
-                cdp_flag,
-                auto_connect_flag,
-            )
-            .await
+            if let Some(name) = launch_profile {
+                if target.is_some()
+                    || cdp_flag.is_some()
+                    || auto_connect_flag
+                    || user_data_dir.is_some()
+                    || pin_tab.is_some()
+                    || consent_timeout.is_some()
+                    || !on_timeout.eq_ignore_ascii_case("fail")
+                {
+                    return Err(AbError::BadArg(
+                        "--launch-profile 与 <target>/--cdp/--auto-connect/--user-data-dir/--pin-tab/--consent-timeout/--on-timeout 互斥"
+                            .to_string(),
+                    ));
+                }
+                profile_launch_cmd(&ctx, &name, port, url.as_deref()).await
+            } else if port.is_some() || url.is_some() {
+                Err(AbError::BadArg(
+                    "--port / --url 仅与 --launch-profile 配合使用".to_string(),
+                ))
+            } else {
+                connect_cmd(
+                    &ctx,
+                    target,
+                    user_data_dir,
+                    pin_tab,
+                    consent_timeout,
+                    &on_timeout,
+                    cdp_flag,
+                    auto_connect_flag,
+                )
+                .await
+            }
         }
         Command::Open { url } => open(&ctx, &url).await,
         Command::Title => title(&ctx).await,
@@ -238,6 +263,27 @@ pub async fn run(cli: Cli) -> Result<u8> {
         }
         Command::Space { action } => space_cmd(&ctx, action).await,
         Command::Spaces => space_list(&ctx).await,
+        Command::Observe { action } => match action {
+            ObserveAction::Network {
+                failed,
+                count,
+                clear,
+                limit,
+                id,
+            } => network_cmd(&ctx, failed, count, clear, limit, id),
+            ObserveAction::Console {
+                count,
+                clear,
+                limit,
+                level,
+            } => console_cmd(&ctx, count, clear, limit, level.as_deref()),
+            ObserveAction::Errors {
+                count,
+                clear,
+                limit,
+            } => errors_cmd(&ctx, count, clear, limit),
+            ObserveAction::Har { out, limit } => har_cmd(&ctx, &out, limit),
+        },
         Command::Network {
             failed,
             count,
@@ -391,6 +437,28 @@ pub async fn run(cli: Cli) -> Result<u8> {
             scale,
         } => pdf_cmd(&ctx, &out, landscape, no_background, scale).await,
         Command::Read { root, max_chars } => read_cmd(&ctx, root, max_chars).await,
+        Command::Assert { action } => match action {
+            AssertAction::Text {
+                target,
+                text,
+                mode,
+                negate,
+            } => {
+                let text = ctx.read_arg(&text)?;
+                assert_text_cmd(&ctx, target, text, &mode, negate).await
+            }
+            AssertAction::Url {
+                contains,
+                regex,
+                negate,
+            } => assert_url_cmd(&ctx, contains, regex, negate).await,
+            AssertAction::Selector {
+                target,
+                state,
+                count,
+                negate,
+            } => assert_selector_cmd(&ctx, target, &state, count, negate).await,
+        },
         Command::AssertText {
             target,
             text,

@@ -142,6 +142,15 @@ pub enum Command {
         /// 授权超时 / 被拒时怎么办：fail（默认，退出码 3）| fallback（降级为 reticle 托管的隔离内核）
         #[arg(long, value_name = "MODE", default_value = "fail")]
         on_timeout: String,
+        /// 启动（或复用）持久化 profile 真浏览器并接管（等价旧 `profile launch`）
+        #[arg(long = "launch-profile", value_name = "NAME")]
+        launch_profile: Option<String>,
+        /// 配合 --launch-profile 使用：固定调试端口（默认 9222）
+        #[arg(long)]
+        port: Option<u16>,
+        /// 配合 --launch-profile 使用：启动后打开的地址（默认 about:blank）
+        #[arg(long)]
+        url: Option<String>,
     },
     /// Space 生命周期（S3）：new / list / close
     Space {
@@ -149,8 +158,15 @@ pub enum Command {
         action: SpaceAction,
     },
     /// 列出所有 Space（等价 `space list`）
+    #[command(hide = true)]
     Spaces,
-    /// 看这个 Space 最近抓到的网络请求（observe v2）
+    /// 观测事件：network / console / errors / har
+    Observe {
+        #[command(subcommand)]
+        action: ObserveAction,
+    },
+    /// 看这个 Space 最近抓到的网络请求（observe v2；等价 `observe network`）
+    #[command(hide = true)]
     Network {
         /// 只看失败（4xx/5xx / 连接失败）
         #[arg(long)]
@@ -168,7 +184,8 @@ pub enum Command {
         #[arg(long)]
         id: Option<u64>,
     },
-    /// 看这个 Space 最近的控制台输出
+    /// 看这个 Space 最近的控制台输出（等价 `observe console`）
+    #[command(hide = true)]
     Console {
         /// 只打印条数
         #[arg(long)]
@@ -183,7 +200,8 @@ pub enum Command {
         #[arg(long)]
         level: Option<String>,
     },
-    /// 看这个 Space 最近的页面异常
+    /// 看这个 Space 最近的页面异常（等价 `observe errors`）
+    #[command(hide = true)]
     Errors {
         /// 只打印条数
         #[arg(long)]
@@ -200,7 +218,8 @@ pub enum Command {
         #[command(subcommand)]
         action: WebmcpAction,
     },
-    /// 把 network 事件导成 HAR（可被 Chrome DevTools 导入）
+    /// 把 network 事件导成 HAR（等价 `observe har`）
+    #[command(hide = true)]
     Har {
         #[arg(short = 'o', long)]
         out: std::path::PathBuf,
@@ -226,7 +245,8 @@ pub enum Command {
         #[arg(long, default_value_t = 10_000)]
         timeout_ms: u64,
     },
-    /// 列出当前 Space 的标签页（S4）
+    /// 列出当前 Space 的标签页（S4；等价 `tab list`）
+    #[command(hide = true)]
     Tabs,
     /// 多标签页：list / new [url] / switch <序号|targetId|url片段> / close [targetId]
     Tab {
@@ -364,7 +384,13 @@ pub enum Command {
         #[arg(long)]
         max_chars: Option<u32>,
     },
-    /// 断言：文本包含/等于
+    /// 断言：text / url / selector
+    Assert {
+        #[command(subcommand)]
+        action: AssertAction,
+    },
+    /// 断言：文本包含/等于（等价 `assert text`）
+    #[command(hide = true)]
     AssertText {
         /// 目标元素（ref 或定位符；省略=整页 body 文本）
         #[arg(long)]
@@ -379,7 +405,8 @@ pub enum Command {
         #[arg(long)]
         negate: bool,
     },
-    /// 断言：当前 URL 包含子串或匹配正则
+    /// 断言：当前 URL 包含子串或匹配正则（等价 `assert url`）
+    #[command(hide = true)]
     AssertUrl {
         /// 期望包含的子串
         #[arg(long)]
@@ -391,7 +418,8 @@ pub enum Command {
         #[arg(long)]
         negate: bool,
     },
-    /// 断言：选择器 exists / visible / count
+    /// 断言：选择器 exists / visible / count（等价 `assert selector`）
+    #[command(hide = true)]
     AssertSelector {
         /// 目标（ref 或定位符）
         target: String,
@@ -405,15 +433,16 @@ pub enum Command {
         #[arg(long)]
         negate: bool,
     },
-    /// 多步批量执行：读 JSON 数组里的多条 op，按顺序在同一个 Space 上跑
+    /// 多步批量执行（等价 `flow run -`）
+    #[command(hide = true)]
     Script {
         /// op 数组的 JSON 文件（缺省从 stdin 读）
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
     },
-    /// MCP server（stdio JSON-RPC，S4）
+    /// MCP server（stdio / Streamable HTTP JSON-RPC）
     Mcp {
-        /// 只列出工具定义（默认 26 个；--tools core 时 20 个）
+        /// 只列出工具定义（默认 slim 12 个；minimal 3 / core 20 / full 26）
         #[arg(long)]
         list: bool,
         /// 校验全部工具 schema（结构校验；完整 Draft 2020-12 在 cargo test）
@@ -428,10 +457,10 @@ pub enum Command {
         /// HTTP Bearer token（缺失/错误返回 401）
         #[arg(long)]
         token: Option<String>,
-        /// 工具档位：core（经典 20）| full（默认 26：+ tab/observe_query/webmcp/highlight/read/emulate）
-        #[arg(long, default_value = "full")]
+        /// 工具档位：minimal(3) | slim(默认 12) | core(20) | full(26)
+        #[arg(long, default_value = "slim")]
         tools: String,
-        /// 额外注册 connect 工具（接管已在运行的浏览器；第 27 个）
+        /// 额外注册 connect 工具（接管已在运行的浏览器）
         #[arg(long)]
         allow_attach: bool,
     },
@@ -444,12 +473,13 @@ pub enum Command {
         #[arg(long, hide = true)]
         no_window: bool,
     },
-    /// 轻录放：validate / run 流程文件
+    /// 轻录放与批量回放：validate / inspect / run（支持 `-` 读 stdin 裸 op 数组）
     Flow {
         #[command(subcommand)]
         action: FlowAction,
     },
-    /// 持久化 profile：launch <name> [--port 9222] [--url <url>]
+    /// 持久化 profile（等价 `connect --launch-profile`）
+    #[command(hide = true)]
     Profile {
         #[command(subcommand)]
         action: ProfileAction,

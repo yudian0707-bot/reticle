@@ -95,7 +95,7 @@ class Mcp:
         env = dict(os.environ)
         env["RETICLE_HOME"] = os.path.join(WORK, "home")
         self.proc = subprocess.Popen(
-            [BIN, "mcp", "--space", space],
+            [BIN, "mcp", "--space", space, "--tools", "full"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", bufsize=1, env=env,
         )

@@ -71,9 +71,9 @@ pub(crate) async fn exec_assert(session: &mut Session, space: &str, op: Op) -> R
                 ));
             }
             let url = action::current_url(&session.client).await?;
-            let matched = if let Some(pattern) = regex.as_deref() {
+            let matched = if let Some(pattern) = regex.as_deref().filter(|s| !s.is_empty()) {
                 action::url_regex_matches(&session.client, pattern).await?
-            } else if let Some(needle) = contains.as_deref() {
+            } else if let Some(needle) = contains.as_deref().filter(|s| !s.is_empty()) {
                 url.contains(needle)
             } else {
                 return Err(AbError::BadArg(

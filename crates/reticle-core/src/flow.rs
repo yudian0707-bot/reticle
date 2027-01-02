@@ -22,14 +22,33 @@ use crate::error::{AbError, Result};
 /// 流程文件格式版本。
 pub const FORMAT_VERSION: u64 = 1;
 
-/// 读流程文件。
+/// 读流程文件（`"-"` 从 stdin 读；同时兼容标准 flow 对象与裸 op JSON 数组）。
 pub fn load(path: &Path) -> Result<Value> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| AbError::BadArg(format!("读不了流程文件 {}: {e}", path.display())))?;
-    let value: Value = serde_json::from_str(&text)
+    let text = if path == Path::new("-") {
+        std::io::read_to_string(std::io::stdin())
+            .map_err(|e| AbError::BadArg(format!("读 stdin 流程失败: {e}")))?
+    } else {
+        std::fs::read_to_string(path)
+            .map_err(|e| AbError::BadArg(format!("读不了流程文件 {}: {e}", path.display())))?
+    };
+    load_from_str(&text)
+}
+
+/// 从 JSON 字符串解析流程：支持标准 `{"version":1,"steps":[...]}` 或裸 op 数组 `[...]`。
+pub fn load_from_str(text: &str) -> Result<Value> {
+    let trimmed = text.trim_start_matches('\u{feff}').trim();
+    let value: Value = serde_json::from_str(trimmed)
         .map_err(|e| AbError::BadArg(format!("流程文件不是合法 JSON: {e}")))?;
-    validate(&value)?;
-    Ok(value)
+    let flow = match value {
+        Value::Array(steps) => json!({
+            "version": FORMAT_VERSION,
+            "created_ms": crate::paths::now_ms(),
+            "steps": steps,
+        }),
+        other => other,
+    };
+    validate(&flow)?;
+    Ok(flow)
 }
 
 /// 校验结构（version/steps）。
@@ -61,20 +80,46 @@ pub fn new_flow() -> Value {
     })
 }
 
-/// 追加一步（load-modify-save；文件不存在就新建）。
-pub fn append_step(path: &Path, step: Value) -> Result<()> {
+fn lock_path_for(path: &Path) -> Result<std::path::PathBuf> {
+    if path == Path::new("-") {
+        return Err(AbError::BadArg(
+            "--record 目标不能是 '-'（不支持向 stdin 录制）".to_string(),
+        ));
+    }
+    let fname = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "flow.json".to_string());
+    Ok(path.with_file_name(format!("{fname}.lock")))
+}
+
+fn append_step_locked(path: &Path, step: Value) -> Result<()> {
     let mut flow = if path.is_file() {
-        load(path)?
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| AbError::BadArg(format!("读不了流程文件 {}: {e}", path.display())))?;
+        load_from_str(&text)?
     } else {
         new_flow()
     };
     if let Some(steps) = flow.get_mut("steps").and_then(Value::as_array_mut) {
         steps.push(step);
     }
-    let text = serde_json::to_string_pretty(&flow)?
-        + "
-";
+    let text = serde_json::to_string_pretty(&flow)? + "\n";
     atomic_write(path, &text)
+}
+
+/// 追加一步（跨进程加锁后 load-modify-save；同步路径用）。
+pub fn append_step(path: &Path, step: Value) -> Result<()> {
+    let lock_path = lock_path_for(path)?;
+    let _guard = crate::lock::SpaceLock::acquire_at(lock_path, "flow-record")?;
+    append_step_locked(path, step)
+}
+
+/// 追加一步（异步拿锁版，避免在 tokio worker 上阻塞 sleep）。
+pub async fn append_step_async(path: &Path, step: Value) -> Result<()> {
+    let lock_path = lock_path_for(path)?;
+    let _guard = crate::lock::SpaceLock::acquire_at_async(lock_path, "flow-record").await?;
+    append_step_locked(path, step)
 }
 
 /// 原子替换：先写同目录 `*.tmp.<pid>`，再 rename 覆盖（Windows 目标存在时先删旧再换）。
@@ -222,275 +267,176 @@ pub fn render(value: &Value, vars: &std::collections::BTreeMap<String, String>) 
     }
 }
 
-/// 从 step 构造 `Op`：`target` 为空时用 `targets[0]`；给 `override_target` 时用它（降级重试）。
+/// 从 step 构造 `Op`（统一走 `Op` serde，消除手写字段映射漂移）：
+/// `override_target` 优先，其次 `step.target`，再次 `step.targets[0]`。
 pub fn op_from_step(step: &Value, override_target: Option<&str>) -> Result<crate::agent::cmd::Op> {
-    use crate::agent::cmd::{AssertMode, EmulateArgs, Op, SelectorState};
-    let op = step.get("op").and_then(Value::as_str).unwrap_or("");
-    let target = override_target
-        .map(str::to_string)
-        .or_else(|| {
-            step.get("target")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-        .or_else(|| {
-            step.get("targets")
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-    let need_target =
-        |t: Option<String>| t.ok_or_else(|| AbError::BadArg(format!("步骤 `{op}` 缺少 target(s)")));
-    let diff = step.get("diff").and_then(Value::as_bool).unwrap_or(false);
-    let value = match op {
-        "open" => Op::Open {
-            url: step
-                .get("url")
-                .and_then(Value::as_str)
-                .ok_or_else(|| AbError::BadArg("步骤 `open` 缺少 url".to_string()))?
-                .to_string(),
-            block_trackers: step
-                .get("block_trackers")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        },
-        "back" => Op::Back,
-        "forward" => Op::Forward,
-        "reload" => Op::Reload,
-        "pdf" => Op::Pdf {
-            out: step
-                .get("out")
-                .and_then(Value::as_str)
-                .ok_or_else(|| AbError::BadArg("步骤 `pdf` 缺少 out".to_string()))?
-                .to_string(),
-            landscape: step
-                .get("landscape")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            no_background: step
-                .get("no_background")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            scale: step.get("scale").and_then(Value::as_f64),
-        },
-        "read" => Op::Read {
-            root: step.get("root").and_then(Value::as_str).map(str::to_string),
-            max_chars: step
-                .get("max_chars")
-                .and_then(Value::as_u64)
-                .map(|v| v as u32),
-        },
-        "click" => Op::Click {
-            target: need_target(target)?,
-            diff,
-            delta: false,
-        },
-        "dblclick" => Op::DblClick {
-            target: need_target(target)?,
-            diff,
-            delta: false,
-        },
-        "hover" => Op::Hover {
-            target: need_target(target)?,
-            diff,
-        },
-        "type" => Op::Type {
-            target: need_target(target)?,
-            text: step
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            diff,
-            delta: false,
-        },
-        "press" => Op::Press {
-            key: step
-                .get("key")
-                .and_then(Value::as_str)
-                .ok_or_else(|| AbError::BadArg("步骤 `press` 缺少 key".to_string()))?
-                .to_string(),
-            diff,
-            delta: false,
-        },
-        "scroll" => Op::Scroll {
-            direction: step
-                .get("direction")
-                .and_then(Value::as_str)
-                .unwrap_or("down")
-                .to_string(),
-            diff,
-        },
-        "select" => Op::Select {
-            target: need_target(target)?,
-            value: step
-                .get("value")
-                .and_then(Value::as_str)
-                .ok_or_else(|| AbError::BadArg("步骤 `select` 缺少 value".to_string()))?
-                .to_string(),
-            diff,
-            delta: false,
-        },
-        "wait_for" => Op::WaitFor {
-            selector: step
-                .get("selector")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            text: step.get("text").and_then(Value::as_str).map(str::to_string),
-            fn_expr: step.get("fn").and_then(Value::as_str).map(str::to_string),
-            url: step.get("url").and_then(Value::as_str).map(str::to_string),
-            timeout_ms: step
-                .get("timeout_ms")
-                .and_then(Value::as_u64)
-                .unwrap_or(10_000),
-        },
-        "upload" => Op::Upload {
-            target: need_target(target)?,
-            files: step
-                .get("files")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            diff,
-        },
-        "emulate" => Op::Emulate(EmulateArgs {
-            device: step
-                .get("device")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            viewport: step
-                .get("viewport")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            dpr: step.get("dpr").and_then(Value::as_f64),
-            color_scheme: step
-                .get("color_scheme")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            reduced_motion: step
-                .get("reduced_motion")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            ua: step.get("ua").and_then(Value::as_str).map(str::to_string),
-            touch: step.get("touch").and_then(Value::as_bool).unwrap_or(false),
-            reset: step.get("reset").and_then(Value::as_bool).unwrap_or(false),
-        }),
-        "links" => Op::Links {
-            root: step.get("root").and_then(Value::as_str).map(str::to_string),
-            same_origin: step
-                .get("same_origin")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            limit: step.get("limit").and_then(Value::as_u64).map(|v| v as u32),
-        },
-        "evaluate" => Op::Evaluate {
-            expression: step
-                .get("expression")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-        },
-        "screenshot" => Op::Screenshot {
-            out: step.get("out").and_then(Value::as_str).map(str::to_string),
-            annotate: step
-                .get("annotate")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            target: step
-                .get("target")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        },
-        "tab" => Op::Tab {
-            action: step
-                .get("action")
-                .and_then(Value::as_str)
-                .unwrap_or("list")
-                .to_string(),
-            target: step
-                .get("target")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            url: step.get("url").and_then(Value::as_str).map(str::to_string),
-        },
-        "assert-text" => {
-            let text = step
-                .get("text")
-                .and_then(Value::as_str)
-                .filter(|t| !t.is_empty())
-                .ok_or_else(|| AbError::BadArg("步骤 `assert-text` 缺少非空 text".to_string()))?
-                .to_string();
-            let mode_raw = step
-                .get("mode")
-                .and_then(Value::as_str)
-                .unwrap_or("contains");
-            let mode = match mode_raw {
-                "contains" => AssertMode::Contains,
-                "exact" => AssertMode::Exact,
-                other => {
-                    return Err(AbError::BadArg(format!(
-                        "步骤 `assert-text` mode 只支持 contains|exact，收到: {other}"
-                    )))
-                }
-            };
-            Op::AssertText {
-                target: target.clone(),
-                text,
-                mode,
-                negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
-            }
-        }
-        "assert-url" => {
-            let contains = step
-                .get("contains")
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string);
-            let regex = step
-                .get("regex")
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string);
-            if contains.is_none() && regex.is_none() {
-                return Err(AbError::BadArg(
-                    "步骤 `assert-url` 需要非空的 contains 或 regex".to_string(),
-                ));
-            }
-            Op::AssertUrl {
-                contains,
-                regex,
-                negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
-            }
-        }
-        "assert-selector" => {
-            let state_raw = step
-                .get("state")
-                .and_then(Value::as_str)
-                .unwrap_or("exists");
-            let state = match state_raw {
-                "exists" => SelectorState::Exists,
-                "visible" => SelectorState::Visible,
-                "count" => SelectorState::Count,
-                other => {
-                    return Err(AbError::BadArg(format!(
-                        "步骤 `assert-selector` state 只支持 exists|visible|count，收到: {other}"
-                    )))
-                }
-            };
-            Op::AssertSelector {
-                target: need_target(target)?,
-                state,
-                count: step.get("count").and_then(Value::as_u64),
-                negate: step.get("negate").and_then(Value::as_bool).unwrap_or(false),
-            }
-        }
-        other => return Err(AbError::BadArg(format!("流程里不支持的步骤 op: {other}"))),
+    use crate::agent::cmd::Op;
+    let mut obj = step
+        .as_object()
+        .cloned()
+        .ok_or_else(|| AbError::BadArg("流程步骤必须是 JSON 对象".to_string()))?;
+    let raw_op = obj
+        .get("op")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AbError::BadArg("流程步骤缺少 op".to_string()))?
+        .to_string();
+    let op_name = match raw_op.as_str() {
+        "wait_for" => "wait-for",
+        "cdp_raw" => "cdp-raw",
+        other => other,
     };
-    Ok(value)
+    obj.insert("op".to_string(), Value::String(op_name.to_string()));
+
+    let fallback_target = obj
+        .get("targets")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    obj.remove("targets");
+
+    if let Some(t) = override_target {
+        obj.insert("target".to_string(), Value::String(t.to_string()));
+    } else if obj.get("target").and_then(Value::as_str).is_none() {
+        if let Some(t) = fallback_target {
+            obj.insert("target".to_string(), Value::String(t));
+        }
+    }
+
+    // 去掉 null 键让 `#[serde(default)]` 生效（保留 cdp-raw 的 params 原样）。
+    obj.retain(|k, v| !v.is_null() || (op_name == "cdp-raw" && k == "params"));
+
+    // 兼容老 flow 里 type 省略 text 的清空写法。
+    if op_name == "type" && !obj.contains_key("text") {
+        obj.insert("text".to_string(), Value::String(String::new()));
+    }
+
+    // 断言步骤的必填语义校验（保留 validate 阶段明确退出码 2）。
+    if op_name == "assert-text" {
+        let ok = obj
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|t| !t.is_empty());
+        if !ok {
+            return Err(AbError::BadArg(
+                "步骤 `assert-text` 缺少非空 text".to_string(),
+            ));
+        }
+    } else if op_name == "assert-url" {
+        // 剥掉空串，避免 `{"contains":"example.com","regex":""}` 触发 `new RegExp("")` 永真。
+        if obj.get("contains").and_then(Value::as_str) == Some("") {
+            obj.remove("contains");
+        }
+        if obj.get("regex").and_then(Value::as_str) == Some("") {
+            obj.remove("regex");
+        }
+        let has_c = obj
+            .get("contains")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+        let has_r = obj
+            .get("regex")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+        if !has_c && !has_r {
+            return Err(AbError::BadArg(
+                "步骤 `assert-url` 需要非空的 contains 或 regex".to_string(),
+            ));
+        }
+    }
+
+    serde_json::from_value::<Op>(Value::Object(obj))
+        .map_err(|e| AbError::BadArg(format!("流程步骤 `{raw_op}` 解析失败: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::cmd::{AssertMode, Op, SelectorState};
+
+    #[test]
+    fn load_from_str_accepts_flow_and_raw_op_array() {
+        let flow = load_from_str(r#"[{"op":"open","url":"https://example.com"},{"op":"back"}]"#)
+            .expect("raw array should wrap into flow");
+        assert_eq!(flow["version"], json!(FORMAT_VERSION));
+        assert_eq!(flow["steps"].as_array().unwrap().len(), 2);
+
+        let wrapped = load_from_str(r#"{"version":1,"steps":[{"op":"reload"}]}"#)
+            .expect("standard flow should validate");
+        assert_eq!(wrapped["steps"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn op_from_step_normalizes_aliases_targets_and_validates_asserts() {
+        let op = op_from_step(
+            &json!({"op":"click","targets":["#save","text=Save"],"diff":null}),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(op, Op::Click { ref target, diff: false, .. } if target == "#save"));
+
+        let ov = op_from_step(&json!({"op":"click","targets":["#a","#b"]}), Some("#b")).unwrap();
+        assert!(matches!(ov, Op::Click { ref target, .. } if target == "#b"));
+
+        let wf = op_from_step(&json!({"op":"wait_for","fn":"1===1"}), None).unwrap();
+        assert!(matches!(
+            wf,
+            Op::WaitFor {
+                ref fn_expr,
+                timeout_ms: 10_000,
+                ..
+            } if fn_expr.as_deref() == Some("1===1")
+        ));
+
+        let at = op_from_step(
+            &json!({"op":"assert-text","text":"Hi","mode":"exact"}),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            at,
+            Op::AssertText {
+                mode: AssertMode::Exact,
+                ..
+            }
+        ));
+        let asel = op_from_step(
+            &json!({"op":"assert-selector","targets":["#x"],"state":"visible"}),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            asel,
+            Op::AssertSelector {
+                ref target,
+                state: SelectorState::Visible,
+                ..
+            } if target == "#x"
+        ));
+
+        assert!(op_from_step(&json!({"op":"assert-text","text":""}), None).is_err());
+        assert!(
+            op_from_step(&json!({"op":"assert-text","text":"x","mode":"fuzzy"}), None).is_err()
+        );
+        assert!(op_from_step(&json!({"op":"assert-url"}), None).is_err());
+        let au = op_from_step(
+            &json!({"op":"assert-url","contains":"example.com","regex":""}),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            au,
+            Op::AssertUrl {
+                contains: Some(ref c),
+                regex: None,
+                ..
+            } if c == "example.com"
+        ));
+        assert!(op_from_step(
+            &json!({"op":"assert-selector","target":"#a","state":"bogus"}),
+            None
+        )
+        .is_err());
+        assert!(op_from_step(&json!({"op":"bogus-op"}), None).is_err());
+    }
 }

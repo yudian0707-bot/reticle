@@ -64,7 +64,7 @@ fn structural_errors(tool: &Value) -> Vec<String> {
     errs
 }
 
-/// `mcp --validate`：结构校验每个工具的 inputSchema（无 jsonschema 依赖），并核对名字清单。
+/// `mcp --validate`：结构校验每个工具的 inputSchema（无 jsonschema 依赖），并核对 4 档位清单。
 pub fn validate_tools() -> Result<u8> {
     let mut failures = 0usize;
     let extra_fixtures = if crate::mcp_mrtr::fixtures_enabled() {
@@ -72,8 +72,17 @@ pub fn validate_tools() -> Result<u8> {
     } else {
         0
     };
-    // 三档：core 20 / full 26 / full + --allow-attach 27（开启 conformance 夹具时 +fixture 数）。
     let tiers = [
+        (
+            ToolsTier::Minimal,
+            false,
+            MINIMAL_TOOL_NAMES.len() + extra_fixtures,
+        ),
+        (
+            ToolsTier::Slim,
+            false,
+            SLIM_TOOL_NAMES.len() + extra_fixtures,
+        ),
         (ToolsTier::Core, false, TOOL_NAMES.len() + extra_fixtures),
         (
             ToolsTier::Full,
@@ -106,18 +115,29 @@ pub fn validate_tools() -> Result<u8> {
             );
         }
     }
-    let tools = tools(&McpOptions {
+    let mut all_tools = tools(&McpOptions {
         tools: ToolsTier::Full,
         allow_attach: true,
     });
+    // 追加 minimal 档独有的 `run` 工具，确保全部 28 个工具都经过结构校验。
+    for t in tools(&McpOptions {
+        tools: ToolsTier::Minimal,
+        allow_attach: false,
+    }) {
+        if let Some(n) = t["name"].as_str() {
+            if !all_tools.iter().any(|x| x["name"] == n) {
+                all_tools.push(t);
+            }
+        }
+    }
     let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for expected in TOOL_NAMES {
-        if !tools.iter().any(|t| t["name"] == expected) {
+        if !all_tools.iter().any(|t| t["name"] == expected) {
             eprintln!("缺少工具: {expected}");
             failures += 1;
         }
     }
-    for tool in &tools {
+    for tool in &all_tools {
         let name = tool["name"].as_str().unwrap_or("?");
         if !seen.insert(name) {
             failures += 1;
@@ -135,8 +155,8 @@ pub fn validate_tools() -> Result<u8> {
     if failures == 0 {
         println!(
             "结果: {}/{} 工具 schema 通过结构校验",
-            tools.len(),
-            tools.len()
+            all_tools.len(),
+            all_tools.len()
         );
         Ok(0)
     } else {
@@ -153,6 +173,8 @@ mod jsonschema_tests {
     #[test]
     fn all_tools_compile_as_draft_2020_12_in_every_tier() {
         let cases = [
+            (ToolsTier::Minimal, false),
+            (ToolsTier::Slim, false),
             (ToolsTier::Core, false),
             (ToolsTier::Full, false),
             (ToolsTier::Full, true),

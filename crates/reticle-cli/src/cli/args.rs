@@ -41,17 +41,26 @@ pub struct Cli {
     #[arg(long, global = true, help_heading = "全局参数")]
     pub json: bool,
 
+    /// 输出机器可读 CLI 结构 JSON（可附在任意子命令后）
+    #[arg(long = "help-json", global = true, help_heading = "全局参数")]
+    pub help_json: bool,
+
     /// 从 UTF-8 文件读取定位符（去 BOM 与末尾单换行；MSYS/PowerShell 中文参数免疫）
     #[arg(
         long = "target-file",
         global = true,
         value_name = "PATH",
-        help_heading = "全局参数"
+        help_heading = "高级/内核参数"
     )]
     pub target_file: Option<PathBuf>,
 
     /// 显式指定内核可执行文件（默认优先 Chrome，回退 Edge）
-    #[arg(long, global = true, value_name = "PATH", help_heading = "全局参数")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help_heading = "高级/内核参数"
+    )]
     pub chrome: Option<PathBuf>,
 
     /// 追加给内核的参数（可重复；例如 --chrome-arg=--enable-features=WebMCP）
@@ -59,7 +68,7 @@ pub struct Cli {
         long = "chrome-arg",
         global = true,
         value_name = "ARG",
-        help_heading = "全局参数"
+        help_heading = "高级/内核参数"
     )]
     pub chrome_args: Vec<String>,
 
@@ -77,16 +86,21 @@ pub struct Cli {
         long = "allow-domain",
         global = true,
         value_name = "HOST",
-        help_heading = "全局参数"
+        help_heading = "高级/内核参数"
     )]
     pub allow_domain: Vec<String>,
 
     /// allowlist 文件（每行一个域名，`#` 开头为注释）
-    #[arg(long, global = true, value_name = "PATH", help_heading = "全局参数")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        help_heading = "高级/内核参数"
+    )]
     pub allowlist: Option<PathBuf>,
 
     /// 跳过常驻 serve，强制走直连（排查用）
-    #[arg(long, global = true, help_heading = "全局参数")]
+    #[arg(long, global = true, help_heading = "高级/内核参数")]
     pub direct: bool,
 
     /// 让该 Space 接管已在运行的浏览器（等价于先执行 `connect <target>`；Space 已 attach 时直接复用）
@@ -94,12 +108,12 @@ pub struct Cli {
         long,
         global = true,
         value_name = "PORT|URL|WS",
-        help_heading = "全局参数"
+        help_heading = "高级/内核参数"
     )]
     pub cdp: Option<String>,
 
     /// 自动发现本机 Chrome/Edge 并接管（等价 `connect --auto-connect`；仅当 Space 尚未 attach 时执行）
-    #[arg(long = "auto-connect", global = true, help_heading = "全局参数")]
+    #[arg(long = "auto-connect", global = true, help_heading = "高级/内核参数")]
     pub auto_connect: bool,
 
     /// 动作后附带页面观测：网络失败 / console / 页面异常（折进 --json 的 observe 字段）
