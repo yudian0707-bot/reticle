@@ -68,10 +68,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | File | What it is |
 |------|------------|
-| `reticle-setup-0.11.0.exe` | **Lite installer** (~6 MB, −98%) — ships `reticle.exe` + `reticle-gui.exe` (0 SQLite); drives system Chrome / Edge right away, per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, clean uninstall. Need a managed browser? Run `reticle engine install chromium` or `obscura` |
-| `reticle-win-x64.zip` | **Lite portable zip** (~6 MB, −98.6%) — unzip and run either binary; no 400 MB bundled kernel |
-| `reticle-install.ps1` | **One-command installer** (~13 KB) — the script behind the one-liner above (TLS + SHA256SUMS verify + atomic replace) |
-| `reticle.exe` · `reticle-gui.exe` | Standalone CLI (~8 MB, −66%) / GUI (~6.7 MB, −56%) binaries (same bytes as inside the packages) |
+| `reticle-setup-0.11.0.exe` | **Lite installer** (~6.0 MB, −98.1%) — ships `reticle.exe` + `reticle-gui.exe` (0 SQLite); drives system Chrome / Edge right away, per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, clean uninstall. Need a managed browser? Run `reticle engine install chromium` or `obscura` |
+| `reticle-win-x64.zip` | **Lite portable zip** (~6.4 MB, −98.5%) — unzip and run either binary; no 400 MB bundled kernel |
+| `reticle-install.ps1` | **One-command installer** (12.6 KB) — the script behind the one-liner above (TLS + SHA256SUMS verify + atomic replace) |
+| `reticle.exe` · `reticle-gui.exe` | Standalone CLI (8.6 MB, −63.7%) / GUI (6.7 MB, −55.6%) binaries (same bytes as inside the packages) |
 | `reticle-codesign.cer` | Self-signed code-signing public certificate (`CN=reticle (self-signed)`) |
 | `SHA256SUMS.txt` | SHA-256 for the six files above (`sha256sum -c SHA256SUMS.txt` → 6/6 OK) |
 
@@ -126,7 +126,7 @@ Full contract: [`docs/protocol.md`](docs/protocol.md).
 
 ## What's new in 0.11.0 — Razor & Craft
 
-- **Lite-First packaging & slim binaries (Wave 1):** `reticle.exe` slimmed **−66%** (~25 MB → ~8 MB, `reqwest` replaced by zero-dep `http_local.rs`, thin LTO + strip); `reticle-gui.exe` slimmed **−56%** (~16 MB → ~6.7 MB, zero SQLite via `default-features=false`); Lite installer & portable zip drop **−98%** (~329–445 MB → ~6 MB); on-demand `reticle engine install chromium | obscura`; legacy SSRF-bypass API routes removed; GUI consolidated to a single Tokio runtime.
+- **Lite-First packaging & slim binaries (Wave 1):** `reticle.exe` slimmed **−63.7%** (24.9 MB → 8.6 MB, `reqwest` replaced by zero-dep `http_local.rs`, thin LTO + strip); `reticle-gui.exe` slimmed **−55.6%** (15.9 MB → 6.7 MB, zero SQLite via `default-features=false`); Lite installer & portable zip drop **−98.1% / −98.5%** (329–445 MB → 6.0–6.4 MB); on-demand `reticle engine install chromium | obscura`; legacy SSRF-bypass API routes removed; GUI consolidated to a single Tokio runtime.
 - **4-Tier Slim MCP & CLI consolidation (Wave 2):** Default MCP tier is now **`slim` (12 tools, ~7.1k chars, −65% token tax)** with `click(action=click|dblclick|hover)`, plus **`minimal` (3 tools, ~2.0k chars, −90%)**, `core` (20), and `full` (26). Unified `Op` serde across CLI/MCP/Flow/HTTP; `flow run -` accepts stdin bare op arrays; `"code": "stale_ref"` across all 3 surfaces; `observe` & `assert` groups + `--help-json`; 100% of `.rs` files across `crates/` strictly ≤ 600 lines.
 - **Cross-platform (Windows / macOS / Linux) & 6 peer-inspired primitives (Wave 3):**
   - **Cross-OS core & 3-OS CI** (`windows-latest`, `ubuntu-latest`, `macos-latest`): `platform.rs` data roots, Unix `process_group(0)` + process-group tree kill, macOS `.app` bundle support in `engine install chromium`.

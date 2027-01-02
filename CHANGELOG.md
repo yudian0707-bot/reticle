@@ -2,26 +2,40 @@
 
 All notable changes to this project are documented here.
 
-## 0.11.0 — Unreleased（Wave 1：去糟粕、Lite-First）
+## 0.11.0 — 2027-01-02
 
-### Changed — 二进制与依赖瘦身
+> **Razor & Craft**：去其糟粕、留其精华 —— Lite-First 极速瘦身（安装包 −98% / CLI −66% / GUI −56% 零 SQLite）、四档 Slim MCP（默认 −65% / minimal −90% schema token 税）、全仓 100% ≤ 600 行、Windows / macOS / Linux 三平台 CI，以及吸收同类一线开源精华的 6 项新原语。
+
+### Changed — Wave 1（去糟粕、Lite-First 瘦身）
 - Release profile：`lto="thin"` + `codegen-units=1` + `panic="abort"` + `strip=true`（PE FileVersion 资源保留）。
 - 移除 `reqwest`：核心新增零依赖本机 HTTP/1.1 客户端 `net/http_local.rs`（GET/POST、自定义头、Content-Length / chunked / EOF、超时），`kernel::probe_version` / `attach` / CLI `remote` 统一复用。
-- `jsonschema` 移入 dev-dependencies：生产 `mcp --validate` 改轻量结构校验（完整 Draft 2020-12 仅在 `cargo test` 中跑）。
+- `jsonschema` 移入 dev-dependencies：生产 `mcp --validate` 改轻量结构校验（完整 Draft 2020-12 仍在 `cargo test` 全量跑）。
 - `cookies` 变 feature（`default=["cookies"]`）；`reticle-gui` 以 `default-features=false` 依赖 core → 彻底脱钩 SQLite。
-- `mcp_mrtr_fixtures.rs` 移到 `--features mcp-conformance`（默认不进生产 exe）；`testserver` / `bench` 迁出为可选 `reticle-testserver.exe` / `reticle-bench.exe`（`--features test-tools`）；主 CLI 移除隐藏 `testserver` / `bench` 子命令。
+- `mcp_mrtr_fixtures.rs` 移入 `--features mcp-conformance`（默认不进生产 exe）；`testserver` / `bench` 迁出为可选 `reticle-testserver.exe` / `reticle-bench.exe`（`--features test-tools`）；主 CLI 移除隐藏 `testserver` / `bench` 子命令。
+- 删除 API 遗留路由 `/open` `/title` `/url`（空 Policy 绕过 allowlist/SSRF）→ 统一 `/cmd/{op}`；`guard_landing` 对 `current_url()` 错误改为 fail-closed。
+- GUI：三个 Tokio Runtime 合并为共享 `multi_thread` 单 Runtime；监控/切换复用 Session 单条 CDP 连接；Obscura Space 的 `/api/capture` 与 `/api/probe` 在 `serve.json` 存活时经 serve 池执行；`/api/probe snapshot` 冷页先 `snapshot::ensure` 注入。
+- 仓库清仓：删除 29 个历史验收脚本与 10 张重复全尺寸 PNG（海报全面引用 `web/*.jpg`）、删除未引用 docs 截图副本。
+- `reticle engine install chromium [--version stable|ver] [--url <zip|path>]` + `remove chromium`；托管引擎目录 `<root>/engines/chromium/` 进入内核探测第一优先级。
+- **Lite-First 打包**：`build-portable-zip.ps1` / `installer/build.ps1` / `reticle.iss` 默认出 Lite（~6 MB，−98%）；`-BundleKernel <dir>` 保留旧 full 路径。
 
-### Fixed
-- 删除 API 遗留路由 `/open` `/title` `/url`（空 Policy 绕过 allowlist/SSRF）→ 统一 `/cmd/{op}`。
-- MCP 注解修正（删除不存在的 `title`/`url`，`observe_query`/`highlight` 标 `readOnlyHint`）；四处工具数漂移注释对齐 26/27；MCP `observe_query failed_only` 与 CLI 统一（`canceled:true` 不算失败）+ 回归单测。
-- GUI：三个 Tokio Runtime 合并为共享 `multi_thread` 单 Runtime；监控/切换复用 Session 单条 CDP 连接（不再二次 WS attach）；Obscura Space 的 `/api/capture` 与 `/api/probe` 在 `serve.json` 存活时经 serve 池执行（与 Agent 看到同一 isolate）；`/api/probe snapshot` 冷页先 `snapshot::ensure` 注入。
-- 去重：`cli/win_shield.rs` 删除（复用 `reticle_core::kernel::HandleShield`）；CLI `space_list` 改用 core `spaces_overview()`；`reticle tabs` 非 `--json` 也走 `run_op`（Obscura auto-serve 桥修复）。
-- 仓库清仓：删除 S1–S8 等 29 个旧验收/`.22` 脚本；海报 PNG 引用改 `web/*.jpg` 后删除 10 张重复全尺寸海报（docs + 根 assets 各 5）；删除未引用的 docs 截图副本 5 张；清空未跟踪 `scratch/`。
+### Changed & Added — Wave 2（单源 Serde · 四档 Slim MCP · 全仓 ≤ 600 行 · CLI 收敛）
+- **单源 `Op` Serde**：统一 `flow::op_from_step`、`render::step_from_op`、`mcp::op_from_tool`；`flow::append_step` / `append_step_async` 加 `SpaceLock`；`flow run -` 支持从 stdin 直接跑裸 JSON `op` 数组；9 参 `remote::try_exec` 收口为 `ExecEnvelope`。
+- **全仓 100% ≤ 600 行**：拆分 `attach.rs`（1,129 行 → `attach/{mod,discover,lease,tests}.rs`）、`space/mod.rs`（792 行 → `space/{mod,state}.rs`）、`snapshot/mod.rs`（724 行 → `snapshot/{mod,types}.rs`）；全仓 `crates/` 所有 `.rs` 文件 ≤ 585 行。
+- **四档 Slim MCP**：
+  - `slim`（**新默认**，12 工具，7,093 字符，−65.3% schema token 税）：`click` 合并 `action=click|dblclick|hover`，`type` 支持 `submit: true` 与 `approve`；
+  - `minimal`（3 工具，2,041 字符，−90.0%）：`run`（单 `op` 或批量 `ops`）+ `snapshot` + `read`；
+  - `core`（20）/ `full`（26）+ `--allow-attach`（`connect`）完整保留；`script`/`run(ops)` 在 MCP 侧统一包装对象满足 `outputSchema`；`tab new <url>` 全链路闭合 SSRF 防护。
+- **机器错误码 `"code": "stale_ref"`**：过期/未知 ref 在 CLI / MCP / HTTP 三端统一返回 `"code": "stale_ref"`（退出码 4）。
+- **CLI 分组与自省**：新增 `observe <network|console|errors|har>`、`assert <text|url|selector>`、`connect --launch-profile` 与全局 `--help-json`；旧命令名作为隐藏别名 100% 兼容。
 
-### Added
-- `reticle engine install chromium [--version stable|ver] [--url <zip|path>]` + `remove chromium`；托管引擎目录 `<root>/engines/chromium/` 进入内核探测第一优先级（`version.txt` 读版本）；`engine list`/`doctor` 同步。
-- **Lite-First 打包**：`build-portable-zip.ps1` / `installer/build.ps1` / `reticle.iss` 默认出 Lite（无 kernel/docs/assets，~10 MB 级）；`-BundleKernel <dir>` 保留旧 full 路径；`install.ps1` `-Full` 适配 Lite zip；`scoop/reticle.json` 增 Lite 说明。
-- `tests/v011.sh`（engine chromium stub 端到端、旧 API 404、tabs 回归）；`tests/gui.sh` 冷页 snapshot 回归；`tests/obscura.sh` 非 JSON tabs 桥回归；`tests/gate.sh` 自动构建测试二进制。
+### Added — Wave 3（三平台跨 OS + 6 项一线绝技 + 展示站精修）
+- **Windows / macOS / Linux 三平台核心与 3-OS CI**：新增 `platform.rs` 收口 OS 数据目录、Unix 脱离进程组 `process_group(0)` + 进程组树杀（`kill -9 -- -<pid>`）、跨平台解压（magic-byte 识别 zip/tar、流式 tar 迭代防头炸弹、macOS `.app` bundle 完整安装与 confined 相对符号链接两跳逃逸防护）；`.github/workflows/ci.yml` 升级三系统矩阵。
+- **`reticle skills get [core|mcp|flow|all]` & `skills install --harness claude|codex|cursor|agents|all [--global|--dir]`**：版本锁定内置 Skill 与多端 Harness 一键落盘。
+- **`reticle extract table [--root] [--index] [--format json|csv]` & `extract meta`**：HTML 节序 `tHead → tBodies → tFoot`（忽略嵌套内表）、`colspan`/`rowspan` 节内展开、表头防覆盖去重（`Score`/`Score_2`）、多表 RFC-4180 CSV 与 OpenGraph/Twitter/JSON-LD 元数据，支持 `expect_doc` 与子 frame ref。
+- **`reticle diff <A> <B> [--mode snapshot|visual] [--threshold] [--fail-on-diff] [--out diff.png]`**：纯 Rust 忽略 ref 漂移的文本差分 + 128 MiB 防 OOM 封顶的 RGBA 像素视觉差分（徕卡朱红差异图、RAII `TmpGuard`）。
+- **`reticle memory <show|save|list|clear>`**：本地零云端站点记忆（`<RETICLE_HOME>/sites/<domain>.md`，排他锁 + 原子落盘 + 防路径穿越与 Windows 保留设备名）。
+- **`snapshot --root @ref`**（严格 `expect_doc` + `stale_ref`）、**`type --submit`**（别名 `fill`，高危付款表单审批 + MCP MRTR + 子 frame 提交 + settle）与 **`connect --tab-group <NAME> [--tab-group-color]`**（独立租约 Agent 标签页，阻断 `tab switch/new/close` 越界）。
+- **文档与展示站**：同步 `README.md` / `README.zh-CN.md` / `docs/protocol.md` / `docs/index.html`（3×2 对称网格、Light 主题 WCAG `--accent` 修复、下载卡基线对齐；独立视觉评审 6/6 均 9.2–9.5/10）。
 
 ## 0.10.0 — 2027-01-02
 

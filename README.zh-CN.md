@@ -68,10 +68,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | 文件 | 说明 |
 |------|------|
-| `reticle-setup-0.11.0.exe` | **Lite 安装包**（~6 MB，−98%）—— 内置 `reticle.exe` + `reticle-gui.exe`（零 SQLite），开箱直驱本机 Chrome/Edge；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH、干净卸载；需要独立引擎随时 `reticle engine install chromium \| obscura` |
-| `reticle-win-x64.zip` | **Lite 便携 zip**（~6 MB，−98.6%）—— 解压即用双二进制，不再强绑 400 MB 内核 |
-| `reticle-install.ps1` | **一键安装脚本**（~13 KB）—— 上面一行命令用到的就是它（TLS + SHA256SUMS 校验 + 原子替换） |
-| `reticle.exe` · `reticle-gui.exe` | 独立 CLI（~8 MB，−66%）/ GUI（~6.7 MB，−56%）二进制（与包内逐字节一致） |
+| `reticle-setup-0.11.0.exe` | **Lite 安装包**（6.0 MB，−98.1%）—— 内置 `reticle.exe` + `reticle-gui.exe`（零 SQLite），开箱直驱本机 Chrome/Edge；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH、干净卸载；需要独立引擎随时 `reticle engine install chromium \| obscura` |
+| `reticle-win-x64.zip` | **Lite 便携 zip**（6.4 MB，−98.5%）—— 解压即用双二进制，不再强绑 400 MB 内核 |
+| `reticle-install.ps1` | **一键安装脚本**（12.6 KB）—— 上面一行命令用到的就是它（TLS + SHA256SUMS 校验 + 原子替换） |
+| `reticle.exe` · `reticle-gui.exe` | 独立 CLI（8.6 MB，−63.7%）/ GUI（6.7 MB，−55.6%）二进制（与包内逐字节一致） |
 | `reticle-codesign.cer` | 自签代码签名公钥证书（`CN=reticle (self-signed)`） |
 | `SHA256SUMS.txt` | 上面 6 个文件的 SHA-256（`sha256sum -c SHA256SUMS.txt` → 6/6 OK） |
 
@@ -126,7 +126,7 @@ codex mcp add  reticle -- reticle mcp --space work
 
 ## 0.11.0 新增 —— Razor & Craft（去糟粕 · 瘦身 · 三平台 · 绝技）
 
-- **Wave 1 · Lite-First 与极速瘦身**：`reticle.exe` 瘦身 **−66%**（~25 MB → ~8 MB，自研零依赖 `http_local.rs` 替换 `reqwest` + thin LTO + strip）；`reticle-gui.exe` 瘦身 **−56%**（~16 MB → ~6.7 MB，彻底剥离 SQLite）；Lite 安装包/便携包从 329–445 MB 压到 **~6 MB（−98%）**；新增 `reticle engine install chromium | obscura` 按需拉引擎；清除绕过 SSRF 的旧 `/open` `/title` `/url` 路由；GUI 收口单 Tokio Runtime。
+- **Wave 1 · Lite-First 与极速瘦身**：`reticle.exe` 瘦身 **−63.7%**（24.9 MB → 8.6 MB，自研零依赖 `http_local.rs` 替换 `reqwest` + thin LTO + strip）；`reticle-gui.exe` 瘦身 **−55.6%**（15.9 MB → 6.7 MB，彻底剥离 SQLite）；Lite 安装包/便携包从 329–445 MB 压到 **6.0–6.4 MB（−98.1% / −98.5%）**；新增 `reticle engine install chromium | obscura` 按需拉引擎；清除绕过 SSRF 的旧 `/open` `/title` `/url` 路由；GUI 收口单 Tokio Runtime。
 - **Wave 2 · 四档 Slim MCP 与 CLI 收敛**：MCP 默认切换 **`slim`（12 工具、~7.1k 字符、−65% schema token 税）**，`click` 合并 `action=click|dblclick|hover`；新增 **`minimal`（3 工具、~2.0k 字符、−90%）**；`Op` 统一 serde 单源；`flow run -` 跑 stdin 裸 op 数组；三端统一 `"code": "stale_ref"`；CLI 分组 `observe`/`assert` + 全局 `--help-json`；全仓 `crates/` 100% `.rs` 文件 ≤ 600 行。
 - **Wave 3 · 三平台跨 OS + 6 项一线绝技**：
   - **Windows / macOS / Linux 三平台 CI**：`platform.rs` 统一数据根目录与脱离进程组（Unix `process_group(0)` + 进程组树杀），macOS `.app` bundle 完整安装与 confined 符号链接防护。
