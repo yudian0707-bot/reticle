@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub(crate) use super::engine_io::{
-    copy_dir_all, curl_download, safe_expand_zip, wait_pid_exit, TmpGuard,
+    copy_dir_all, copy_dir_with_confined_symlinks, curl_download, safe_expand_archive,
+    safe_expand_zip, wait_pid_exit, TmpGuard,
 };
 use super::*;
 
@@ -247,16 +248,17 @@ fn find_sum(text: &str, zip_name: &str) -> Option<String> {
     None
 }
 
-/// 找解压目录里的 obscura.exe（自身或一层子目录内）。
+/// 找解压目录里的 obscura 可执行文件（自身或一层子目录内）。
 fn find_obscura_exe(dir: &Path) -> Option<PathBuf> {
-    let direct = dir.join("obscura.exe");
+    let bin = reticle_core::platform::exe_name("obscura");
+    let direct = dir.join(&bin);
     if direct.is_file() {
         return Some(direct);
     }
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let p = e.path();
         if p.is_dir() {
-            let c = p.join("obscura.exe");
+            let c = p.join(&bin);
             if c.is_file() {
                 return Some(c);
             }
@@ -300,11 +302,7 @@ async fn engine_install(
     let _tmp_guard = TmpGuard::new(tmp_root.clone());
     std::fs::create_dir_all(&tmp_root)
         .map_err(|e| AbError::Other(format!("创建临时目录失败: {e}")))?;
-    let zip_name = if variant == "standard" {
-        "obscura-x86_64-windows.zip".to_string()
-    } else {
-        format!("obscura-x86_64-windows-{variant}.zip")
-    };
+    let zip_name = reticle_core::platform::obscura_asset_name(variant);
     let zip_path = tmp_root.join(&zip_name);
     let official = url.is_none();
     let zip_source = match url {
@@ -358,7 +356,9 @@ async fn engine_install(
         format!("obscura {clean_ver}\n"),
     )
     .map_err(|e| AbError::Other(format!("写 version.txt 失败: {e}")))?;
-    let staged_exe = stage_dir.join("obscura.exe");
+    let bin = reticle_core::platform::exe_name("obscura");
+    let staged_exe = stage_dir.join(&bin);
+    reticle_core::platform::make_executable(&staged_exe);
     let ver_out = std::process::Command::new(&staged_exe)
         .arg("--version")
         .output()
@@ -390,7 +390,7 @@ async fn engine_install(
     if had_old {
         let _ = std::fs::remove_dir_all(&old_backup);
     }
-    let installed_exe = dir.join("obscura.exe");
+    let installed_exe = dir.join(&bin);
     if ctx.json {
         ctx.emit_json(&json!({
             "ok": true, "engine": "obscura", "version": clean_ver,

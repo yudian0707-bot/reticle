@@ -109,13 +109,14 @@
   .poster-card { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--slot); cursor: zoom-in; }
   .poster-card img { display: block; width: 100%; height: auto; }
   .poster-card span { display: block; padding: 9px 10px; border-top: 1px solid var(--line); font: 10px/1 var(--mono); letter-spacing: .12em; color: var(--muted); }
+  .lede code, .dl-card code { white-space: nowrap; }
   .dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 26px; }
-  .dl-card { display: block; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 22px; }
+  .dl-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 22px; }
   .dl-card:hover { border-color: var(--accent); }
   .dl-card .k { font: 9.5px/1 var(--mono); letter-spacing: .18em; color: var(--accent); }
   .dl-card b { display: block; margin-top: 12px; font: 600 16px/1.3 var(--mono); }
   .dl-card p { margin-top: 8px; color: var(--muted); font-size: 13px; }
-  .dl-card .meta { margin-top: 12px; font: 10.5px/1.6 var(--mono); color: var(--faint); }
+  .dl-card .meta { margin-top: auto; padding-top: 14px; font: 10.5px/1.6 var(--mono); color: var(--faint); }
   .docs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
   .docs a { padding: 8px 12px; border: 1px solid var(--line-2); border-radius: 6px; font: 11px/1 var(--mono); color: var(--muted); }
   .docs a:hover { color: var(--text); border-color: var(--accent); }
@@ -147,19 +148,21 @@
     .install code { white-space: normal; overflow-wrap: break-word; font-size: 10.5px; line-height: 1.6; padding: 11px 12px; }
     .install button { border-left: 0; border-top: 1px solid var(--line); min-height: 38px; width: 100%; font-size: 10.5px; }
   }
-  /* ── Dual-Engine spec (v0.10 Wave 2) ── */
-  .spec-wrap { overflow-x:auto; margin-top:18px; border:1px solid var(--line); border-radius:12px; }
+  /* ── Dual-Engine & v0.11 spec ── */
+  .spec-wrap { overflow-x:auto; margin-top:18px; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
   table.spec { width:100%; border-collapse:collapse; font-size:13px; }
   table.spec th, table.spec td { padding:11px 14px; text-align:left; border-bottom:1px solid var(--line); }
   table.spec th { font:600 10.5px/1.4 var(--mono); letter-spacing:.09em; color:var(--muted); }
   table.spec tr:last-child td { border-bottom:0; }
   table.spec td:first-child { color:var(--muted); font-family:var(--mono); font-size:11.5px; white-space:nowrap; }
-  table.spec .ob { color:var(--amber, #D7A052); font-weight:600; }
-  .w2grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin-top:22px; }
-  .w2card { border:1px solid var(--line); border-radius:12px; padding:16px 16px 14px; }
-  .w2card .k { font:600 9.5px/1 var(--mono); letter-spacing:.14em; color:var(--amber, #D7A052); }
+  table.spec .ob { color:var(--accent); font-weight:600; }
+  .w2grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:16px; margin-top:22px; }
+  .w2card { border:1px solid var(--line); border-radius:10px; background:var(--surface); padding:16px 16px 14px; }
+  .w2card .k { font:600 9.5px/1 var(--mono); letter-spacing:.14em; color:var(--accent); }
   .w2card h3 { margin:8px 0 6px; font-size:15px; letter-spacing:-.01em; }
   .w2card p { margin:0; font-size:12.5px; line-height:1.65; color:var(--muted); }
+  @media (max-width: 1080px) { .w2grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 560px) { .w2grid { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 480px) {
     .hero .eyebrow { letter-spacing: 0.10em; font-size: 10.5px; line-height: 1.55; }
   }
@@ -170,7 +173,7 @@
   <div class="wrap topbar">
     <a class="brand" href="#top" aria-label="reticle home">
       <svg width="22" height="22" viewBox="0 0 96 96" aria-hidden="true"><rect x="1" y="1" width="94" height="94" rx="22" fill="#14171A" stroke="#2A2E33"/><path d="M30 22V18H34 M62 18H66V22 M66 74V78H62 M34 78H30V74" fill="none" stroke="#C9C7C0" stroke-width="4.5" stroke-linecap="round"/><circle cx="48" cy="48" r="11" fill="none" stroke="#C9C7C0" stroke-width="2.4" opacity=".55"/><circle cx="48" cy="48" r="3.6" fill="#D7A052"/></svg>
-      <b>reticle</b><span class="ver">v0.10</span>
+      <b>reticle</b><span class="ver">v0.11</span>
     </a>
     <nav class="main">
       <a href="#gui">GUI 3.0</a>
@@ -196,20 +199,20 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <div class="eyebrow">RETICLE · v0.10 DUAL-ENGINE &amp; STEALTH CORE</div>
+        <div class="eyebrow">RETICLE · v0.11 RAZOR &amp; CRAFT</div>
         <h1>The browser<br>an agent can <em>aim</em>.</h1>
-        <p class="sub">Real Chrome / Edge — or the pure-Rust <b>Obscura</b> engine (~21 ms cold start) — over one CDP contract. Compact, stable snapshots with <code>ref</code> targets; invisible to the page, gated for dangerous clicks, isolated per Space.</p>
+        <p class="sub">Real Chrome / Edge — or pure-Rust <b>Obscura</b> (~21 ms cold start) — in a <b>~6 MB Lite package</b> across Windows, macOS, and Linux. Compact snapshots with <code>ref</code> targets, 4-tier slim MCP (−65% to −90% token tax), isolated per Space.</p>
         <div class="install">
           <code id="install-cmd">powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">reticle-install.ps1</span> | iex"</code>
           <button id="copy-btn" aria-label="Copy install command">COPY</button>
         </div>
-        <div class="hero-meta">Windows x64 · Rust 1.80+ · MCP 2026-07-28 · MIT</div>
+        <div class="hero-meta">Windows · macOS · Linux · Rust 1.80+ · MCP 2026-07-28 · MIT</div>
       </div>
       <div class="kpis">
+        <div class="kpi"><b>−98%</b><span>LITE PACKAGE (~6 MB)</span></div>
+        <div class="kpi"><b>−65%</b><span>SLIM MCP SCHEMA</span></div>
         <div class="kpi"><b>0.1 ms</b><span>MCP POOL p50</span></div>
-        <div class="kpi"><b>0</b><span>MAIN-WORLD LEAK</span></div>
-        <div class="kpi"><b>58/58</b><span>ANTI-BOT CHECKS</span></div>
-        <div class="kpi"><b>20</b><span>GATE SUITES</span></div>
+        <div class="kpi"><b>21</b><span>GATE SUITES</span></div>
       </div>
     </div>
   </section>
@@ -257,12 +260,12 @@
         </table>
       </div>
       <div class="w2grid">
-        <div class="w2card"><div class="k">WAVE 2 · NETWORK</div><h3>--block-trackers</h3><p>200+ ad / analytics / telemetry / fingerprint URL rules via <code>Network.setBlockedURLs</code> — zero DOM injection; clears on the next plain open.</p></div>
-        <div class="w2card"><div class="k">WAVE 2 · SSRF</div><h3>--block-private-network</h3><p>IPv4 / IPv6 / IPv4-mapped / CGNAT / metadata ranges, hostname &amp; scheme pre-checks, DNS all-address review, post-navigation re-check and per-hop fetch interception; on Obscura the launch drops <code>--allow-private-network</code> for socket-level cover.</p></div>
-        <div class="w2card"><div class="k">WAVE 2 · DEVICE</div><h3>reticle emulate</h3><p>Presets <code>iphone</code> / <code>android</code> / <code>mobile</code> / <code>tablet</code> / <code>desktop</code> + viewport, DPR, color-scheme, reduced-motion, UA, touch and reset — session-persistent via the serve pool, also an MCP tool.</p></div>
-        <div class="w2card"><div class="k">WAVE 2 · EXTRACTION</div><h3>reticle links · reticle batch</h3><p>Absolute deduped <code>&lt;a href&gt;</code> extraction (root / same-origin / limit) and ordered concurrent batch extraction over read / links / text / eval with zero leaked processes.</p></div>
-        <div class="w2card"><div class="k">WAVE 2 · DISTRIBUTION</div><h3>scoop install reticle</h3><p>A standard Scoop manifest ships in <code>scoop/reticle.json</code> — <code>checkver: github</code>, autoupdate, both binaries on PATH.</p></div>
-        <div class="w2card"><div class="k">WAVE 2 · GUI 3.0</div><h3>Engine micro-badges</h3><p>CHROME / EDGE hairline chips and an amber <b>OBSCURA</b> chip in SPACES + telemetry HUD; Obscura spaces open the headless standby viewfinder with one-tap frame / Snapshot / Read instead of a dead screen.</p></div>
+        <div class="w2card"><div class="k">v0.11 · LITE-FIRST</div><h3>~6 MB · On-Demand Engines</h3><p>CLI −66% (~8 MB), GUI −56% (~6.7 MB, 0 SQLite), Lite setup −98%. Drives system Chrome / Edge out of the box, or runs <code>reticle engine install chromium | obscura</code>.</p></div>
+        <div class="w2card"><div class="k">v0.11 · SLIM MCP</div><h3>4 Tiers: 12 / 3 / 20 / 26</h3><p>Default <code>slim</code> (12 tools, −65% schema tokens) merges click/dblclick/hover and adds <code>type --submit</code>; <code>minimal</code> (3 tools, −90%) routes every op through <code>run</code>.</p></div>
+        <div class="w2card"><div class="k">v0.11 · EXTRACT &amp; DIFF</div><h3>Tables, Meta &amp; Pixel Gate</h3><p><code>extract table</code> expands colspan/rowspan into JSON + RFC-4180 CSV; <code>extract meta</code> pulls OG/JSON-LD; pure-Rust <code>diff --mode visual --fail-on-diff</code> gates CI with crimson overlays.</p></div>
+        <div class="w2card"><div class="k">v0.11 · AGENT CRAFT</div><h3>Skills, Memory &amp; Tab-Group</h3><p>Version-locked <code>skills install</code> for Claude/Codex/Cursor/Agents, local zero-cloud <code>memory</code> per domain, and <code>connect --tab-group</code> lease-isolated tabs.</p></div>
+        <div class="w2card"><div class="k">NETWORK &amp; SSRF</div><h3>Trackers + Private Guard</h3><p>270+ tracker URL rules via <code>Network.setBlockedURLs</code> plus fail-closed SSRF protection across <code>open</code>, <code>tab new</code>, and per-hop <code>fetch</code> interception.</p></div>
+        <div class="w2card"><div class="k">CROSS-PLATFORM</div><h3>Windows · macOS · Linux</h3><p>Native OS data roots, Unix detached process groups with tree-kill cleanup, macOS <code>.app</code> bundle support, and 3-OS GitHub Actions CI matrix.</p></div>
       </div>
     </div>
   </section>
@@ -272,10 +275,10 @@
       <h2>Built to be aimed, not guessed.</h2>
       <p class="lede">Every claim below is backed by a gate suite in the repository — not a marketing number.</p>
       <div class="tabs" role="tablist" aria-label="Capabilities">
-        <button class="on" data-tab="snap" role="tab" aria-selected="true">Snapshot (−31%)</button>
-        <button data-tab="flow" role="tab" aria-selected="false">Flow 2.0</button>
-        <button data-tab="attach" role="tab" aria-selected="false">Attach &amp; Spaces</button>
-        <button data-tab="mcp" role="tab" aria-selected="false">MCP 26 Tools</button>
+        <button class="on" data-tab="snap" role="tab" aria-selected="true">Snapshot &amp; Extract</button>
+        <button data-tab="flow" role="tab" aria-selected="false">Flow &amp; Diff</button>
+        <button data-tab="attach" role="tab" aria-selected="false">Attach &amp; Memory</button>
+        <button data-tab="mcp" role="tab" aria-selected="false">Slim MCP (12 / 3)</button>
       </div>
       <div class="panels">
         <div class="panel on" id="panel-snap" role="tabpanel">
@@ -287,16 +290,17 @@
               <li><code>--scope viewport</code> · token-tight reads</li>
               <li><code>--raw-clickable</code> · byte-exact v0.4.0 golden</li>
               <li><code>-i / --interactive</code> · interactive nodes only — <b>−92% chars</b> on dense pages</li>
-              <li><code>read</code> · clean Markdown · <code>screenshot --annotate</code> · optical @ref marks drawn in Rust</li>
+              <li><code>--root @ref</code> · subtree snapshot with strict <code>stale_ref</code> contract</li>
+              <li><code>extract table|meta</code> · colspan/rowspan CSV &amp; JSON-LD · <code>read</code> · clean Markdown</li>
             </ul>
           </div>
-          <div class="codeblock"><div class="cap">SNAPSHOT · −31% TOKENS</div><pre>$ reticle --space work snapshot --scope viewport
+          <div class="codeblock"><div class="cap">SNAPSHOT + EXTRACT · RAZOR TOKENS</div><pre>$ reticle --space work snapshot -i --root @1001
+$ reticle --space work extract table --format csv
+$ reticle --space work extract meta --json
 
 # Checkout
-https://shop.example.com/checkout · 5 nodes · refs=3
 heading "Checkout"
 textbox "Email"        [ref=1000]
-checkbox "Save card"   [ref=1001]
 button "Pay now"       [ref=1002]</pre></div>
         </div>
         <div class="panel" id="panel-flow" role="tabpanel">
@@ -304,9 +308,9 @@ button "Pay now"       [ref=1002]</pre></div>
             <h3>Record once. Take over anytime.</h3>
             <p>Flow 2.0 records hover, dblclick, upload and tab, asserts text / URL / selectors, resumes from any step, and exports a single-file HTML receipt with inline failure snapshots.</p>
             <ul>
-              <li><code>assert-text</code> · <code>assert-url</code> · <code>assert-selector</code></li>
-              <li><code>--from-step N</code> · 1-indexed resume</li>
-              <li><code>--report out.html</code> · zero-dependency receipt</li>
+              <li><code>assert text|url|selector</code> · <code>flow run -</code> (stdin op arrays)</li>
+              <li><code>diff --mode snapshot|visual --fail-on-diff</code> · pure-Rust pixel gate</li>
+              <li><code>--from-step N</code> · <code>--report out.html</code> · zero-dependency receipt</li>
             </ul>
           </div>
           <div>
@@ -321,8 +325,8 @@ button "Pay now"       [ref=1002]</pre></div>
             <p><code>reticle connect</code> attaches to a Chrome you are already signed into — and never kills it. Each Space is its own kernel process, profile and debug port; idle Spaces are reaped automatically.</p>
             <ul>
               <li>Named isolated world: <code>Object.keys(window).filter(k =&gt; k.startsWith('__ab'))</code> is <code>[]</code></li>
-              <li><code>profile launch</code> · persistent headful profile</li>
-              <li><code>space list | close | reap</code></li>
+              <li><code>connect --tab-group agent</code> · lease-locked tab that never hijacks user tabs</li>
+              <li><code>memory show|save</code> · zero-cloud per-domain notes · <code>skills install</code></li>
             </ul>
           </div>
           <div class="codeblock"><div class="cap">ATTACH · SPACES</div><pre>$ reticle connect 9222
@@ -336,19 +340,21 @@ default   cdp        -  9222     1       -</pre></div>
         </div>
         <div class="panel" id="panel-mcp" role="tabpanel">
           <div>
-            <h3>26 tools by default.</h3>
-            <p>MCP 2026-07-28 over stdio or Streamable HTTP, with MRTR approval for dangerous actions. Tiers keep the surface honest: classic 20, default 26, attach 27.</p>
+            <h3>Slim by default: 12 tools (−65%).</h3>
+            <p>MCP 2026-07-28 over stdio or Streamable HTTP with MRTR approval for dangerous <code>click</code>, <code>dblclick</code>, and <code>type(submit=true)</code>. Pick the exact token budget your agent needs.</p>
             <ul>
-              <li><code>--tools core</code> · classic 20</li>
-              <li><code>--allow-attach</code> · adds <code>connect</code> (27)</li>
-              <li><code>--http --port 8788 --token</code></li>
+              <li><code>--tools slim</code> (default) · 12 tools (~7.1k chars, −65%)</li>
+              <li><code>--tools minimal</code> · 3 tools (~2.0k chars, −90%: <code>run</code> + <code>snapshot</code> + <code>read</code>)</li>
+              <li><code>--tools core</code> (20) · <code>--tools full</code> (26) · <code>--allow-attach</code> (+<code>connect</code>)</li>
             </ul>
           </div>
-          <div class="codeblock"><div class="cap">MCP · DEFAULT 26</div><pre>open snapshot click type press scroll
-wait_for screenshot evaluate tabs spaces cdp_raw
-hover dblclick drag select upload dialog
-fetch script tab observe_query webmcp highlight
-read emulate</pre></div>
+          <div class="codeblock"><div class="cap">MCP · SLIM 12 (DEFAULT)</div><pre>open snapshot read
+click(click|dblclick|hover) type(submit)
+press scroll wait_for screenshot
+evaluate tab script
+
+# Ultra-lean (−90%): --tools minimal
+run(op|ops) snapshot read</pre></div>
         </div>
       </div>
     </div>
@@ -371,12 +377,12 @@ read emulate</pre></div>
   <section id="download">
     <div class="wrap">
       <div class="eyebrow">DOWNLOAD</div>
-      <h2>One binary pair, three packages.</h2>
-      <p class="lede">Every 0.10.0 release ships the same binary pair — <code>reticle.exe</code> and <code>reticle-gui.exe</code> — in seven signed assets. Use the one-liner, or pick a file.</p>
+      <h2>Lite-First: ~6 MB, zero bloat.</h2>
+      <p class="lede">Every 0.11.0 release ships the slim signed binary pair — <code>reticle.exe</code> (~8 MB) and <code>reticle-gui.exe</code> (~6.7 MB, 0 SQLite) — and drives your installed Chrome / Edge right away. Fetch Chromium or Obscura on demand with <code>reticle engine install</code>.</p>
       <div class="dl">
-        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">FULL</div><b>reticle-setup-0.10.0.exe</b><p>Bundled Chromium 162 kernel and both binaries. Per-user install, PATH, clean uninstall.</p><div class="meta">~329 MB · recommended</div></a>
-        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">PORTABLE</div><b>reticle-win-x64.zip</b><p>Unzip anywhere and run either binary. Keep <code>kernel-permissions.cmd</code> handy.</p><div class="meta">~445 MB · no install</div></a>
-        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">SCRIPT</div><b>reticle-install.ps1</b><p>The one-command installer — TLS 1.2, SHA256SUMS verification before atomic replace. Also ships <code>reticle-codesign.cer</code>.</p><div class="meta">12.6 KB · script</div></a>
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">LITE INSTALLER</div><b>reticle-setup-0.11.0.exe</b><p>Both signed binaries, PATH setup, Start Menu shortcut, clean uninstall. 98% smaller than bundled builds.</p><div class="meta">~6 MB · recommended</div></a>
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">LITE PORTABLE</div><b>reticle-win-x64.zip</b><p>Unzip anywhere and run CLI or GUI immediately. Also available via <code>scoop install reticle</code>.</p><div class="meta">~6 MB · no install</div></a>
+        <a class="dl-card" href="https://github.com/yudian0707-bot/reticle/releases/latest"><div class="k">SCRIPT</div><b>reticle-install.ps1</b><p>The one-command installer — TLS 1.2, SHA256SUMS verification before atomic replace. Also ships <code>reticle-codesign.cer</code>.</p><div class="meta">~13 KB · script</div></a>
       </div>
       <div class="install" style="margin-top: 26px;">
         <code>powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0707-bot/reticle/releases/latest/download/<span class="nw">reticle-install.ps1</span> | iex"</code>
@@ -396,8 +402,8 @@ read emulate</pre></div>
 
 <footer>
   <div class="wrap">
-    <span>reticle v0.10 · Dual-Engine &amp; Stealth Core · MIT</span>
-    <span>Bundled Chromium kernel is BSD-3-Clause (Chromium Authors).</span>
+    <span>reticle v0.11 · Razor &amp; Craft · MIT</span>
+    <span>Cross-platform Windows · macOS · Linux. Optional managed Chromium is BSD-3-Clause.</span>
   </div>
 </footer>
 

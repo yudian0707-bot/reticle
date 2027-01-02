@@ -136,6 +136,7 @@ async fn exec_named_tool(
     let mut effective = approval;
     let gated_tool = match name {
         "dblclick" => Some("dblclick"),
+        "type" if arg_bool(args, "submit") => Some("type_submit"),
         "click" => match args.get("action") {
             None | Some(Value::Null) => Some("click"),
             Some(Value::String(s)) => match s.as_str() {

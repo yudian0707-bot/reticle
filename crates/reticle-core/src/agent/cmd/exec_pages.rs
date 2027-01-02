@@ -128,6 +128,10 @@ pub(crate) async fn exec_snapshot(
             )))
         }
     }
+    let mut opts = opts;
+    if opts.root.is_some() && opts.expect_doc.is_none() {
+        opts.expect_doc = session.state.snapshot_doc_id.clone();
+    }
     let diff = opts.diff;
     session.ensure_snapshot().await?;
     let settle = stability::wait(&session.client, stability::SettleOptions::snapshot()).await;

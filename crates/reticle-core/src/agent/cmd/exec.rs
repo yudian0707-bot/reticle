@@ -39,7 +39,9 @@ pub async fn exec(
             }
         }
     }
-    guard_landing(policy, session).await?;
+    // Op::Dialog 前置时渲染进程可能被 JS 弹框阻塞，允许跳过前置求值，动作后仍严格复核。
+    let allow_blocked_pre = matches!(op, Op::Dialog { .. });
+    guard_landing_ex(policy, session, allow_blocked_pre).await?;
     // `--observe`：动作前订阅 CDP 事件，动作后把「期间发生了什么」折进返回体。
     let observer = if policy.observe {
         Some(crate::observe::Observer::start_for(&session.client, Some(space.to_string())).await)
@@ -81,10 +83,27 @@ pub async fn exec(
 
 /// allowlist 或 `--block-private-network` 开启时校验当前落点；越界就把页面拉回 `about:blank` 并返回安全闸门错误。
 pub(crate) async fn guard_landing(policy: &Policy, session: &mut Session) -> Result<()> {
+    guard_landing_ex(policy, session, false).await
+}
+
+async fn guard_landing_ex(
+    policy: &Policy,
+    session: &mut Session,
+    allow_eval_err: bool,
+) -> Result<()> {
     if !policy.is_enabled() && !policy.block_private_network {
         return Ok(());
     }
-    let url = session.client.current_url().await.unwrap_or_default();
+    let url = match session.client.current_url().await {
+        Ok(u) => u,
+        Err(_) if allow_eval_err => return Ok(()),
+        Err(e) => {
+            let _ = session.client.navigate("about:blank").await;
+            return Err(AbError::Policy(format!(
+                "安全策略启用时无法核验当前页面 URL（fail-closed）: {e}"
+            )));
+        }
+    };
     if url.is_empty() || url == "about:blank" {
         return Ok(());
     }

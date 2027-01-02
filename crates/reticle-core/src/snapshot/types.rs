@@ -54,6 +54,8 @@ pub struct Options {
     pub interactive: bool,
     /// `--depth N`：限制遍历深度（N ≥ 1）
     pub depth: Option<u32>,
+    /// 局部快照 `--root @ref` 时用于跨文档过期校验的 `doc_id`（不匹配 → `ref-stale`）
+    pub expect_doc: Option<String>,
 }
 
 /// 单个元素引用。

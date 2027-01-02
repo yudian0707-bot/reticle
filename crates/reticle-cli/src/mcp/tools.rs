@@ -145,7 +145,7 @@ pub(crate) fn with_observe(mut tool: Value) -> Value {
 pub(crate) fn run_tool_def() -> Value {
     json!({
         "name": "run",
-        "description": "Execute a browser op or batch ops (open/click/dblclick/hover/type/press/scroll/select/upload/wait-for/evaluate/screenshot/tab/spaces/emulate/links/fetch/dialog/back/forward/reload/pdf/assert-*)",
+        "description": "Execute a browser op or batch ops (open/click/dblclick/hover/type/press/scroll/select/upload/wait-for/evaluate/screenshot/tab/spaces/emulate/links/extract/fetch/dialog/back/forward/reload/pdf/assert-*)",
         "inputSchema": schema(&format!(
             r#""type":"object","properties":{{"op":{{"type":"string","description":"Op name; pass params as sibling keys or in args"}},"args":{{"type":"object"}},"ops":{{"type":"array","items":{{"type":"object"}}}},"approve":{{"type":["boolean","string"],"enum":[true,false,"gui"],"default":false}},{SPACE_PROP}}},"additionalProperties":true"#
         )),
@@ -206,7 +206,7 @@ pub(crate) fn attach_tool() -> Value {
         "name": ATTACH_TOOL_NAME,
         "description": "Attach to a running browser (port / host:port / ws://); requires --allow-attach",
         "inputSchema": schema(&format!(
-            r#""type":"object","properties":{{"target":{{"type":"string"}},"auto":{{"type":"boolean","default":false}},"pin_tab":{{"type":"string"}},{SPACE_PROP}}},"additionalProperties":false"#
+            r#""type":"object","properties":{{"target":{{"type":"string"}},"auto":{{"type":"boolean","default":false}},"pin_tab":{{"type":"string"}},"tab_group":{{"type":"string"}},"tab_group_color":{{"type":"string","enum":["grey","blue","red","yellow","green","pink","purple","cyan","orange"]}},{SPACE_PROP}}},"additionalProperties":false"#
         )),
     })
 }

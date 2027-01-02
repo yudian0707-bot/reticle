@@ -13,7 +13,10 @@ use reticle_core::kernel::detect;
 use reticle_core::space::SpaceState;
 use serde_json::json;
 
-use super::engine::{copy_dir_all, curl_download, safe_expand_zip, wait_pid_exit, TmpGuard};
+use super::engine::{
+    copy_dir_all, copy_dir_with_confined_symlinks, curl_download, safe_expand_archive,
+    wait_pid_exit, TmpGuard,
+};
 use super::*;
 
 const KGV_URL: &str =
@@ -56,18 +59,31 @@ fn extract_numeric_version(text: &str) -> Option<String> {
     })
 }
 
-/// 在解压目录里找 chrome.exe（直接 / chrome-win64/ / 一层子目录）。
+/// 在解压目录里找平台对应的 chrome 可执行文件（根目录或一层子目录）。
 fn find_chrome_exe(dir: &Path) -> Option<PathBuf> {
-    for rel in ["chrome.exe", "chrome-win64/chrome.exe"] {
+    let rels: &[&str] = if cfg!(windows) {
+        &["chrome.exe", "chrome-win64/chrome.exe"]
+    } else if cfg!(target_os = "macos") {
+        &[
+            "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome",
+        ]
+    } else {
+        &["chrome", "chrome-linux64/chrome"]
+    };
+    for rel in rels {
         let p = dir.join(rel);
         if p.is_file() {
             return Some(p);
         }
     }
+    let bin = reticle_core::platform::exe_name("chrome");
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let p = e.path();
         if p.is_dir() {
-            let c = p.join("chrome.exe");
+            let c = p.join(&bin);
             if c.is_file() {
                 return Some(c);
             }
@@ -76,7 +92,7 @@ fn find_chrome_exe(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// 拉官方「最后已知稳定版」元数据：返回 (版本号, win64 zip URL)。
+/// 拉官方「最后已知稳定版」元数据：返回 (版本号, 当前平台 zip URL)。
 fn stable_metadata(tmp_root: &Path) -> Result<(String, String)> {
     let meta_path = tmp_root.join("kgv.json");
     curl_download(KGV_URL, &meta_path)?;
@@ -90,15 +106,16 @@ fn stable_metadata(tmp_root: &Path) -> Result<(String, String)> {
             .as_str()
             .ok_or_else(|| AbError::Other("KGV 元数据缺 channels.Stable.version".to_string()))?,
     )?;
+    let plat = reticle_core::platform::chrome_for_testing_platform();
     let url = stable["downloads"]["chrome"]
         .as_array()
         .and_then(|a| {
             a.iter()
-                .find(|d| d["platform"].as_str() == Some("win64"))
+                .find(|d| d["platform"].as_str() == Some(plat))
                 .and_then(|d| d["url"].as_str())
                 .map(str::to_string)
         })
-        .ok_or_else(|| AbError::Other("KGV 元数据里找不到 chrome win64 下载地址".to_string()))?;
+        .ok_or_else(|| AbError::Other(format!("KGV 元数据里找不到 chrome {plat} 下载地址")))?;
     if !url.starts_with("https://storage.googleapis.com/") {
         return Err(AbError::Other(format!(
             "KGV 返回了非官方存储域下载地址（拒绝）: {url}"
@@ -107,28 +124,44 @@ fn stable_metadata(tmp_root: &Path) -> Result<(String, String)> {
     Ok((version, url))
 }
 
-/// 给目录授 AppContainer「ALL RESTRICTED APPLICATION PACKAGES」读执行权限（sandbox 需要）。
+/// 给目录授 AppContainer「ALL RESTRICTED APPLICATION PACKAGES」读执行权限（仅 Windows sandbox 需要）。
 fn grant_appcontainer(dir: &Path) -> bool {
-    let out = std::process::Command::new("icacls")
-        .arg(dir)
-        .args(["/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T", "/Q"])
-        .output();
-    matches!(out, Ok(o) if o.status.success())
+    #[cfg(windows)]
+    {
+        let out = std::process::Command::new("icacls")
+            .arg(dir)
+            .args(["/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T", "/Q"])
+            .output();
+        matches!(out, Ok(o) if o.status.success())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        true
+    }
 }
 
-/// 零进程读取 PE `FileVersion`（路径仅经环境变量传给 PowerShell，杜绝命令注入）。
+/// 零进程读取 PE `FileVersion`（仅 Windows；非 Windows 返回空，走 `--version` 验收）。
 fn pe_file_version(exe: &Path) -> String {
-    std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "(Get-Item -LiteralPath $env:RETICLE_EXE).VersionInfo.FileVersion",
-        ])
-        .env("RETICLE_EXE", exe)
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default()
+    #[cfg(windows)]
+    {
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-Item -LiteralPath $env:RETICLE_EXE).VersionInfo.FileVersion",
+            ])
+            .env("RETICLE_EXE", exe)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+        String::new()
+    }
 }
 
 /// 实跑 `--version` 验收（仅在 PE FileVersion 为空时启用，例如 stub 测试二进制）：
@@ -189,7 +222,8 @@ pub(crate) async fn install(ctx: &Ctx, version: &str, url: Option<&str>) -> Resu
     let _tmp_guard = TmpGuard::new(tmp_root.clone());
     std::fs::create_dir_all(&tmp_root)
         .map_err(|e| AbError::Other(format!("创建临时目录失败: {e}")))?;
-    let zip_path = tmp_root.join("chrome-win64.zip");
+    let plat = reticle_core::platform::chrome_for_testing_platform();
+    let zip_path = tmp_root.join(format!("chrome-{plat}.zip"));
     let (clean_ver, zip_source, official) = match url {
         Some(u) if u.starts_with("http://") || u.starts_with("https://") => {
             curl_download(u, &zip_path)?;
@@ -210,7 +244,7 @@ pub(crate) async fn install(ctx: &Ctx, version: &str, url: Option<&str>) -> Resu
             } else {
                 (
                     validated_ver.clone(),
-                    format!("{CFTP_BASE}/{validated_ver}/win64/chrome-win64.zip"),
+                    format!("{CFTP_BASE}/{validated_ver}/{plat}/chrome-{plat}.zip"),
                 )
             };
             curl_download(&dl, &zip_path)?;
@@ -219,16 +253,43 @@ pub(crate) async fn install(ctx: &Ctx, version: &str, url: Option<&str>) -> Resu
     };
     let bytes = std::fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0);
     let extract = tmp_root.join("x");
-    safe_expand_zip(&zip_path, &extract)?;
+    let mac_bundle_mode = cfg!(target_os = "macos");
+    safe_expand_archive(&zip_path, &extract, mac_bundle_mode)?;
     let exe = find_chrome_exe(&extract)
-        .ok_or_else(|| AbError::Other("解压包里找不到 chrome.exe".to_string()))?;
-    let src_dir = exe.parent().unwrap_or(&extract).to_path_buf();
+        .ok_or_else(|| AbError::Other("解压包里找不到 chrome 可执行文件".to_string()))?;
+    // macOS 官方 Chrome for Testing 位于 `.../Google Chrome for Testing.app/Contents/MacOS/...`：
+    // 必须整棵 `.app` bundle 落盘到 `engines/chromium/<AppName>.app/`，不能只拷 `Contents/MacOS`。
+    let app_bundle = exe.ancestors().find(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    });
+    let (src_dir, exe_rel) = if let Some(app_dir) = app_bundle {
+        let parent = app_dir.parent().unwrap_or(&extract).to_path_buf();
+        let rel = exe
+            .strip_prefix(&parent)
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(exe.file_name().unwrap_or_default()));
+        (parent, rel)
+    } else {
+        let parent = exe.parent().unwrap_or(&extract).to_path_buf();
+        let rel = exe
+            .file_name()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(reticle_core::platform::exe_name("chrome")));
+        (parent, rel)
+    };
     let stage_dir = engines_root.join(format!(".chromium-stage-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&stage_dir);
     let mut stage_guard = TmpGuard::new(stage_dir.clone());
-    copy_dir_all(&src_dir, &stage_dir)?;
+    if mac_bundle_mode {
+        copy_dir_with_confined_symlinks(&src_dir, &stage_dir)?;
+    } else {
+        copy_dir_all(&src_dir, &stage_dir)?;
+    }
     let granted = grant_appcontainer(&stage_dir);
-    let staged_exe = stage_dir.join("chrome.exe");
+    let staged_exe = stage_dir.join(&exe_rel);
+    reticle_core::platform::make_executable(&staged_exe);
 
     // 优先零进程读取 PE FileVersion（真 Chrome 在 Windows 上直接 --version 可能起进程锁目录）；
     // PE FileVersion 为空时（例如测试 stub 二进制）再走文件重定向 `--version` 验收。
@@ -274,7 +335,7 @@ pub(crate) async fn install(ctx: &Ctx, version: &str, url: Option<&str>) -> Resu
         let _ = std::fs::remove_dir_all(&old_backup);
     }
     let _ = grant_appcontainer(&dir);
-    let installed_exe = dir.join("chrome.exe");
+    let installed_exe = dir.join(&exe_rel);
     if ctx.json {
         ctx.emit_json(&json!({
             "ok": true, "engine": "chromium", "version": display_ver,

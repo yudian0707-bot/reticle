@@ -33,24 +33,26 @@ pub fn detect_path(explicit: Option<&Path>) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let local = engine_dir().join("obscura.exe");
+    let bin = crate::platform::exe_name("obscura");
+    let local = engine_dir().join(&bin);
     if local.is_file() {
         return Some(local);
     }
+    #[cfg(windows)]
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
         let p = PathBuf::from(base)
             .join("Programs")
             .join("reticle")
             .join("engines")
             .join("obscura")
-            .join("obscura.exe");
+            .join(&bin);
         if p.is_file() {
             return Some(p);
         }
     }
     if let Some(paths) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&paths) {
-            let p = dir.join("obscura.exe");
+            let p = dir.join(&bin);
             if p.is_file() {
                 return Some(p);
             }
@@ -205,6 +207,13 @@ pub fn spawn(
             }
             cmd.creation_flags(flags);
         }
+        #[cfg(not(windows))]
+        let _ = breakaway;
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         cmd.spawn()
     };
     let child = match spawn_one(true) {
@@ -306,7 +315,7 @@ pub(crate) async fn ensure_kernel(
                 port: ex.port,
                 ws_url: ex.ws_url.clone(),
                 version,
-                path: exe.unwrap_or_else(|| PathBuf::from("obscura.exe")),
+                path: exe.unwrap_or_else(|| PathBuf::from(crate::platform::exe_name("obscura"))),
                 kind: super::detect::KernelKind::Obscura,
                 reused: true,
             });

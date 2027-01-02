@@ -20,15 +20,22 @@ ok()   { pass=$((pass + 1)); echo "PASS  $1"; }
 bad()  { fail=$((fail + 1)); echo "FAIL  $1"; }
 check() { if [ "$2" = "$3" ]; then ok "$1 ($2)"; else bad "$1 — want $3 got $2"; fi; }
 
+SERVER_PID=""
 cleanup() {
-  for pid in $(netstat -ano 2>/dev/null | grep ":$PORT " | grep LISTENING | awk '{print $5}' | sort -u); do
-    taskkill //PID "$pid" //F >/dev/null 2>&1 || true
-  done
+  if [ -n "$SERVER_PID" ]; then
+    kill "$SERVER_PID" >/dev/null 2>&1 || true
+  fi
+  if command -v taskkill >/dev/null 2>&1; then
+    for pid in $(netstat -ano 2>/dev/null | grep ":$PORT " | grep LISTENING | awk '{print $5}' | sort -u); do
+      taskkill //PID "$pid" //F >/dev/null 2>&1 || true
+    done
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 
 "$BIN" mcp --http --port "$PORT" --token "$TOKEN" >"$LOG" 2>&1 &
+SERVER_PID=$!
 sleep 1
 
 META='"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}'
@@ -122,7 +129,13 @@ check "Origin localhost.evil.com -> 403" "$(curl -s -o /dev/null -w '%{http_code
 check "Origin userinfo localhost@evil -> 403" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL" -H "Authorization: Bearer $TOKEN" -H "Origin: http://localhost@evil.com" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":92,"method":"ping"}')" "403"
 C_OK="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL" -H "Authorization: Bearer $TOKEN" -H "Origin: http://localhost:3000" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":93,"method":"ping"}')"
 if [ "$C_OK" != "403" ]; then ok "Origin http://localhost:3000 放行 ($C_OK)"; else bad "Origin localhost:3000 被误拦"; fi
-PYTHONIOENCODING=utf-8 python - "$PORT" "$TOKEN" > "$WORK/origin_raw.out" 2>&1 <<'PY'
+PYTHON_BIN=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys" >/dev/null 2>&1; then
+    PYTHON_BIN="$cand"; break
+  fi
+done
+PYTHONIOENCODING=utf-8 "${PYTHON_BIN:-python}" - "$PORT" "$TOKEN" > "$WORK/origin_raw.out" 2>&1 <<'PY'
 import socket, sys
 port, token = int(sys.argv[1]), sys.argv[2]
 body = b'{"jsonrpc":"2.0","id":94,"method":"ping"}'

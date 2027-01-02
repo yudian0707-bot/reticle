@@ -35,9 +35,9 @@ pub(crate) fn raw_tools() -> Vec<Value> {
         }),
         json!({
             "name": "type",
-            "description": "Type text into an input element",
+            "description": "Type text into an input element (optional submit=true presses Enter; dangerous forms require approve)",
             "inputSchema": schema(&format!(
-                r#""type":"object","properties":{{"target":{{"type":"string"}},"text":{{"type":"string"}},"diff":{{"type":"boolean","default":false}},"delta":{{"type":"boolean","default":false}},{SPACE_PROP}}},"required":["target","text"],"additionalProperties":false"#
+                r#""type":"object","properties":{{"target":{{"type":"string"}},"text":{{"type":"string"}},"submit":{{"type":"boolean","default":false}},"diff":{{"type":"boolean","default":false}},"delta":{{"type":"boolean","default":false}},"approve":{{"type":["boolean","string"],"enum":[true,false,"gui"],"default":false}},{SPACE_PROP}}},"required":["target","text"],"additionalProperties":false"#
             )),
         }),
         json!({

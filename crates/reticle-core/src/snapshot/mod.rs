@@ -93,14 +93,15 @@ pub async fn ensure(
 /// 每一条变化，或者就是 `unchanged`。
 pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
     let js = format!(
-        "window.__ab.snapshot({{ scope: {}, diff: {}, rawClickable: {}, root: {}, noClosedShadow: {}, interactive: {}, depth: {} }})",
+        "window.__ab.snapshot({{ scope: {}, diff: {}, rawClickable: {}, root: {}, noClosedShadow: {}, interactive: {}, depth: {}, expectDoc: {} }})",
         serde_json::to_string(opts.scope.as_str())?,
         opts.diff,
         opts.raw_clickable,
         serde_json::to_string(&opts.root)?,
         opts.no_closed_shadow,
         opts.interactive,
-        opts.depth.map_or_else(|| "null".to_string(), |d| d.to_string())
+        opts.depth.map_or_else(|| "null".to_string(), |d| d.to_string()),
+        serde_json::to_string(&opts.expect_doc)?
     );
     let value = client.evaluate_isolated(&js).await?;
     if value.is_null() {
@@ -109,7 +110,18 @@ pub async fn capture(client: &CdpClient, opts: Options) -> Result<Snapshot> {
         ));
     }
     if let Some(err) = value.get("error").and_then(Value::as_str) {
-        return Err(crate::error::AbError::BadArg(err.to_string()));
+        let reason = value.get("reason").and_then(Value::as_str).unwrap_or("");
+        return Err(match reason {
+            "bad-selector" => {
+                crate::error::AbError::BadArg(format!("snapshot --root 非法选择器: {err}"))
+            }
+            "ref-stale" | "ref-unknown" | "ref-missing" | "not-found" => {
+                crate::error::AbError::ElementNotFound(format!(
+                    "snapshot --root 失败: {reason} ({err})"
+                ))
+            }
+            _ => crate::error::AbError::BadArg(err.to_string()),
+        });
     }
     let mut nodes: Vec<SnapshotNode> = value
         .get("nodes")

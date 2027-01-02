@@ -66,6 +66,12 @@ pub struct SpaceState {
     /// attached 模式的 auth token 缓存 key
     #[serde(default)]
     pub attach_auth_key: Option<String>,
+    /// attached 模式下所属的逻辑 Tab Group 名（`--tab-group`；0.11.0 Wave 3）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_group: Option<String>,
+    /// attached 模式下逻辑 Tab Group 颜色（grey/blue/red/yellow/green/pink/purple/cyan/orange）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_group_color: Option<String>,
 }
 
 fn default_mode() -> String {
@@ -324,6 +330,8 @@ pub async fn spaces_overview() -> serde_json::Value {
             "mode": state.mode,
             "attached": state.is_attached(),
             "pinned": state.pinned,
+            "tab_group": state.tab_group,
+            "tab_group_color": state.tab_group_color,
             "pid": state.pid,
             "port": state.port,
             "alive": alive,

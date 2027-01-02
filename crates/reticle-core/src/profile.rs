@@ -9,9 +9,6 @@
 //!
 //! Space 会被标成 `mode=attached`，`space reap` 的 `skip_attached` 会跳过它。
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -94,42 +91,7 @@ pub async fn launch(space: &str, name: &str, port: Option<u16>, url: &str) -> Re
     // 已有同端口的浏览器（同一个 profile 上次没关干净）：直接复用并接管。
     let mut pid = 0u32;
     if kernel::probe_version(port).await.is_err() {
-        // 用 WMI（`Win32_Process.Create`）起浏览器：
-        // - 进程由 WmiPrvSE 创建，**不继承**调用方（bash / reticle）的任何句柄；
-        //   直接 Command::spawn / `cmd start` 都会把 MSYS bash 的管道句柄漏给
-        //   Chrome 的 crashpad / utility 子进程，导致 `A=$(reticle ...)` 一直等 EOF。
-        // - 浏览器窗口照常可见（headful）；我们还能直接拿到 pid。
-        let cmdline = format!(
-            "\"{}\" --user-data-dir=\"{}\" --remote-debugging-port={} --no-first-run --no-default-browser-check --disable-background-networking \"{}\"",
-            spec.path.display(),
-            dir.display(),
-            port,
-            url
-        );
-        let script = format!(
-            "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{}'}}; if ($r.ReturnValue -ne 0) {{ Write-Error \"WMI Create failed: $($r.ReturnValue)\" }} else {{ $r.ProcessId }}",
-            cmdline.replace("'", "''")
-        );
-        let output = Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(0x0800_0000)
-            .output()
-            .map_err(|e| AbError::kernel(format!("调用 WMI 启动浏览器失败: {e}")))?;
-        let pid_text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        pid = pid_text
-            .lines()
-            .last()
-            .and_then(|l| l.trim().parse::<u32>().ok())
-            .unwrap_or(0);
-        if !output.status.success() {
-            return Err(AbError::kernel(format!(
-                "启动浏览器失败: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )));
-        }
+        pid = crate::platform::spawn_detached_browser(&spec.path, &dir, port, url)?;
 
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {

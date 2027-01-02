@@ -25,48 +25,34 @@ pub(crate) fn maybe_emit_help_json(argv: &[OsString]) -> Option<u8> {
         return None;
     }
 
-    match resolve_subcommand_path(&root, argv) {
-        Ok(path) => {
-            let mut cur = &root;
-            for seg in &path {
-                match cur.find_subcommand(seg) {
-                    Some(sub) => cur = sub,
-                    None => {
-                        let body = json!({
-                            "ok": false,
-                            "error": format!("未知子命令: {seg}"),
-                            "kind": "bad_arg",
-                            "code": "bad_arg",
-                            "exit_code": 2,
-                        });
-                        println!("{}", serde_json::to_string(&body).unwrap_or_default());
-                        return Some(2);
-                    }
-                }
+    let path = resolve_subcommand_path(&root, argv);
+    let mut cur = &root;
+    for seg in &path {
+        match cur.find_subcommand(seg) {
+            Some(sub) => cur = sub,
+            None => {
+                let body = json!({
+                    "ok": false,
+                    "error": format!("未知子命令: {seg}"),
+                    "kind": "bad_arg",
+                    "code": "bad_arg",
+                    "exit_code": 2,
+                });
+                println!("{}", serde_json::to_string(&body).unwrap_or_default());
+                return Some(2);
             }
-            let body = json!({
-                "ok": true,
-                "command": serialize_cmd(cur, true),
-            });
-            println!("{}", serde_json::to_string(&body).unwrap_or_default());
-            Some(0)
-        }
-        Err(msg) => {
-            let body = json!({
-                "ok": false,
-                "error": msg,
-                "kind": "bad_arg",
-                "code": "bad_arg",
-                "exit_code": 2,
-            });
-            println!("{}", serde_json::to_string(&body).unwrap_or_default());
-            Some(2)
         }
     }
+    let body = json!({
+        "ok": true,
+        "command": serialize_cmd(cur, true),
+    });
+    println!("{}", serde_json::to_string(&body).unwrap_or_default());
+    Some(0)
 }
 
 /// 剥离带值全局参数（如 `--space foo` / `--engine obscura`）后收集真实子命令路径。
-fn resolve_subcommand_path(root: &clap::Command, argv: &[OsString]) -> Result<Vec<String>, String> {
+fn resolve_subcommand_path(root: &clap::Command, argv: &[OsString]) -> Vec<String> {
     let mut takes_val_long: HashSet<String> = HashSet::new();
     let mut takes_val_short: HashSet<char> = HashSet::new();
     for arg in root.get_arguments() {
@@ -93,7 +79,6 @@ fn resolve_subcommand_path(root: &clap::Command, argv: &[OsString]) -> Result<Ve
         }
         if s.starts_with("--") {
             if !s.contains('=') && takes_val_long.contains(s.as_ref()) {
-                // `--approve` 支持 0..=1 值：下一项若是 true/false/gui 才吞掉，否则留给子命令解析。
                 if s == "--approve" {
                     if let Some(next) = argv.get(i + 1) {
                         let nv = next.to_string_lossy();
@@ -130,7 +115,7 @@ fn resolve_subcommand_path(root: &clap::Command, argv: &[OsString]) -> Result<Ve
         path.push(s.into_owned());
         i += 1;
     }
-    Ok(path)
+    path
 }
 
 fn serialize_cmd(cmd: &clap::Command, include_version: bool) -> Value {
@@ -200,32 +185,28 @@ mod tests {
             resolve_subcommand_path(
                 &root,
                 &os(&["reticle", "--space", "foo", "snapshot", "--help-json"])
-            )
-            .unwrap(),
+            ),
             vec!["snapshot"]
         );
         assert_eq!(
             resolve_subcommand_path(
                 &root,
                 &os(&["reticle", "--space", "open", "snapshot", "--help-json"])
-            )
-            .unwrap(),
+            ),
             vec!["snapshot"]
         );
         assert_eq!(
             resolve_subcommand_path(
                 &root,
                 &os(&["reticle", "--approve", "click", "--help-json"])
-            )
-            .unwrap(),
+            ),
             vec!["click"]
         );
         assert_eq!(
             resolve_subcommand_path(
                 &root,
                 &os(&["reticle", "--approve", "true", "click", "--help-json"])
-            )
-            .unwrap(),
+            ),
             vec!["click"]
         );
     }

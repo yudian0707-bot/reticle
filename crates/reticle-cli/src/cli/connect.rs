@@ -10,6 +10,8 @@ pub(crate) async fn connect_cmd(
     pin_tab: Option<String>,
     consent_timeout: Option<u64>,
     on_timeout: &str,
+    tab_group: Option<String>,
+    tab_group_color: Option<String>,
     cdp_flag: Option<String>,
     auto_flag: bool,
 ) -> Result<u8> {
@@ -49,6 +51,8 @@ pub(crate) async fn connect_cmd(
     let opts = reticle_core::attach::AttachOptions {
         pin_tab,
         consent_timeout: consent_timeout.map(Duration::from_secs),
+        tab_group,
+        tab_group_color,
     };
     match reticle_core::attach::attach_space(&ctx.space, &spec, &opts).await {
         Ok(report) => {

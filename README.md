@@ -10,7 +10,7 @@
   <a href="https://github.com/yudian0707-bot/reticle/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yudian0707-bot/reticle/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/yudian0707-bot/reticle/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/yudian0707-bot/reticle?color=D7A052&label=release"></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/yudian0707-bot/reticle?color=3B4148"></a>
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20x64-3B4148">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-3B4148">
   <img alt="rust" src="https://img.shields.io/badge/rust-1.80%2B-3B4148">
 </p>
 
@@ -26,12 +26,12 @@
 
 ## Why reticle
 
-- **Real browser, real fingerprints.** Drives the Chrome / Edge you already have, or the bundled Chromium 162 kernel. No synthetic renderer.
-- **A snapshot an LLM can read.** The page becomes a compact text tree with stable `ref` targets — diff-able with `--diff`, scoped to the viewport when tokens are tight.
+- **Real browser, real fingerprints — zero bloat.** Drives your installed Chrome / Edge out of the box (~6 MB Lite install, −98%), or fetches managed Chromium / pure-Rust Obscura on demand (`reticle engine install chromium | obscura`).
+- **A snapshot an LLM can read.** The page becomes a compact text tree with stable `ref` targets — `-i` trims up to −92%, `--root @ref` scopes to a subtree, `--diff` shows only changes.
 - **Invisible to the page.** The snapshot engine and action probes live in a named isolated world: `Object.keys(window).filter(k => k.startsWith('__ab'))` is `[]`. Page scripts can neither see nor poison them.
-- **Your browser, your logins.** `reticle connect 9222` attaches to a browser you are already signed into — and never kills it.
-- **Built for agents.** MCP `2026-07-28` over stdio or Streamable HTTP, 26 annotated tools by default, MRTR approval for dangerous actions, allowlist and approval gates, plus an agent skill.
-- **Many Spaces, one machine.** Each Space is its own kernel process, profile and debug port. Idle Spaces are reaped automatically.
+- **Your browser, your logins.** `reticle connect 9222 --tab-group agent` attaches to a browser you are already signed into in an isolated lease-locked tab — and never kills it.
+- **Built for agents.** MCP `2026-07-28` over stdio or Streamable HTTP with 4 token-conscious tiers (`slim` default 12 tools −65%, `minimal` 3 tools −90%, `core` 20, `full` 26), MRTR approval for dangerous actions, version-locked `reticle skills`, and zero-cloud `reticle memory`.
+- **Many Spaces, one machine.** Cross-platform (Windows / macOS / Linux). Each Space is its own kernel process, profile and debug port. Idle Spaces are reaped automatically.
 
 ## A session
 
@@ -68,15 +68,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | File | What it is |
 |------|------------|
-| `reticle-setup-0.10.0.exe` | **Full installer** (~329 MB) — bundles the Chromium 162 kernel **and `reticle-gui.exe`**; per-user install to `%LOCALAPPDATA%\Programs
-eticle`, adds PATH, sets `RETICLE_KERNEL`, clean uninstall |
-| `reticle-win-x64.zip` | **Portable zip** (~445 MB) — unzip and run either binary; includes the GUI and the bundled kernel |
-| `reticle-install.ps1` | **One-command installer** (12.6 KB) — the script behind the one-liner above (TLS + SHA256SUMS verify + atomic replace) |
-| `reticle.exe` · `reticle-gui.exe` | Standalone CLI / GUI binaries (same bytes as inside the packages) |
+| `reticle-setup-0.11.0.exe` | **Lite installer** (~6 MB, −98%) — ships `reticle.exe` + `reticle-gui.exe` (0 SQLite); drives system Chrome / Edge right away, per-user install to `%LOCALAPPDATA%\Programs\reticle`, adds PATH, clean uninstall. Need a managed browser? Run `reticle engine install chromium` or `obscura` |
+| `reticle-win-x64.zip` | **Lite portable zip** (~6 MB, −98.6%) — unzip and run either binary; no 400 MB bundled kernel |
+| `reticle-install.ps1` | **One-command installer** (~13 KB) — the script behind the one-liner above (TLS + SHA256SUMS verify + atomic replace) |
+| `reticle.exe` · `reticle-gui.exe` | Standalone CLI (~8 MB, −66%) / GUI (~6.7 MB, −56%) binaries (same bytes as inside the packages) |
 | `reticle-codesign.cer` | Self-signed code-signing public certificate (`CN=reticle (self-signed)`) |
 | `SHA256SUMS.txt` | SHA-256 for the six files above (`sha256sum -c SHA256SUMS.txt` → 6/6 OK) |
 
-Volumes are the measured 0.10.0 release bytes (`328,700,312` / `445,250,886` / `24,863,056` / `15,945,552`).
+Need an offline bundled Chromium installer? Build locally with `installer\build.ps1 -BundleKernel <dir>` or `scripts\build-portable-zip.ps1 -BundleKernel <dir>`.
 
 <details>
 <summary>Sandbox permissions · code signing · building from source</summary>
@@ -100,10 +99,13 @@ codex mcp add  reticle -- reticle mcp --space work
 {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}
 ```
 
-- **26 tools by default** — `open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script` plus `tab observe_query webmcp highlight read emulate` — each with `annotations` and `outputSchema`. `--tools core` restores the classic 20; `--allow-attach` adds `connect` (27).
-- **MRTR approval** — a dangerous `click` / `dblclick` returns `resultType:"input_required"` with a signed `requestState` when the client declares `elicitation`; approved retries execute, tampered state is rejected (`-32602`), clients without the capability get the classic blocked result (exit code 5).
+- **4-tier MCP tool surface (`--tools slim|minimal|core|full`)**:
+  - **`slim` (default, 12 tools, ~7.1k chars, −65% token tax)** — `open`, `snapshot`, `read`, `click` (`action: click|dblclick|hover`), `type` (`submit: true` + approval), `press`, `scroll`, `wait_for`, `screenshot`, `evaluate`, `tab`, `script`.
+  - **`minimal` (3 tools, ~2.0k chars, −90% token tax)** — `run` (single `op` or batch `ops`), `snapshot`, `read`.
+  - **`core` (20 tools)** restores the classic 0.5 set; **`full` (26 tools)** exposes `observe_query`, `webmcp`, `highlight`, `emulate` directly; **`--allow-attach`** adds `connect`.
+- **MRTR approval** — dangerous `click` / `dblclick` / `type(submit=true)` returns `resultType:"input_required"` with a signed `requestState` when the client declares `elicitation`; approved retries execute, tampered state is rejected (`-32602`), clients without the capability get the classic blocked result (exit code 5).
 - **Streamable HTTP** — `reticle mcp --http --port 8788 --token <t>` serves a single `POST /mcp`.
-- **Skills over MCP (SEP-2640)** — `skill://reticle/SKILL.md` via `skills/list` and `skills/get`.
+- **Skills over MCP (SEP-2640) & CLI** — `skill://reticle/SKILL.md` via `skills/list` / `skills/get`, or `reticle skills install --harness claude|codex|cursor|agents|all`.
 
 Full contract: [`docs/protocol.md`](docs/protocol.md).
 
@@ -111,15 +113,28 @@ Full contract: [`docs/protocol.md`](docs/protocol.md).
 
 | Group | Commands |
 |---|---|
-| Navigate & read | `open` `title` `url` `snapshot [--diff] [--scope viewport]` `screenshot` `evaluate` |
-| Act | `click` `hover` `dblclick` `type` `press` `scroll` `drag` `select` `upload` `dialog` `fetch` `wait-for` |
-| Batch & observe | `script` · `flow validate\|inspect\|run` (`--from-step`, `--report`, `assert-text/url/selector`) · `--record` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
-| Spaces & browser | `gui` · `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `tab list\|new\|switch\|close` · `profile launch` · `cookies` `doctor` `serve` `mcp` |
+| Navigate & read | `open` `back` `forward` `reload` `title` `url` `snapshot [-i] [--depth N] [--root @ref] [--diff]` `read` `links` `extract table\|meta` `screenshot [--annotate\|--target]` `pdf` `evaluate` |
+| Act | `click` `hover` `dblclick` `type [--submit]` (`fill`) `press` `scroll` `drag` `select` `upload` `dialog` `fetch` `wait-for` `emulate` |
+| Batch, verify & memory | `flow validate\|inspect\|run` (`flow run -` stdin op arrays, `--from-step`, `--report`) · `assert text\|url\|selector` · `diff <A> <B> [--mode snapshot\|visual] [--fail-on-diff]` · `observe network\|console\|errors\|har` · `batch` · `webmcp` · `highlight` · `memory show\|save\|list\|clear` · `skills get\|install` |
+| Spaces & engines | `gui` · `space new\|list\|close\|reap` · `connect <target> [--tab-group NAME] [--launch-profile NAME]` · `tab list\|new\|switch\|close` · `engine list\|install\|remove` · `cookies` `doctor` `serve` `mcp` (`--help-json`) |
 
 - Locators: `ref` (`1000` / `@1000` / `ref=1000`), CSS, `role=`, `href=`, `text=`, `xpath=`.
+- Machine error codes: expired/unknown refs return `"code": "stale_ref"` (exit 4) across CLI, MCP, and HTTP.
 - UTF-8 safe on MSYS / PowerShell: `--target-file sel.txt` (or `@sel.txt`) reads a locator or value from a file, BOM-stripped and one trailing newline trimmed.
 - Exit codes: `0` ok · `1` error · `2` bad arguments · `3` kernel unavailable · `4` element not found · `5` safety gate.
 - Kernels run headless by default; pass `--headful` for a visible window.
+
+## What's new in 0.11.0 — Razor & Craft
+
+- **Lite-First packaging & slim binaries (Wave 1):** `reticle.exe` slimmed **−66%** (~25 MB → ~8 MB, `reqwest` replaced by zero-dep `http_local.rs`, thin LTO + strip); `reticle-gui.exe` slimmed **−56%** (~16 MB → ~6.7 MB, zero SQLite via `default-features=false`); Lite installer & portable zip drop **−98%** (~329–445 MB → ~6 MB); on-demand `reticle engine install chromium | obscura`; legacy SSRF-bypass API routes removed; GUI consolidated to a single Tokio runtime.
+- **4-Tier Slim MCP & CLI consolidation (Wave 2):** Default MCP tier is now **`slim` (12 tools, ~7.1k chars, −65% token tax)** with `click(action=click|dblclick|hover)`, plus **`minimal` (3 tools, ~2.0k chars, −90%)**, `core` (20), and `full` (26). Unified `Op` serde across CLI/MCP/Flow/HTTP; `flow run -` accepts stdin bare op arrays; `"code": "stale_ref"` across all 3 surfaces; `observe` & `assert` groups + `--help-json`; 100% of `.rs` files across `crates/` strictly ≤ 600 lines.
+- **Cross-platform (Windows / macOS / Linux) & 6 peer-inspired primitives (Wave 3):**
+  - **Cross-OS core & 3-OS CI** (`windows-latest`, `ubuntu-latest`, `macos-latest`): `platform.rs` data roots, Unix `process_group(0)` + process-group tree kill, macOS `.app` bundle support in `engine install chromium`.
+  - **`reticle skills get|install`**: version-locked embedded skill docs (`core|mcp|flow|all`) & one-command install for `claude`, `codex`, `cursor`, `agents`.
+  - **`reticle extract table|meta`**: `colspan`/`rowspan`-expanded tables (deduped headers, JSON records + RFC-4180 CSV) and page metadata (OpenGraph, Twitter, JSON-LD, canonical).
+  - **`reticle diff <A> <B>`**: pure-Rust ref-invariant snapshot diff & RGBA pixel visual diff (Leica crimson overlay PNG, 128 MiB OOM cap, `--fail-on-diff` CI gate).
+  - **`reticle memory <show|save|list|clear>`**: zero-cloud per-domain site memory (`<RETICLE_HOME>/sites/<domain>.md`, locked atomic writes, traversal & device-name hardened).
+  - **`snapshot --root @ref`** (strict `expect_doc` + `stale_ref`), **`type --submit`** / `fill --submit` (dangerous-form approval + MRTR + sub-frame + settle), and **`connect --tab-group <NAME>`** (lease-isolated agent tab that blocks `tab switch/new/close` escapes).
 
 ## What's new in 0.10.0 (Wave 2) — Stealth & Sharp
 

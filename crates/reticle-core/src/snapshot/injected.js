@@ -567,24 +567,39 @@
     let modalEl = null;
     let modalAppended = false;
     let rootMissing = false;
+    let rootReason = '';
+    let rootHint = '';
     let root = document.body || document.documentElement;
 
-    // 局部快照：root 可以是 ref（来自上一次快照）或 CSS 选择器。
+    // 局部快照：root 可以是 ref（1001 / @1001 / ref=1001，走 api.resolve 校验 docId）或 CSS 选择器。
     if (opts.root) {
       const spec = String(opts.root).trim();
       let target = null;
-      if (/^[0-9]+$/.test(spec)) {
-        target = state.refs.get(Number(spec)) || null;
+      const refMatch = spec.match(/^(?:@|ref=)?([0-9]+)$/);
+      if (refMatch) {
+        const res = api.resolve(Number(refMatch[1]), o && o.expectDoc ? { docId: o.expectDoc } : null);
+        if (res && res.ok) {
+          target = res.el;
+        } else {
+          rootMissing = true;
+          rootReason = 'ref-' + ((res && res.reason) || 'unknown');
+          rootHint = (res && res.hint) || '请重新执行 snapshot';
+        }
       } else {
         try {
           target = document.querySelector(spec);
+          if (!target) {
+            rootMissing = true;
+            rootReason = 'not-found';
+            rootHint = '选择器未匹配到元素: ' + spec;
+          }
         } catch (e) {
-          target = null;
+          rootMissing = true;
+          rootReason = 'bad-selector';
+          rootHint = String((e && e.message) || e);
         }
       }
-      if (!target) {
-        rootMissing = true;
-      } else {
+      if (!rootMissing && target) {
         root = target;
       }
     }
@@ -593,8 +608,8 @@
     const viewportH = window.innerHeight || 0;
     const viewportW = window.innerWidth || 0;
 
-    if (!root) {
-      return { nodes, textChars: 0, omitted: 0, truncated: false, ms: 0, rootMissing, modal: !!modalEl, modalAppended: false };
+    if (!root || rootMissing) {
+      return { nodes, textChars: 0, omitted: 0, truncated: false, ms: 0, rootMissing, rootReason, rootHint, modal: !!modalEl, modalAppended: false };
     }
 
     const budgetOver = () => nodes.length >= CFG.maxNodes || Date.now() - t0 > CFG.walkBudgetMs;
@@ -1029,10 +1044,13 @@
     const collected = collect(scope, {
       rawClickable: !!o.rawClickable,
       root: o.root == null ? '' : String(o.root),
-      maxDepth: o.depth == null ? 0 : Number(o.depth) || 0
+      maxDepth: o.depth == null ? 0 : Number(o.depth) || 0,
+      expectDoc: o.expectDoc == null ? null : String(o.expectDoc)
     });
     if (collected.rootMissing) {
-      return { error: 'root 不存在（ref 已失效或选择器没匹配到）: ' + String(o.root) };
+      const reason = collected.rootReason || 'not-found';
+      const hint = collected.rootHint || ('root 不存在（ref 已失效或选择器没匹配到）: ' + String(o.root));
+      return { error: hint, reason };
     }
     // `-i / --interactive`：只留可交互节点（ref>0）与标题（最小结构上下文），
     // ref 号在 collect 里已经分配好，后续动作照常用。

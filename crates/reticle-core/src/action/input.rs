@@ -206,6 +206,68 @@ pub async fn type_in_frame(
         .to_string())
 }
 
+/// 探测 `type --submit` 是否会提交高危表单（付款/删除类）。
+pub async fn probe_submit_danger(
+    client: &CdpClient,
+    target: &Target,
+    expect_doc: Option<&str>,
+) -> Result<(bool, String)> {
+    ensure_query_api(client).await?;
+    let val = client
+        .evaluate_isolated(&with_target(TYPE_SUBMIT_DANGER_JS, target, expect_doc))
+        .await?;
+    if val.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&val, "type", target));
+    }
+    Ok((
+        val.get("danger").and_then(Value::as_bool).unwrap_or(false),
+        val.get("danger_reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    ))
+}
+
+/// 子 frame 内的 `type --submit` 高危表单预检。
+pub async fn probe_submit_danger_in_frame(
+    client: &CdpClient,
+    frame_id: &str,
+    target: &Target,
+) -> Result<(bool, String)> {
+    use crate::snapshot::frames;
+    let val = frames::eval_in_frame(
+        client,
+        frame_id,
+        &with_target_inline(TYPE_SUBMIT_DANGER_JS, target, None),
+    )
+    .await?;
+    if val.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&val, "type", target));
+    }
+    Ok((
+        val.get("danger").and_then(Value::as_bool).unwrap_or(false),
+        val.get("danger_reason")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    ))
+}
+
+/// 子 frame 内执行 `type --submit`（在 frame 内发 Enter + requestSubmit，不误触父页面）。
+pub async fn submit_in_frame(client: &CdpClient, frame_id: &str, target: &Target) -> Result<()> {
+    use crate::snapshot::frames;
+    let val = frames::eval_in_frame(
+        client,
+        frame_id,
+        &with_target_inline(FRAME_SUBMIT_JS, target, None),
+    )
+    .await?;
+    if val.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(to_error(&val, "type", target));
+    }
+    Ok(())
+}
+
 /// 按下一个键（keyDown + keyUp）。
 pub async fn press(client: &CdpClient, raw_key: &str) -> Result<KeySpec> {
     let spec = key_spec(raw_key)?;

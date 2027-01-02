@@ -71,7 +71,8 @@ pub enum Command {
         #[arg(long)]
         delta: bool,
     },
-    /// 往元素里输入文本
+    /// 往元素里输入文本（别名 `fill`）
+    #[command(alias = "fill")]
     Type {
         /// ref（21 / @21 / ref=21）或 CSS / role= / href= 定位符（配 --target-file 时可省略）
         #[arg(value_name = "TARGET")]
@@ -79,6 +80,9 @@ pub enum Command {
         /// 要输入的文本（配 --target-file 时位置参数只给文本即可）
         #[arg(allow_hyphen_values = true)]
         text: Option<String>,
+        /// 输入后直接按 Enter 提交（省一轮调用）
+        #[arg(long)]
+        submit: bool,
         /// 动作后输出差分（无变化输出 unchanged）
         #[arg(long)]
         diff: bool,
@@ -151,6 +155,12 @@ pub enum Command {
         /// 配合 --launch-profile 使用：启动后打开的地址（默认 about:blank）
         #[arg(long)]
         url: Option<String>,
+        /// 多 Agent 逻辑 Tab Group 隔离名（自动新建并钉住独立标签页，不碰用户现有标签）
+        #[arg(long = "tab-group", value_name = "NAME")]
+        tab_group: Option<String>,
+        /// Tab Group 颜色（grey/blue/red/yellow/green/pink/purple/cyan/orange，默认 blue）
+        #[arg(long = "tab-group-color", value_name = "COLOR")]
+        tab_group_color: Option<String>,
     },
     /// Space 生命周期（S3）：new / list / close
     Space {
@@ -516,11 +526,38 @@ pub enum Command {
         /// 只抽这个 ref / CSS 选择器子树
         #[arg(long)]
         root: Option<String>,
+        /// 只保留与当前页同源的链接
         #[arg(long = "same-origin")]
         same_origin: bool,
         /// 最多返回条数（默认 200）
         #[arg(long)]
         limit: Option<u32>,
+    },
+    /// 结构化抽取：table（表格 JSON/CSV）| meta（JSON-LD / OpenGraph / Meta）
+    Extract {
+        /// table | meta
+        kind: String,
+        /// 仅限 table：子树 ref / CSS 选择器
+        #[arg(long)]
+        root: Option<String>,
+        /// 仅限 table：选择第 N 张表（0-based）
+        #[arg(long)]
+        index: Option<usize>,
+        /// 输出格式：json（默认）| csv（仅 table）
+        #[arg(long, default_value = "json")]
+        format: String,
+    },
+    /// 结构快照或纯 Rust PNG 视觉像素比对（支持 --fail-on-diff CI 门禁）
+    Diff(DiffArgs),
+    /// 版本锁定内置 Skill 管理：get [core|mcp|flow] | install --harness <...>
+    Skills {
+        #[command(subcommand)]
+        action: SkillsAction,
+    },
+    /// 本地零云端站点记忆：show / save / list / clear
+    Memory {
+        #[command(subcommand)]
+        action: MemoryAction,
     },
     /// 并发批量抽取多 URL（read / links / text / eval）
     Batch {

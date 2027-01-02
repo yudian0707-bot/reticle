@@ -90,6 +90,9 @@ pub async fn run(cli: Cli) -> Result<u8> {
             | Command::Engine { .. }
             | Command::Mcp { .. }
             | Command::Gui { .. }
+            | Command::Skills { .. }
+            | Command::Memory { .. }
+            | Command::Diff(_)
     );
     if !skip_pre_attach && (cdp_flag.is_some() || auto_connect_flag) {
         ensure_attached_from_flags(&ctx, cdp_flag.clone(), auto_connect_flag).await?;
@@ -125,7 +128,50 @@ pub async fn run(cli: Cli) -> Result<u8> {
             root,
             same_origin,
             limit,
-        } => links_cmd(&ctx, root, same_origin, limit).await,
+        } => {
+            let root = root
+                .map(|r| {
+                    if is_ref_arg(&r) {
+                        Ok(r)
+                    } else {
+                        ctx.read_arg(&r)
+                    }
+                })
+                .transpose()?;
+            links_cmd(&ctx, root, same_origin, limit).await
+        }
+        Command::Extract {
+            kind,
+            root,
+            index,
+            format,
+        } => {
+            let root = root
+                .map(|r| {
+                    if is_ref_arg(&r) {
+                        Ok(r)
+                    } else {
+                        ctx.read_arg(&r)
+                    }
+                })
+                .transpose()?;
+            extract_cmd(&ctx, kind, root, index, format).await
+        }
+        Command::Diff(d) => {
+            diff_cmd(
+                &ctx,
+                &d.left,
+                &d.right,
+                &d.mode,
+                d.threshold,
+                d.fail_on_diff,
+                d.out.as_deref(),
+                d.tolerance,
+            )
+            .await
+        }
+        Command::Skills { action } => skills_cmd(&ctx, action),
+        Command::Memory { action } => memory_cmd(&ctx, action),
         Command::Batch {
             urls,
             file,
@@ -157,6 +203,8 @@ pub async fn run(cli: Cli) -> Result<u8> {
             launch_profile,
             port,
             url,
+            tab_group,
+            tab_group_color,
         } => {
             if let Some(name) = launch_profile {
                 if target.is_some()
@@ -166,9 +214,11 @@ pub async fn run(cli: Cli) -> Result<u8> {
                     || pin_tab.is_some()
                     || consent_timeout.is_some()
                     || !on_timeout.eq_ignore_ascii_case("fail")
+                    || tab_group.is_some()
+                    || tab_group_color.is_some()
                 {
                     return Err(AbError::BadArg(
-                        "--launch-profile 与 <target>/--cdp/--auto-connect/--user-data-dir/--pin-tab/--consent-timeout/--on-timeout 互斥"
+                        "--launch-profile 与 <target>/--cdp/--auto-connect/--user-data-dir/--pin-tab/--consent-timeout/--on-timeout/--tab-group 互斥"
                             .to_string(),
                     ));
                 }
@@ -185,6 +235,8 @@ pub async fn run(cli: Cli) -> Result<u8> {
                     pin_tab,
                     consent_timeout,
                     &on_timeout,
+                    tab_group,
+                    tab_group_color,
                     cdp_flag,
                     auto_connect_flag,
                 )
@@ -205,6 +257,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
             depth,
         } => {
             let root = match root {
+                Some(r) if is_ref_arg(&r) => Some(r),
                 Some(r) => Some(ctx.read_arg(&r)?),
                 None => None,
             };
@@ -229,6 +282,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
         Command::Type {
             target,
             text,
+            submit,
             diff,
             delta,
         } => {
@@ -245,6 +299,7 @@ pub async fn run(cli: Cli) -> Result<u8> {
                 &ctx,
                 &ctx.target_or_file(t.as_deref())?,
                 &ctx.read_arg(&raw_text)?,
+                submit,
                 diff,
                 delta,
             )
@@ -436,7 +491,18 @@ pub async fn run(cli: Cli) -> Result<u8> {
             no_background,
             scale,
         } => pdf_cmd(&ctx, &out, landscape, no_background, scale).await,
-        Command::Read { root, max_chars } => read_cmd(&ctx, root, max_chars).await,
+        Command::Read { root, max_chars } => {
+            let root = root
+                .map(|r| {
+                    if is_ref_arg(&r) {
+                        Ok(r)
+                    } else {
+                        ctx.read_arg(&r)
+                    }
+                })
+                .transpose()?;
+            read_cmd(&ctx, root, max_chars).await
+        }
         Command::Assert { action } => match action {
             AssertAction::Text {
                 target,

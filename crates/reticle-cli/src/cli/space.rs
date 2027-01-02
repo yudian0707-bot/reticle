@@ -129,6 +129,9 @@ pub(crate) async fn space_list(ctx: &Ctx) -> Result<u8> {
         if row["pinned"].as_bool().unwrap_or(false) {
             flags.push(st.accent("pinned"));
         }
+        if let Some(tg) = row["tab_group"].as_str().filter(|s| !s.is_empty()) {
+            flags.push(st.accent(&format!("group:{tg}")));
+        }
         if !alive {
             flags.push(st.danger("dead"));
         }

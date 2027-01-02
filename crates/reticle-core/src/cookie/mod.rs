@@ -47,14 +47,37 @@ impl BrowserKind {
         }
     }
 
-    /// Windows 上的 `User Data` 根目录。
+    /// 浏览器默认 `User Data` 根目录（Windows / macOS / Linux）。
     pub fn user_data_dir(self) -> Option<PathBuf> {
-        let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-        Some(match self {
-            Self::Chrome => base.join("Google").join("Chrome").join("User Data"),
-            Self::Edge => base.join("Microsoft").join("Edge").join("User Data"),
-            Self::Chromium => base.join("Chromium").join("User Data"),
-        })
+        #[cfg(windows)]
+        {
+            let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+            Some(match self {
+                Self::Chrome => base.join("Google").join("Chrome").join("User Data"),
+                Self::Edge => base.join("Microsoft").join("Edge").join("User Data"),
+                Self::Chromium => base.join("Chromium").join("User Data"),
+            })
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let base = PathBuf::from(std::env::var_os("HOME")?)
+                .join("Library")
+                .join("Application Support");
+            Some(match self {
+                Self::Chrome => base.join("Google").join("Chrome"),
+                Self::Edge => base.join("Microsoft Edge"),
+                Self::Chromium => base.join("Chromium"),
+            })
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let base = PathBuf::from(std::env::var_os("HOME")?).join(".config");
+            Some(match self {
+                Self::Chrome => base.join("google-chrome"),
+                Self::Edge => base.join("microsoft-edge"),
+                Self::Chromium => base.join("chromium"),
+            })
+        }
     }
 }
 

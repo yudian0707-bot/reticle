@@ -301,10 +301,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let tmp = std::env::temp_dir().join(format!("ab-lock-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        // root_dir() 优先读 RETICLE_HOME（多实例隔离），不清掉的话
-        // 并行跑的 reaper 测试会把这个变量指到它自己的临时目录。
-        std::env::remove_var("RETICLE_HOME");
-        std::env::set_var("LOCALAPPDATA", &tmp);
+        // 跨平台隔离：统一用 RETICLE_HOME 指到临时目录（Unix 忽略 LOCALAPPDATA，绝不污染真实 $HOME）。
+        std::env::set_var("RETICLE_HOME", &tmp);
 
         let path = SpaceLock::path_for("unit");
 
@@ -328,6 +326,7 @@ mod tests {
         drop(lock);
         assert!(!path.exists());
 
+        std::env::remove_var("RETICLE_HOME");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

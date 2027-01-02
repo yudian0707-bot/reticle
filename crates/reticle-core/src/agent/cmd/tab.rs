@@ -131,6 +131,13 @@ pub(crate) async fn exec_tab(
     match action.trim().to_ascii_lowercase().as_str() {
         "" | "list" => exec_tabs(session, space).await,
         "new" => {
+            if session.state.is_attached()
+                && (session.state.pinned || session.state.tab_group.is_some())
+            {
+                return Err(AbError::Policy(
+                    "当前 attached Space 已钉住专属标签页（--pin-tab / --tab-group），拒绝 `tab new` 另开标签页；如需换页请重新 `reticle connect`".to_string(),
+                ));
+            }
             // `reticle tab new https://…` 的位置参数会落到 `target`（action/target/url 三连），
             // 以及 MCP/script 里的 `tab new` 也可能只给 target —— 统一兜底。
             let want = url.or(target).map(crate::url::normalise);
@@ -173,6 +180,15 @@ pub(crate) async fn exec_tab(
                 AbError::BadArg("tab switch 需要 <序号|targetId|url片段>".to_string())
             })?;
             let id = resolve_tab(session, want).await?;
+            // 隔离边界：attached + pinned / --tab-group 钉住了专属标签页，禁止悄悄切到用户的其他标签页。
+            if session.state.is_attached()
+                && (session.state.pinned || session.state.tab_group.is_some())
+                && id != session.client.target_id()
+            {
+                return Err(AbError::Policy(
+                    "当前 attached Space 已钉住专属标签页（--pin-tab / --tab-group），拒绝 `tab switch` 切离；如需换页请重新 `reticle connect`".to_string(),
+                ));
+            }
             switch_to(session, &id).await?;
             tab_reply(session, space, "switch", Some(id)).await
         }
@@ -181,12 +197,24 @@ pub(crate) async fn exec_tab(
                 Some(w) => resolve_tab(session, w).await?,
                 None => session.client.target_id().to_string(),
             };
+            let isolated = session.state.is_attached()
+                && (session.state.pinned || session.state.tab_group.is_some());
             let closing_current = id == session.client.target_id();
+            if isolated && !closing_current {
+                return Err(AbError::Policy(
+                    "当前 attached Space 已钉住专属标签页（--pin-tab / --tab-group），拒绝关闭用户其他标签页".to_string(),
+                ));
+            }
             session
                 .client
                 .browser_call("Target.closeTarget", json!({ "targetId": id }))
                 .await?;
-            if closing_current {
+            if isolated && closing_current {
+                crate::attach::release_tab_lock(&id, space);
+                let fresh = session.client.create_target("about:blank").await?;
+                crate::attach::acquire_tab_lock(&fresh, space)?;
+                switch_to(session, &fresh).await?;
+            } else if closing_current {
                 let remaining = page_ids(&session.client).await;
                 if let Some(next) = remaining.first() {
                     switch_to(session, next).await?;

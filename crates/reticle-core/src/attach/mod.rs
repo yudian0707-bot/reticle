@@ -52,6 +52,47 @@ pub enum AttachSpec {
     Auto { user_data_dir: Option<PathBuf> },
 }
 
+/// 合法的 Chrome Tab Group 颜色名（对齐 Chrome `tabGroups.ColorEnum`）。
+pub const TAB_GROUP_COLORS: [&str; 9] = [
+    "grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange",
+];
+
+/// 校验并归一化 `--tab-group` 与 `--tab-group-color`。
+pub fn validate_tab_group(
+    group: Option<&str>,
+    color: Option<&str>,
+) -> Result<(Option<String>, Option<String>)> {
+    match group {
+        None => {
+            if color.is_some() {
+                return Err(AbError::BadArg(
+                    "--tab-group-color 必须配合 --tab-group 使用".to_string(),
+                ));
+            }
+            Ok((None, None))
+        }
+        Some(raw) => {
+            let name = raw.trim();
+            if name.is_empty() || name.chars().count() > 48 {
+                return Err(AbError::BadArg(
+                    "--tab-group 名称不能为空且不超过 48 字符".to_string(),
+                ));
+            }
+            let norm_color = match color.map(|c| c.trim().to_ascii_lowercase()) {
+                None => "blue".to_string(),
+                Some(c) if TAB_GROUP_COLORS.contains(&c.as_str()) => c,
+                Some(other) => {
+                    return Err(AbError::BadArg(format!(
+                        "--tab-group-color 必须是 {} 之一，收到: {other}",
+                        TAB_GROUP_COLORS.join("|")
+                    )))
+                }
+            };
+            Ok((Some(name.to_string()), Some(norm_color)))
+        }
+    }
+}
+
 /// `connect` 的选项。
 #[derive(Debug, Clone, Default)]
 pub struct AttachOptions {
@@ -59,6 +100,10 @@ pub struct AttachOptions {
     pub pin_tab: Option<String>,
     /// 授权确认框等待上限
     pub consent_timeout: Option<Duration>,
+    /// `--tab-group`：逻辑 Tab Group 隔离名（多 Agent 共享浏览器时自动钉住独立标签并记录组标识）
+    pub tab_group: Option<String>,
+    /// `--tab-group-color`：组颜色（默认 blue）
+    pub tab_group_color: Option<String>,
 }
 
 impl AttachOptions {
@@ -94,6 +139,8 @@ pub struct AttachReport {
     pub target_url: String,
     pub target_title: String,
     pub pinned: bool,
+    pub tab_group: Option<String>,
+    pub tab_group_color: Option<String>,
     pub tabs: usize,
     pub mode: String,
     pub source: String,
@@ -121,6 +168,9 @@ impl AttachReport {
             "url": self.target_url,
             "title": self.target_title,
             "pinned": self.pinned,
+            "tab_group": self.tab_group,
+            "tab_group_color": self.tab_group_color,
+            "group_mode": self.tab_group.as_ref().map(|_| "lease-isolated"),
             "tabs": self.tabs,
             "source": self.source,
             "auto": self.auto,
@@ -168,6 +218,10 @@ impl AttachReport {
                 ""
             }
         );
+        if let Some(group) = &self.tab_group {
+            let color = self.tab_group_color.as_deref().unwrap_or("blue");
+            text.push_str(&format!(" · Tab Group `{group}` ({color}, lease-isolated)"));
+        }
         if let Some(notice) = self.notice() {
             text.push_str("\n⚠️ ");
             text.push_str(&notice);
@@ -208,6 +262,8 @@ pub async fn attach_space(
             "Space 名只能包含 [A-Za-z0-9_-]，收到: {name}"
         )));
     }
+    let (tab_group, tab_group_color) =
+        validate_tab_group(opts.tab_group.as_deref(), opts.tab_group_color.as_deref())?;
     let started = Instant::now();
     let _lock = SpaceLock::acquire_async(name).await?;
     let previous = SpaceState::load(name);
@@ -299,13 +355,41 @@ pub async fn attach_space(
         .as_ref()
         .filter(|s| s.is_attached())
         .and_then(|s| s.target_id.clone());
-    let pinned_requested = opts.pin_tab.is_some();
+    let pinned_requested = opts.pin_tab.is_some() || tab_group.is_some();
+    let mut created_tab_id: Option<String> = None;
     let chosen: TargetInfo = match &opts.pin_tab {
         Some(sel) => select_pinned(&pages, sel)?.clone(),
+        None if tab_group.is_some() => {
+            // `--tab-group` 未显式指定 `--pin-tab` 时新建一个独立 Agent 标签页并钉住，
+            // 仅当同一 Space 已在同一 tab_group 且 pinned 状态下重连才复用旧 tab，绝不劫持用户的个人标签页。
+            let reusable = previous.as_ref().and_then(|s| {
+                if s.is_attached() && s.pinned && s.tab_group == tab_group {
+                    s.target_id
+                        .as_deref()
+                        .and_then(|id| pages.iter().find(|t| t.target_id == id))
+                        .cloned()
+                } else {
+                    None
+                }
+            });
+            if let Some(existing) = reusable {
+                existing
+            } else {
+                let id = client.create_target("about:blank").await?;
+                created_tab_id = Some(id.clone());
+                TargetInfo {
+                    target_id: id,
+                    kind: "page".to_string(),
+                    url: "about:blank".to_string(),
+                    title: String::new(),
+                }
+            }
+        }
         None => match pick_default(&pages, previous_target.as_deref()) {
             Some(t) => t.clone(),
             None => {
                 let id = client.create_target("about:blank").await?;
+                created_tab_id = Some(id.clone());
                 TargetInfo {
                     target_id: id,
                     kind: "page".to_string(),
@@ -326,7 +410,17 @@ pub async fn attach_space(
                 release_tab_lock(&prev_tid, name);
             }
         }
-        acquire_tab_lock(&chosen.target_id, name)?;
+        if let Err(e) = acquire_tab_lock(&chosen.target_id, name) {
+            if let Some(new_id) = created_tab_id.as_deref() {
+                let _ = client
+                    .browser_call(
+                        "Target.closeTarget",
+                        serde_json::json!({ "targetId": new_id }),
+                    )
+                    .await;
+            }
+            return Err(e);
+        }
     } else if let Some(prev_tid) = previous
         .as_ref()
         .filter(|s| s.is_attached() && s.pinned)
@@ -338,8 +432,18 @@ pub async fn attach_space(
     crate::watchdog::stage("attach page target");
     let attach = client.attach_target(&chosen.target_id, false);
     let attach_res = tokio::time::timeout(ATTACH_ENABLE_TIMEOUT, attach).await;
-    if pinned_requested && !matches!(attach_res, Ok(Ok(()))) {
-        release_tab_lock(&chosen.target_id, name);
+    if !matches!(attach_res, Ok(Ok(()))) {
+        if pinned_requested {
+            release_tab_lock(&chosen.target_id, name);
+        }
+        if let Some(new_id) = created_tab_id.as_deref() {
+            let _ = client
+                .browser_call(
+                    "Target.closeTarget",
+                    serde_json::json!({ "targetId": new_id }),
+                )
+                .await;
+        }
     }
     match attach_res {
         Ok(Ok(())) => {}
@@ -396,6 +500,8 @@ pub async fn attach_space(
         pinned: pinned_requested,
         attach_source: target.source.clone(),
         attach_auth_key: Some(auth_key.clone()),
+        tab_group: tab_group.clone(),
+        tab_group_color: tab_group_color.clone(),
     };
     state.save()?;
 
@@ -410,7 +516,9 @@ pub async fn attach_space(
         target_url: chosen.url.clone(),
         target_title: chosen.title.clone(),
         pinned: pinned_requested,
-        tabs: pages.len(),
+        tab_group,
+        tab_group_color,
+        tabs: pages.len() + usize::from(created_tab_id.is_some()),
         mode: SpaceState::MODE_ATTACHED.to_string(),
         source: target.source.clone(),
         auto,

@@ -28,7 +28,12 @@ pub(crate) async fn gate_action(
     let entry = st.pool.get(space).await?;
     let (danger, reason) = {
         let guard = entry.sess.lock().await;
-        match cmd::danger_of(&guard, target).await {
+        let probed = if tool == "type_submit" {
+            cmd::submit_danger_of(&guard, target).await
+        } else {
+            cmd::danger_of(&guard, target).await
+        };
+        match probed {
             Ok(v) => v,
             Err(e) => {
                 // transport 层错误：连接可能已死，淘汰池里的缓存，下一轮重开。

@@ -44,6 +44,8 @@ pub(crate) use exec_pages::*;
 mod exec_wave2;
 pub use exec_wave2::precheck_ssrf;
 pub(crate) use exec_wave2::*;
+mod exec_wave3;
+pub(crate) use exec_wave3::*;
 mod fetch_guard;
 pub(crate) use fetch_guard::*;
 mod render;

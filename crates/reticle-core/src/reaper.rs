@@ -273,6 +273,8 @@ pub(crate) mod tests {
             pinned: false,
             attach_source: String::new(),
             attach_auth_key: None,
+            tab_group: None,
+            tab_group_color: None,
         }
     }
 

@@ -85,8 +85,9 @@ pub(crate) async fn exec_assert(session: &mut Session, space: &str, op: Op) -> R
                 "{} {:?} · 当前 {}",
                 if negate { "应不匹配" } else { "应匹配" },
                 regex
-                    .clone()
-                    .or_else(|| contains.clone())
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| contains.as_deref().filter(|s| !s.is_empty()))
                     .unwrap_or_default(),
                 url
             );

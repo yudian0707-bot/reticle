@@ -77,6 +77,22 @@ pub async fn danger_of(session: &Session, raw_target: &str) -> Result<(bool, Str
     .await
 }
 
+/// `type --submit` 的危险表单预检（给 CLI 闸门与 MCP MRTR 共用）。
+pub async fn submit_danger_of(session: &Session, raw_target: &str) -> Result<(bool, String)> {
+    let target = Target::parse(raw_target)?;
+    if let Target::Ref(r) = &target {
+        if let Some(fid) = session.state.frame_refs.get(r) {
+            return action::probe_submit_danger_in_frame(&session.client, fid, &target).await;
+        }
+    }
+    action::probe_submit_danger(
+        &session.client,
+        &target,
+        session.state.snapshot_doc_id.as_deref(),
+    )
+    .await
+}
+
 /// `dialog` 的返回形状（两条路共用：api 成功后的 Reply）。
 pub(crate) fn dialog_reply(space: &str, accept: bool) -> Reply {
     let action = if accept { "accept" } else { "dismiss" };

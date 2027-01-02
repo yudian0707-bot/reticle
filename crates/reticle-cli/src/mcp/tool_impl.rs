@@ -102,6 +102,8 @@ pub(crate) async fn connect_tool(st: &McpState, space: &str, args: &Value) -> Re
     let opts = reticle_core::attach::AttachOptions {
         pin_tab: arg_str(args, "pin_tab").map(str::to_string),
         consent_timeout: None,
+        tab_group: arg_str(args, "tab_group").map(str::to_string),
+        tab_group_color: arg_str(args, "tab_group_color").map(str::to_string),
     };
     let report = reticle_core::attach::attach_space(space, &spec, &opts).await?;
     Ok(report.to_json())
@@ -191,8 +193,8 @@ pub(crate) fn op_from_tool(name: &str, args: &Value) -> Result<Option<CmdOp>> {
         "cdp_raw" => "cdp-raw",
         "open" | "emulate" | "type" | "press" | "scroll" | "evaluate" | "tabs" | "tab"
         | "highlight" | "hover" | "dblclick" | "drag" | "select" | "read" | "upload" | "dialog"
-        | "fetch" | "back" | "forward" | "reload" | "pdf" | "links" | "title" | "url"
-        | "assert-text" | "assert-url" | "assert-selector" | "wait-for" | "cdp-raw" => name,
+        | "fetch" | "back" | "forward" | "reload" | "pdf" | "links" | "extract" | "title"
+        | "url" | "assert-text" | "assert-url" | "assert-selector" | "wait-for" | "cdp-raw" => name,
         _ => return Ok(None),
     };
 

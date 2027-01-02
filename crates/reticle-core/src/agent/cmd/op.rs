@@ -52,6 +52,9 @@ pub enum Op {
     Type {
         target: String,
         text: String,
+        /// `--submit`：输入完成后直接按 Enter 提交（0.11.0 Wave 3）
+        #[serde(default)]
+        submit: bool,
         #[serde(default)]
         diff: bool,
         #[serde(default)]
@@ -201,6 +204,16 @@ pub enum Op {
         #[serde(default)]
         limit: Option<u32>,
     },
+    /// 结构化抽取：table（表格 JSON/CSV）或 meta（JSON-LD / OpenGraph / Meta；只读）
+    Extract {
+        kind: String,
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        index: Option<usize>,
+        #[serde(default = "default_extract_format")]
+        format: String,
+    },
     Fetch {
         url: String,
         #[serde(default = "default_fetch_method")]
@@ -296,6 +309,10 @@ fn default_tab_action() -> String {
     "list".to_string()
 }
 
+fn default_extract_format() -> String {
+    "json".to_string()
+}
+
 /// `reticle emulate` 的参数（preset + 独立覆盖项，字段全可选）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EmulateArgs {
@@ -359,6 +376,7 @@ impl Op {
             Op::Script { .. } => "script",
             Op::Emulate(_) => "emulate",
             Op::Links { .. } => "links",
+            Op::Extract { .. } => "extract",
         }
     }
 
@@ -399,6 +417,7 @@ impl Op {
             | Op::Pdf { .. }
             | Op::Read { .. }
             | Op::Links { .. }
+            | Op::Extract { .. }
             | Op::CdpRaw { .. } => false,
         }
     }
@@ -417,6 +436,7 @@ impl Op {
                 | Op::Upload { .. }
                 | Op::Read { .. }
                 | Op::Links { .. }
+                | Op::Extract { .. }
         )
     }
 }

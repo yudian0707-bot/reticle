@@ -564,3 +564,33 @@ S9 补充的边界（如实记录）：
 - **`batch`**（CLI）：`reticle batch <url...> | --file <f|-> [--concurrency 1..16=4] [--mode read|links|text|eval] [--expr JS] [--timeout-ms 15000] [--output NDJSON]`；stdout=NDJSON（`--json`=数组），stderr=汇总；记录 `{index,url,ok,engine,elapsed_ms,title?,content?|links?|value?,error?}`；临时 Space 结束即回收。
 - **GUI**：`/api/state` 顶层与每 Space 增 `engine`；`POST /api/capture`（静帧 JPEG 推 WS）；`POST /api/probe {kind:"read"|"snapshot"}`。
 - **分发**：`scoop/reticle.json`（`checkver: github` + autoupdate + extract_dir）。
+
+## 11. v0.11.0 —— Razor & Craft（瘦身 · 四档 Slim MCP · 三平台 · 6 项新原语）
+
+### 11.1 错误契约增强：`code: "stale_ref"`
+- CLI `--json`、MCP `tool_error`、HTTP `/cmd/{op}` 错误体统一新增稳定字段 **`code`**：
+  - 过期/跨文档/未知 ref（`ref-stale` / `ref-unknown` / `stale_ref`）→ `"kind": "element_not_found"`, **`"code": "stale_ref"`**, 退出码 `4`；
+  - 其余错误 `"code"` 与 `"kind"` 一致。
+- `snapshot --root @ref` 与 `extract --root @ref` 均严格校验 `expect_doc` 并遵守 `stale_ref` 契约。
+
+### 11.2 MCP 四档工具面（`--tools slim|minimal|core|full`）
+- **`slim`（v0.11.0 新默认，12 工具，约 7.1k 字符，−65%）**：`open`, `snapshot`, `read`, `click`（支持 `action: "click"|"dblclick"|"hover"`）, `type`（支持 `submit: true` 与 `approve`）, `press`, `scroll`, `wait_for`, `screenshot`, `evaluate`, `tab`, `script`。
+- **`minimal`（3 工具，约 2.0k 字符，−90%）**：`run`（单 `op` 或批量 `ops` 数组，支持 `approve`/`space`/`observe` 顶层覆盖）, `snapshot`, `read`。
+- **`core`（20 工具）** / **`full`（26 工具）** 保留 100% 兼容；**`--allow-attach`** 追加 `connect`（支持 `tab_group` + `tab_group_color` 九色枚举）。
+- `script` 与 `run(ops)` 在 MCP 侧统一包装为 `{"ok":true,"space":...,"count":N,"results":[...]}` 对象，满足 `outputSchema` 与 `observe:true`。
+- 危险动作闸门与 MRTR `elicitation` 覆盖 `click`、`dblclick` 及 `type(submit=true)`（高危付款/删除表单）；`tab new <url>` 全链路覆盖 `precheck_ssrf` / `guard_landing`。
+
+### 11.3 API 清理与 CLI 分组 / 自省
+- HTTP API 移除绕过安全策略的遗留 `/open` `/title` `/url`（404），统一走 `POST /cmd/{op}`；`guard_landing` 对 `current_url()` 报错采用 fail-closed。
+- CLI 新增规范分组：`observe <network|console|errors|har>`、`assert <text|url|selector>`、`connect --launch-profile <NAME>`；旧平铺命令（`spaces`/`tabs`/`network`/`console`/`errors`/`har`/`assert-*`/`script`/`profile`/`--headless`）作为隐藏别名 100% 保留。
+- 全局 `--help-json` 输出机器可读命令树 JSON（支持任意子命令前缀，未知子命令返回退出码 `2`）。
+- `flow run -` 支持从 stdin 直接读取裸 JSON `op` 数组（`[{...}]`）或标准 Flow 文件。
+
+### 11.4 六项新原语与跨平台
+- **`reticle skills get [core|mcp|flow|all]`** / **`skills install --harness claude|codex|cursor|agents|all [--global|--dir <DIR>]`**（`--global` 与 `--dir` 互斥）。
+- **`reticle extract table [--root <TARGET>] [--index N] [--format json|csv]`**（按 HTML 节序 `tHead → tBodies → tFoot` 忽略嵌套内表、`colspan`/`rowspan` 节内展开、表头去重 `Score`/`Score_2`、多表空行分隔 CSV）与 **`extract meta`**（title/lang/canonical/meta/OpenGraph/Twitter/JSON-LD）。
+- **`reticle type <TARGET> <TEXT> [--submit]`**（隐藏别名 `fill`）：提交前走高危表单审批闸门，支持子 frame 内提交并在返回 / `--diff` 前 `settle`。
+- **`reticle diff <A> <B> [--mode snapshot|visual] [--threshold N] [--fail-on-diff] [--out diff.png] [--tolerance N]`**：纯 Rust 忽略 ref 编号漂移的文本差分 + 128 MiB 封顶的 RGBA 像素视觉差分（徕卡朱红差异叠加图）；`--out` 仅限 visual 模式。
+- **`reticle memory <show|save|list|clear>`**：本地 `<RETICLE_HOME>/sites/<domain>.md` 站点记忆，域名归一化 + 排他锁 + 原子落盘 + 拒绝路径穿越与 Windows 保留设备名。
+- **`reticle connect --tab-group <NAME> [--tab-group-color <COLOR>]`**：创建并钉住独立 Agent 标签页（绝不劫持用户原标签页），`tab switch`/`tab new`/`tab close <other>` 均受隔离策略拦截（退出码 `5`）。
+- **跨平台**：支持 Windows / macOS / Linux（标准数据目录、Unix 脱离进程组 `process_group(0)` + 进程组树杀、`reticle engine install chromium` 支持 macOS `.app` bundle 与 confined 相对符号链接）。

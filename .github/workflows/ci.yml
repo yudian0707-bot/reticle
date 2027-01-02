@@ -10,7 +10,7 @@ env:
 
 jobs:
   windows:
-    name: fmt · clippy · test (windows-latest)
+    name: fmt · clippy · test · release (windows-latest)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -30,17 +30,49 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
-      - name: cargo build (release binaries)
-        run: cargo build --release --workspace
+      - name: cargo build (release cli + gui standalone)
+        run: |
+          cargo build --release -p reticle-cli
+          cargo build --release -p reticle-gui
 
       - name: mcp --validate
         run: ./target/release/reticle.exe mcp --validate
 
-      # 浏览器套件（iw-golden / mcp-mrtr / cli 的 open）在 windows-latest 无交互桌面上会卡在内核
-      # 启动/页面 settle（本地 17 套全量 gate 覆盖它们），CI 只跑「不需要浏览器」的协议烟雾：
-      # mcp-http（14 项：tools/list、resources、错误码、HeaderMismatch…）。
       - name: protocol smoke (mcp-http)
         shell: bash
         run: |
           export RETICLE_BIN="$PWD/target/release/reticle.exe"
+          bash tests/mcp-http.sh
+
+  unix:
+    name: clippy · test · release (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo clippy (core + api + cli)
+        run: cargo clippy --workspace --exclude reticle-gui --all-targets -- -D warnings
+
+      - name: cargo test (core + api + cli)
+        run: cargo test --workspace --exclude reticle-gui
+
+      - name: cargo build (release cli)
+        run: cargo build --release -p reticle-cli
+
+      - name: mcp --validate
+        run: ./target/release/reticle mcp --validate
+
+      - name: protocol smoke (mcp-http)
+        run: |
+          export RETICLE_BIN="$PWD/target/release/reticle"
           bash tests/mcp-http.sh

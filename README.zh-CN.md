@@ -10,7 +10,7 @@
   <a href="https://github.com/yudian0707-bot/reticle/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yudian0707-bot/reticle/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/yudian0707-bot/reticle/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/yudian0707-bot/reticle?color=D7A052&label=release"></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/yudian0707-bot/reticle?color=3B4148"></a>
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20x64-3B4148">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-3B4148">
   <img alt="rust" src="https://img.shields.io/badge/rust-1.80%2B-3B4148">
 </p>
 
@@ -26,12 +26,12 @@
 
 ## 为什么是 reticle
 
-- **真浏览器、真指纹。** 驱动你机器上已有的 Chrome / Edge，或安装包自带的 Chromium 162 内核。没有自绘渲染器。
-- **给 LLM 读的快照。** 一份紧凑的文本树 + 稳定的 `ref` 目标，可 `--diff`，token 紧时 `--scope viewport` 只看视口。
+- **真浏览器、真指纹、零膨胀。** Lite 安装包仅 ~6 MB（−98%），开箱直接驱动本机 Chrome / Edge；需要独立托管引擎时按需一条命令装：`reticle engine install chromium | obscura`。
+- **给 LLM 读的快照。** 一份紧凑的文本树 + 稳定的 `ref` 目标：`-i` 省 −92% 字符，`--root @ref` 精裁子树，`--diff` 只看变化。
 - **页面看不见。** 快照引擎与动作探针都跑在命名 isolated world 里：`Object.keys(window).filter(k => k.startsWith('__ab'))` 是 `[]`。页面脚本既看不到也污染不了。
-- **用你的浏览器、你的登录态。** `reticle connect 9222` 接管你已经登录的浏览器——而且永不杀它。
-- **为 agent 而生。** MCP `2026-07-28`（stdio / Streamable HTTP）、默认 26 个带注解的工具、危险动作的 MRTR 审批、allowlist 与审批闸门、一份 agent skill。
-- **一台机器，多个 Space。** 每个 Space 独立内核进程、独立 profile、独立调试端口；空闲的自动回收。
+- **用你的浏览器、你的登录态。** `reticle connect 9222 --tab-group agent` 在独立租约标签页里接管已登录浏览器——不抢个人标签页、永不杀它。
+- **为 agent 而生。** MCP `2026-07-28`（stdio / Streamable HTTP）提供四档工具面（默认 `slim` 12 工具省 −65% schema token、`minimal` 3 工具省 −90%、`core` 20、`full` 26）、危险动作 MRTR 审批、版本锁定 `reticle skills` 与零云端 `reticle memory`。
+- **一台机器，多个 Space，全平台。** 支持 Windows / macOS / Linux；每个 Space 独立内核进程、独立 profile、独立调试端口；空闲自动回收。
 
 ## 一次会话
 
@@ -68,15 +68,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -c "irm https://github.com/yudian0
 
 | 文件 | 说明 |
 |------|------|
-| `reticle-setup-0.10.0.exe` | **完整安装包**（~329 MB）—— 自带 Chromium 162 内核**与 `reticle-gui.exe`**；按用户装到 `%LOCALAPPDATA%\Programs
-eticle`，写 PATH、设 `RETICLE_KERNEL`，可干净卸载 |
-| `reticle-win-x64.zip` | **便携 zip**（~445 MB）—— 解压即用任一二进制；含 GUI 与自带内核 |
-| `reticle-install.ps1` | **一键安装脚本**（12.6 KB）—— 上面一行命令用到的就是它（TLS + SHA256SUMS 校验 + 原子替换） |
-| `reticle.exe` · `reticle-gui.exe` | 独立 CLI / GUI 二进制（与包内逐字节一致） |
+| `reticle-setup-0.11.0.exe` | **Lite 安装包**（~6 MB，−98%）—— 内置 `reticle.exe` + `reticle-gui.exe`（零 SQLite），开箱直驱本机 Chrome/Edge；装到 `%LOCALAPPDATA%\Programs\reticle`，写 PATH、干净卸载；需要独立引擎随时 `reticle engine install chromium \| obscura` |
+| `reticle-win-x64.zip` | **Lite 便携 zip**（~6 MB，−98.6%）—— 解压即用双二进制，不再强绑 400 MB 内核 |
+| `reticle-install.ps1` | **一键安装脚本**（~13 KB）—— 上面一行命令用到的就是它（TLS + SHA256SUMS 校验 + 原子替换） |
+| `reticle.exe` · `reticle-gui.exe` | 独立 CLI（~8 MB，−66%）/ GUI（~6.7 MB，−56%）二进制（与包内逐字节一致） |
 | `reticle-codesign.cer` | 自签代码签名公钥证书（`CN=reticle (self-signed)`） |
 | `SHA256SUMS.txt` | 上面 6 个文件的 SHA-256（`sha256sum -c SHA256SUMS.txt` → 6/6 OK） |
 
-上表为 0.10.0 实测发布字节（`328,700,312` / `445,250,886` / `24,863,056` / `15,945,552`）。
+如需离线自带 Chromium 内核安装包，可本地用 `installer\build.ps1 -BundleKernel <dir>` 或 `scripts\build-portable-zip.ps1 -BundleKernel <dir>` 打包。
 
 <details>
 <summary>沙箱权限 · 代码签名 · 从源码构建</summary>
@@ -100,10 +99,13 @@ codex mcp add  reticle -- reticle mcp --space work
 {"mcpServers":{"reticle":{"command":"reticle","args":["mcp","--space","work"]}}}
 ```
 
-- **默认 26 个工具** —— 经典 20 个（`open snapshot click type press scroll wait_for screenshot evaluate tabs spaces cdp_raw hover dblclick drag select upload dialog fetch script`）之上追加 `tab observe_query webmcp highlight read emulate` —— 每个都带 `annotations` 与 `outputSchema`。`--tools core` 回到经典 20；`--allow-attach` 额外注册 `connect`（27）。
-- **MRTR 审批** —— 危险 `click` / `dblclick` 在客户端声明 `elicitation` 时返回 `resultType:"input_required"` + 带签名的 `requestState`；批准后重试才执行，篡改 state 回 `-32602`，未声明能力的客户端仍走 blocked（退出码 5）。
+- **四档 MCP 工具面（`--tools slim|minimal|core|full`）**：
+  - **`slim`（新默认，12 工具，约 7.1k 字符，schema token 税 −65%）** —— `open`、`snapshot`、`read`、`click`（合并 `action: click|dblclick|hover`）、`type`（支持 `submit: true` 与审批）、`press`、`scroll`、`wait_for`、`screenshot`、`evaluate`、`tab`、`script`。
+  - **`minimal`（3 工具，约 2.0k 字符，−90%）** —— `run`（单条 `op` 或批量 `ops`）、`snapshot`、`read`。
+  - **`core`（20 工具）** 回到经典 0.5 档；**`full`（26 工具）** 展开全部专用工具；**`--allow-attach`** 额外注册 `connect`。
+- **MRTR 审批** —— 危险 `click` / `dblclick` / `type(submit=true)` 在客户端声明 `elicitation` 时返回 `resultType:"input_required"` + 带签名的 `requestState`；批准后重试才执行，篡改 state 回 `-32602`，未声明能力的客户端仍走 blocked（退出码 5）。
 - **Streamable HTTP** —— `reticle mcp --http --port 8788 --token <t>`，单端点 `POST /mcp`。
-- **Skills over MCP（SEP-2640）** —— `skill://reticle/SKILL.md`，`skills/list` 与 `skills/get`。
+- **Skills over MCP（SEP-2640）与 CLI 一键安装** —— `skill://reticle/SKILL.md`，或 `reticle skills install --harness claude|codex|cursor|agents|all`。
 
 完整契约见 [`docs/protocol.md`](docs/protocol.md)。
 
@@ -111,15 +113,28 @@ codex mcp add  reticle -- reticle mcp --space work
 
 | 分组 | 命令 |
 |---|---|
-| 导航与读取 | `open` `title` `url` `snapshot [--diff] [--scope viewport]` `screenshot` `evaluate` |
-| 动作 | `click` `hover` `dblclick` `type` `press` `scroll` `drag` `select` `upload` `dialog` `fetch` `wait-for` |
-| 批量与观测 | `script` · `flow validate\|inspect\|run`（`--from-step`、`--report`、`assert-text/url/selector`） · `--record` · `--observe` / `network` `console` `errors` `har` · `webmcp list\|invoke` · `highlight` |
-| Space 与浏览器 | `gui` · `space new\|list\|close\|reap` · `connect <port\|url\|ws>` / `--auto-connect` / `--cdp` · `tabs` `tab list\|new\|switch\|close` · `profile launch` · `cookies` `doctor` `serve` `mcp` |
+| 导航与读取 | `open` `back` `forward` `reload` `title` `url` `snapshot [-i] [--depth N] [--root @ref] [--diff]` `read` `links` `extract table\|meta` `screenshot [--annotate\|--target]` `pdf` `evaluate` |
+| 动作 | `click` `hover` `dblclick` `type [--submit]`（别名 `fill`） `press` `scroll` `drag` `select` `upload` `dialog` `fetch` `wait-for` `emulate` |
+| 批量、验证与记忆 | `flow validate\|inspect\|run`（`flow run -` stdin 裸 op 数组、`--from-step`、`--report`） · `assert text\|url\|selector` · `diff <A> <B> [--mode snapshot\|visual] [--fail-on-diff]` · `observe network\|console\|errors\|har` · `batch` · `webmcp` · `highlight` · `memory show\|save\|list\|clear` · `skills get\|install` |
+| Space 与引擎 | `gui` · `space new\|list\|close\|reap` · `connect <target> [--tab-group NAME] [--launch-profile NAME]` · `tab list\|new\|switch\|close` · `engine list\|install\|remove` · `cookies` `doctor` `serve` `mcp`（`--help-json`） |
 
 - 定位符：`ref`（`1000` / `@1000` / `ref=1000`）、CSS、`role=`、`href=`、`text=`、`xpath=`。
+- 机器错误码：跨文档/失效 ref 在 CLI / MCP / HTTP 三端统一返回 `"code": "stale_ref"`（退出码 4）。
 - MSYS / PowerShell 中文稳定：`--target-file sel.txt`（或 `@sel.txt`）从 UTF-8 文件读定位符或值，自动去 BOM、去末尾单换行。
 - 退出码：`0` 成功 · `1` 通用错误 · `2` 参数错误 · `3` 内核不可用 · `4` 元素未找到 · `5` 安全闸门。
 - 内核默认无头（headless）；要看得见的窗口加 `--headful`。
+
+## 0.11.0 新增 —— Razor & Craft（去糟粕 · 瘦身 · 三平台 · 绝技）
+
+- **Wave 1 · Lite-First 与极速瘦身**：`reticle.exe` 瘦身 **−66%**（~25 MB → ~8 MB，自研零依赖 `http_local.rs` 替换 `reqwest` + thin LTO + strip）；`reticle-gui.exe` 瘦身 **−56%**（~16 MB → ~6.7 MB，彻底剥离 SQLite）；Lite 安装包/便携包从 329–445 MB 压到 **~6 MB（−98%）**；新增 `reticle engine install chromium | obscura` 按需拉引擎；清除绕过 SSRF 的旧 `/open` `/title` `/url` 路由；GUI 收口单 Tokio Runtime。
+- **Wave 2 · 四档 Slim MCP 与 CLI 收敛**：MCP 默认切换 **`slim`（12 工具、~7.1k 字符、−65% schema token 税）**，`click` 合并 `action=click|dblclick|hover`；新增 **`minimal`（3 工具、~2.0k 字符、−90%）**；`Op` 统一 serde 单源；`flow run -` 跑 stdin 裸 op 数组；三端统一 `"code": "stale_ref"`；CLI 分组 `observe`/`assert` + 全局 `--help-json`；全仓 `crates/` 100% `.rs` 文件 ≤ 600 行。
+- **Wave 3 · 三平台跨 OS + 6 项一线绝技**：
+  - **Windows / macOS / Linux 三平台 CI**：`platform.rs` 统一数据根目录与脱离进程组（Unix `process_group(0)` + 进程组树杀），macOS `.app` bundle 完整安装与 confined 符号链接防护。
+  - **`reticle skills get|install`**：版本锁定内置 Skill（`core|mcp|flow|all`）+ 一键装入 `claude` / `codex` / `cursor` / `agents`。
+  - **`reticle extract table|meta`**：`colspan`/`rowspan` 严格节内展开、表头自动去重、多表 RFC-4180 CSV + OpenGraph/Twitter/JSON-LD 元数据。
+  - **`reticle diff <A> <B>`**：纯 Rust 忽略 ref 漂移的快照 diff + PNG 像素视觉 diff（128 MiB 防 OOM 上限 + 徕卡朱红差异叠加图 + `--fail-on-diff` CI 门禁）。
+  - **`reticle memory <show|save|list|clear>`**：本地零云端站点记忆（`<RETICLE_HOME>/sites/<domain>.md`，排他锁 + 原子落盘 + 防路径穿越与 Windows 保留设备名）。
+  - **`snapshot --root @ref`**（严格 `expect_doc` + `stale_ref`）、**`type --submit`**（别名 `fill`，高危付款表单审批闸门 + MCP MRTR + 子 frame 提交 + settle）与 **`connect --tab-group <NAME>`**（独立租约 Agent 标签页，拦截 `tab switch/new/close` 越界）。
 
 ## 0.10.0 新增（Wave 2）—— Stealth & Sharp
 

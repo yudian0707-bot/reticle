@@ -58,6 +58,7 @@ pub(crate) async fn exec_op(
                 no_closed_shadow,
                 interactive,
                 depth,
+                expect_doc: None,
             };
             exec_snapshot(session, space, &format, opts).await
         }
@@ -109,33 +110,12 @@ pub(crate) async fn exec_op(
             })
         }
         Op::Type {
-            target, text, diff, ..
-        } => {
-            let raw_target = target.clone();
-            let target = Target::parse(&target)?;
-            let frame = frame_of(session, &target);
-            let value = match frame {
-                Some(fid) => action::type_in_frame(&session.client, &fid, &target, &text).await?,
-                None => {
-                    action::type_text(
-                        &session.client,
-                        &target,
-                        &text,
-                        session.state.snapshot_doc_id.as_deref(),
-                    )
-                    .await?
-                }
-            };
-            session.touch()?;
-            if diff {
-                return exec_diff(session, space).await;
-            }
-            Ok(Reply {
-                json: json!({"ok": true, "space": space, "target": raw_target, "value": value}),
-                human: format!("已输入到 {}: {:?}", target.describe(), value),
-                raw: None,
-            })
-        }
+            target,
+            text,
+            submit,
+            diff,
+            ..
+        } => exec_type(session, space, approve, target, text, submit, diff).await,
         Op::Press { key, diff, .. } => {
             action::press(&session.client, &key).await?;
             session.touch()?;
@@ -557,6 +537,12 @@ pub(crate) async fn exec_op(
             same_origin,
             limit,
         } => exec_links(session, space, root.as_deref(), same_origin, limit).await,
+        Op::Extract {
+            kind,
+            root,
+            index,
+            format,
+        } => exec_extract(session, space, &kind, root.as_deref(), index, &format).await,
         Op::Script { ops } => exec_script(session, space, policy, approve, ops).await,
         Op::CdpRaw {
             method,

@@ -74,6 +74,7 @@ pub(crate) async fn type_cmd(
     ctx: &Ctx,
     raw_target: &str,
     text: &str,
+    submit: bool,
     diff: bool,
     delta: bool,
 ) -> Result<u8> {
@@ -82,6 +83,7 @@ pub(crate) async fn type_cmd(
         agent::cmd::Op::Type {
             target: raw_target.to_string(),
             text: text.to_string(),
+            submit,
             diff,
             delta,
         },
@@ -327,6 +329,25 @@ pub(crate) async fn links_cmd(
             root,
             same_origin,
             limit,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn extract_cmd(
+    ctx: &Ctx,
+    kind: String,
+    root: Option<String>,
+    index: Option<usize>,
+    format: String,
+) -> Result<u8> {
+    run_op(
+        ctx,
+        agent::cmd::Op::Extract {
+            kind,
+            root,
+            index,
+            format,
         },
     )
     .await

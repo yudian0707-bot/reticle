@@ -8,7 +8,22 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
 一个「给 agent 用的浏览器外壳」：浏览器跑在远端/本机的独立 Space 里，CLI 与 MCP
 共用同一套底座；每个 Space 有自己的 profile、端口、进程。
 
-## 0.6–0.8 新能力速查
+## 0.11.0（Razor & Craft）核心能力速查
+
+- **MCP 四档极致瘦身**：默认切到 `--tools slim`（12 工具，约 6.9k 字符，较 0.10 降低 **66% Token 税**）；`--tools minimal` 仅 3 工具（`run` / `snapshot` / `read`，约 2.0k 字符，省 **90%**）；`--tools core`（20）/ `--tools full`（26）；`--allow-attach` 追加 `connect`。`click` 支持 `action: click|dblclick|hover`，`type` 支持 `submit: true`。
+- **Lite-First 极轻分发 & 按需引擎**：核心二进制约 8 MB，默认优先驱动系统 Chrome/Edge；需要自带独立 Chromium 或 20ms Obscura 时按需运行 `reticle engine install chromium` / `reticle engine install obscura`（自动安全解压与权限配置）。
+- **高频 Agent 提效 4 件套**：
+  - `snapshot --root @ref`：按 `@ref` / `ref=N` / CSS 只抓子树，复杂页再降 80% token；旧 ref 一律返回机器码 `"code": "stale_ref"`（CLI / MCP / HTTP 统一）。
+  - `type` / `fill <target> <text> --submit`：输入后直接按 Enter 提交，省一轮调用。
+  - `reticle extract table|meta [--root <ref|sel>] [--index N] [--format json|csv]`：表格自动展开 `colspan`/`rowspan` 并支持 CSV；`meta` 一步抽 title / canonical / OpenGraph / Twitter / JSON-LD。
+  - `reticle diff <A> <B> [--mode snapshot|visual] [--threshold N] [--fail-on-diff] [--out diff.png]`：结构快照比对或纯 Rust PNG 像素视觉回归门禁。
+- **内置版本锁定 Skill 与本地站点记忆**：
+  - `reticle skills get [core|mcp|flow]` / `reticle skills install --harness <claude|codex|cursor|agents|all> [--global]`。
+  - `reticle memory <show|save|list|clear> <domain>`：纯本地零云端沉淀站点选择器与避坑经验（`<RETICLE_HOME>/sites/<domain>.md`）。
+- **CLI 分组收敛 & 机器帮助**：`observe <network|console|errors|har>`、`assert <text|url|selector>`、`connect --launch-profile <name>`、`connect --tab-group <name> [--tab-group-color blue]`、`flow run -`（支持 stdin 裸 op 数组）、全局 `--help-json`（老命令别名保持 100% 向后兼容）。
+- **真跨平台**：Windows / macOS / Linux 统一构建与路径规范。
+
+## 0.6–0.8 能力速查
 
 - **MCP 工具分档**：默认 24 工具（`tab` / `observe_query` / `webmcp` / `highlight`）；`--tools core` = 经典 20；
   `--allow-attach` 额外注册 `connect`（接管已在跑的浏览器）。所有工具支持 `observe: true`（动作后附网络/console/页面异常计数）。
@@ -44,7 +59,7 @@ description: 用 reticle 驱动真实浏览器（Edge/Chrome）完成网页任�
 
 - `--block-trackers`（或 `RETICLE_BLOCK_TRACKERS=1`）：open 时拦 200+ 广告/追踪/遥测/指纹域（`Network.setBlockedURLs`，零 DOM 注入）；下次不带 flag 的 open 自动清空。MCP `open` 可传 `block_trackers:true`。
 - `--block-private-network`（或 `RETICLE_BLOCK_PRIVATE_NETWORK=1`）：SSRF 防护——拒内网/保留/云元数据 IPv4/IPv6/::ffff 映射、localhost/metadata/.internal、file:// 等本地协议；open 预检+落点复核，fetch 逐跳拦截；Obscura 启动自动去 `--allow-private-network`。被拦是 `Policy` 错误（退出码 5，`block-private-network:` 前缀）。MCP `fetch` 可传 `block_private_network:true`。
-- `reticle emulate --device iphone|android|mobile|tablet|desktop` + `--viewport 390x844 --dpr 3 --color-scheme dark --reduced-motion reduce --ua ... --touch --reset`：跨 CLI 持久（自动经 serve 池）；`--record`/flow 可回放；MCP 工具 `emulate`（默认 full 档 **26 工具**：core 20 / full 26 / +attach 27）。
+- `reticle emulate --device iphone|android|mobile|tablet|desktop` + `--viewport 390x844 --dpr 3 --color-scheme dark --reduced-motion reduce --ua ... --touch --reset`：跨 CLI 持久（自动经 serve 池）；`--record`/flow 可回放；MCP `--tools full` 含 `emulate`。
 - `reticle links [--root <ref|sel>] [--same-origin] [--limit N]`：去重绝对 URL 链接表（`--json` → `{ok,url,count,total,links:[{href,text,rel,title,external}]}`）。
 - `reticle batch <url...> | --file <urls.txt|->`：并发批量抽取（`--mode read|links|text|eval`、`--expr`、`--concurrency 1..16`、`--timeout-ms`、`--output out.ndjson`）；stdout 是严格按输入顺序的 NDJSON（`--json` 为数组），stderr 是汇总；每个 URL 一个临时 Space，跑完即回收。
 - GUI：「抓一帧 / Snapshot / Read」按钮对应 `POST /api/capture`（静帧推 WS）与 `POST /api/probe {kind}`；`/api/state` 顶层和每个 Space 都带 `engine`；`scoop/reticle.json` 可 `scoop install reticle`。
@@ -80,7 +95,7 @@ reticle mcp --chrome "<msedge.exe>" --space work \
   --allow-domain example.com --allow-domain 127.0.0.1
 ```
 
-stdio JSON-RPC。工具（26 个，`--tools core` 回到经典 20）：
+stdio JSON-RPC。四档工具：`slim`（默认 12 工具，−66% token 税）/ `minimal`（3 工具：`run`/`snapshot`/`read`，−90% token 税）/ `core`（20）/ `full`（26）；`--allow-attach` 注册 `connect`：
 
 | 工具 | 参数 | 说明 |
 |------|------|------|

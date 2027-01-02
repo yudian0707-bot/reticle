@@ -84,6 +84,32 @@ pub fn precheck(policy: &Policy, op: &Op) -> Result<()> {
                 return Err(AbError::BadArg("read --max-chars 至少 200".to_string()));
             }
         }
+        Op::Extract {
+            kind, root, format, ..
+        } => {
+            let k = kind.trim().to_ascii_lowercase();
+            if k != "table" && k != "meta" {
+                return Err(AbError::BadArg(format!(
+                    "extract 只支持 table 或 meta，收到: {kind}"
+                )));
+            }
+            let f = format.trim().to_ascii_lowercase();
+            if f != "json" && f != "csv" {
+                return Err(AbError::BadArg(format!(
+                    "extract --format 只支持 json 或 csv，收到: {format}"
+                )));
+            }
+            if k == "meta" && f == "csv" {
+                return Err(AbError::BadArg(
+                    "extract meta 只支持 --format json".to_string(),
+                ));
+            }
+            if let Some(r) = root {
+                if !r.trim().is_empty() {
+                    Target::parse(r)?;
+                }
+            }
+        }
         Op::Screenshot {
             target, annotate, ..
         } => {

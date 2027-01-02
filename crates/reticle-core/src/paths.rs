@@ -14,10 +14,7 @@ pub fn root_dir() -> PathBuf {
     if let Some(home) = std::env::var_os("RETICLE_HOME") {
         return PathBuf::from(home);
     }
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("reticle")
+    crate::platform::data_root_dir()
 }
 
 /// Space 进程信息落盘目录。

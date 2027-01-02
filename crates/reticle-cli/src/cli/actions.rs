@@ -1,5 +1,84 @@
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use std::path::PathBuf;
+
+/// `skills` 子命令（0.11.0 Wave 3）：版本锁定内置 Skill 读取与多端 Harness 安装。
+#[derive(Debug, Subcommand)]
+pub enum SkillsAction {
+    /// 打印内置版本锁定 Skill（core | mcp | flow）
+    Get {
+        /// core（默认完整 SKILL.md）| mcp | flow
+        topic: Option<String>,
+    },
+    /// 一键安装 Skill 到 Claude / Codex / Cursor / Agents 目录
+    Install {
+        /// 目标 harness：claude | codex | cursor | agents | all
+        #[arg(long, default_value = "agents")]
+        harness: String,
+        /// 安装到用户主目录（默认当前项目目录）
+        #[arg(long)]
+        global: bool,
+        /// 覆盖安装根目录（隔离测试 / 自定义路径）
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+}
+
+/// `memory` 子命令（0.11.0 Wave 3）：本地零云端站点记忆。
+#[derive(Debug, Subcommand)]
+pub enum MemoryAction {
+    /// 查看指定域名的本地站点记忆
+    Show {
+        /// 域名或 URL（例：example.com）
+        domain: String,
+    },
+    /// 保存或追加站点记忆（支持文本、@file 或 --file - 读 stdin）
+    Save {
+        /// 域名或 URL
+        domain: String,
+        /// 记忆内容（支持 @file；或用 --file 传路径/-）
+        content: Option<String>,
+        /// 从文件或 `-`（stdin）读取记忆内容
+        #[arg(long, value_name = "PATH|-")]
+        file: Option<PathBuf>,
+        /// 追加到既有记忆末尾（默认覆盖）
+        #[arg(long)]
+        append: bool,
+    },
+    /// 列出全部已保存的站点记忆
+    List,
+    /// 删除指定域名或全部站点记忆
+    Clear {
+        /// 要清除的域名
+        domain: Option<String>,
+        /// 清空全部站点记忆
+        #[arg(long)]
+        all: bool,
+    },
+}
+
+/// `reticle diff` 参数集合（保持 args_cmd.rs ≤ 600 行）。
+#[derive(Debug, Clone, Args)]
+pub struct DiffArgs {
+    /// 左侧目标（URL 或本地快照文本 / PNG 文件）
+    pub left: String,
+    /// 右侧目标（URL 或本地快照文本 / PNG 文件）
+    pub right: String,
+    /// 比对模式：snapshot（结构快照，默认）| visual（纯 Rust PNG 像素比对）
+    #[arg(long, default_value = "snapshot")]
+    pub mode: String,
+    /// 允许的最大差异百分比（0..=100；默认 snapshot=0.0 / visual=0.1）
+    #[arg(long)]
+    pub threshold: Option<f64>,
+    /// 差异超过 threshold 时返回非零退出码 1（CI 门禁）
+    #[arg(long = "fail-on-diff")]
+    pub fail_on_diff: bool,
+    /// visual 模式下输出朱红差异高亮 PNG 路径
+    #[arg(short = 'o', long, value_name = "PNG")]
+    pub out: Option<PathBuf>,
+    /// visual 模式下单通道像素容差（0..=255，默认 8，抗抗锯齿抖动）
+    #[arg(long, default_value_t = 8)]
+    pub tolerance: u8,
+}
 
 #[derive(Debug, Subcommand)]
 pub enum WebmcpAction {

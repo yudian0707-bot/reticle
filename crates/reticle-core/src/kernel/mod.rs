@@ -301,6 +301,13 @@ fn spawn_detached(
             }
             cmd.creation_flags(flags);
         }
+        #[cfg(not(windows))]
+        let _ = breakaway;
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         cmd.spawn()
     };
 
@@ -353,6 +360,13 @@ pub fn kill_pid(pid: u32) {
     }
     #[cfg(unix)]
     {
+        // 先杀整组（process_group(0) 建的进程组，带 `--` 防止 GNU kill 把 `-<pid>` 当选项），再兜底杀单 pid。
+        let _ = Command::new("kill")
+            .args(["-9", "--", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         let _ = Command::new("kill")
             .args(["-9", &pid.to_string()])
             .stdin(Stdio::null())

@@ -16,6 +16,7 @@ pub mod cdp;
 pub mod control;
 #[cfg(feature = "cookies")]
 pub mod cookie;
+pub mod diff;
 pub mod error;
 pub mod events;
 pub mod flow;
@@ -26,6 +27,7 @@ pub mod net;
 pub mod observe;
 pub mod paths;
 pub mod pause;
+pub mod platform;
 pub mod proc;
 pub mod profile;
 pub mod reaper;

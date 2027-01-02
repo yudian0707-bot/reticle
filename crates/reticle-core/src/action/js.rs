@@ -460,3 +460,50 @@ pub(crate) const TYPE_FRAME_JS: &str = r#"(() => {
   }
   return { ok: true, value: String(('value' in el) ? el.value : (el.textContent || '')) };
 })()"#;
+
+/// `type --submit` 危险表单预检：若目标控件所属 `<form>` 含付款/删除类提交按钮（或自身/表单名命中高危词），
+/// 返回 `danger: true`，由危险动作闸门与 MCP MRTR 统一拦截。
+pub(crate) const TYPE_SUBMIT_DANGER_JS: &str = r#"(() => {
+  'use strict';
+/*TARGET*/
+  if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
+  const highRisk = /pay|purchase|checkout|buy|delete|remove|支付|付款|购买|下单|删除|移除/i;
+  const parts = [];
+  const push = (s) => { if (s) parts.push(String(s)); };
+  push(el.getAttribute('aria-label'));
+  push(el.getAttribute('name'));
+  const form = el.form || (typeof el.closest === 'function' ? el.closest('form') : null);
+  if (form) {
+    push(form.getAttribute('aria-label'));
+    push(form.getAttribute('action'));
+    for (const btn of form.querySelectorAll('button, input[type="submit"], input[type="image"]')) {
+      const ty = String(btn.type || '').toLowerCase();
+      if (btn.tagName === 'BUTTON' && ty && ty !== 'submit') continue;
+      push(btn.innerText || btn.value || btn.getAttribute('aria-label'));
+    }
+  }
+  const danger = highRisk.test(parts.join(' '));
+  return { ok: true, danger, danger_reason: danger ? '付款/删除类表单提交' : '' };
+})()"#;
+
+/// 子 frame 内 `type --submit`：在 frame 内部派发 Enter 键盘事件并触发表单提交（避免把 Enter 发到主页面）。
+pub(crate) const FRAME_SUBMIT_JS: &str = r#"(() => {
+  'use strict';
+/*TARGET*/
+  if (!el.isConnected) return { ok: false, reason: 'detached', hint: '元素已从 DOM 移除，请重新执行 snapshot' };
+  try { if (el.focus) el.focus(); } catch (e) {}
+  const init = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+  const kd = new KeyboardEvent('keydown', init);
+  const notCanceled = el.dispatchEvent(kd);
+  el.dispatchEvent(new KeyboardEvent('keypress', init));
+  const form = el.form || (typeof el.closest === 'function' ? el.closest('form') : null);
+  if (notCanceled && form) {
+    if (typeof form.requestSubmit === 'function') {
+      try { form.requestSubmit(); } catch (e) { form.submit(); }
+    } else {
+      form.submit();
+    }
+  }
+  el.dispatchEvent(new KeyboardEvent('keyup', init));
+  return { ok: true };
+})()"#;

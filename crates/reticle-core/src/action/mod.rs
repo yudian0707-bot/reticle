@@ -16,6 +16,8 @@ mod target;
 pub use target::*;
 mod read;
 pub use read::*;
+mod extract;
+pub use extract::*;
 mod emulate;
 pub use emulate::*;
 mod links;

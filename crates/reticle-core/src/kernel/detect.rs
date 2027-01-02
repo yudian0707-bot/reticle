@@ -60,36 +60,93 @@ pub fn candidates() -> Vec<(KernelKind, PathBuf)> {
 
     // 0.11.0：托管引擎优先（reticle engine install chromium 装到 <root>/engines/chromium）。
     let managed = chromium_engine_dir();
-    out.push((KernelKind::Chrome, managed.join("chrome.exe")));
-    out.push((
-        KernelKind::Chrome,
-        managed.join("chrome-win64").join("chrome.exe"),
-    ));
+    #[cfg(windows)]
+    {
+        out.push((KernelKind::Chrome, managed.join("chrome.exe")));
+        out.push((
+            KernelKind::Chrome,
+            managed.join("chrome-win64").join("chrome.exe"),
+        ));
 
-    let bases = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"];
-    for var in bases {
-        if let Some(base) = std::env::var_os(var) {
-            let base = PathBuf::from(base);
-            out.push((
-                KernelKind::Chrome,
-                base.join("Google")
-                    .join("Chrome")
-                    .join("Application")
-                    .join("chrome.exe"),
-            ));
+        let bases = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"];
+        for var in bases {
+            if let Some(base) = std::env::var_os(var) {
+                let base = PathBuf::from(base);
+                out.push((
+                    KernelKind::Chrome,
+                    base.join("Google")
+                        .join("Chrome")
+                        .join("Application")
+                        .join("chrome.exe"),
+                ));
+            }
+        }
+        let edge_bases = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"];
+        for var in edge_bases {
+            if let Some(base) = std::env::var_os(var) {
+                let base = PathBuf::from(base);
+                out.push((
+                    KernelKind::Edge,
+                    base.join("Microsoft")
+                        .join("Edge")
+                        .join("Application")
+                        .join("msedge.exe"),
+                ));
+            }
         }
     }
-    let edge_bases = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"];
-    for var in edge_bases {
-        if let Some(base) = std::env::var_os(var) {
-            let base = PathBuf::from(base);
-            out.push((
-                KernelKind::Edge,
-                base.join("Microsoft")
-                    .join("Edge")
-                    .join("Application")
-                    .join("msedge.exe"),
-            ));
+
+    #[cfg(target_os = "macos")]
+    {
+        out.push((
+            KernelKind::Chrome,
+            managed.join("Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+        ));
+        out.push((KernelKind::Chrome, managed.join("chrome")));
+        out.push((
+            KernelKind::Chrome,
+            PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        ));
+        out.push((
+            KernelKind::Chrome,
+            PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        ));
+        out.push((
+            KernelKind::Edge,
+            PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        ));
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        out.push((KernelKind::Chrome, managed.join("chrome")));
+        out.push((
+            KernelKind::Chrome,
+            managed.join("chrome-linux64").join("chrome"),
+        ));
+        for bin in [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/snap/bin/chromium",
+        ] {
+            out.push((KernelKind::Chrome, PathBuf::from(bin)));
+        }
+        for bin in ["/usr/bin/microsoft-edge", "/usr/bin/microsoft-edge-stable"] {
+            out.push((KernelKind::Edge, PathBuf::from(bin)));
+        }
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                for (kind, name) in [
+                    (KernelKind::Chrome, "google-chrome"),
+                    (KernelKind::Chrome, "chromium"),
+                    (KernelKind::Chrome, "chromium-browser"),
+                    (KernelKind::Edge, "microsoft-edge"),
+                ] {
+                    out.push((kind, dir.join(name)));
+                }
+            }
         }
     }
     out
@@ -200,8 +257,10 @@ pub fn read_version(path: &Path) -> String {
         if let Some(best) = highest_version_dir(parent) {
             return best;
         }
-        // 0.11.0：托管引擎目录带 version.txt（"chromium 140.0.7339.80"）。
-        for dir in [Some(parent), parent.parent()].into_iter().flatten() {
+        // 0.11.0：托管引擎目录带 version.txt（"chromium 140.0.7339.80"）；
+        // macOS `.app` 在 `engines/chromium/Google Chrome for Testing.app/Contents/MacOS/...`（距根目录 4 层），
+        // 沿祖先向上最多查 5 层即可全平台命中。
+        for dir in path.ancestors().skip(1).take(5) {
             if let Ok(txt) = std::fs::read_to_string(dir.join("version.txt")) {
                 if let Some(v) = txt
                     .lines()

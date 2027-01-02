@@ -73,6 +73,7 @@ pub(crate) fn step_from_op(op: &Op, targets: Vec<String>) -> Option<Value> {
             | Op::AssertSelector { .. }
             | Op::Emulate(_)
             | Op::Links { .. }
+            | Op::Extract { .. }
     );
     if !recordable {
         return None;
@@ -122,6 +123,7 @@ mod render_roundtrip_tests {
                 Op::Type {
                     target: "#q".into(),
                     text: "hello".into(),
+                    submit: false,
                     diff: true,
                     delta: false,
                 },
